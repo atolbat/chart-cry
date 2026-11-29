@@ -45,6 +45,8 @@
     <!-- V378 DSL EDITOR FIXES (юзер: «Текстбокс с кодом — подложка с текстом порой не совпадает в линию с раскрашенным текстом. Нужна кнопка очистить. При вставке код не размечивается цветом. Ошибка закрывает весь код или уменьшает текстбокс до мин, ошибку не закрыть. Нужно компактнее»): ① КОЛЛАПС РЕДАКТОРА: детерминированный флекс-сквиш — #tab-editor (min-height:0) и .ind-dsl-editor (overflow:hidden → min-height:auto=0) сжимались, когда результаты/ошибка делали контент выше тела модалки (замер: editorH=2px при 250px textarea!) — все дети .ind-dsl-scroll и таб-страниц теперь flex-shrink:0, скроллится контейнер, редактор держит высоту. ② КОМПАКТНЫЕ ЗАКРЫВАЕМЫЕ ОШИБКИ: каждый .ind-dsl-errbox = одна строка-сводка (ellipsis) + «▾» details (полный текст, max 150px, скролл) + «✕» закрыть (делегированный клик по #dsl-out); применено к parse/runtime/range/nodata/warnings/диагностике/ok — ошибка больше не накрывает код и закрывается. ③ ВЫРАВНИВАНИЕ — НАСТОЯЩАЯ ПРИЧИНА «не совпадает в линию»: авто-высота гуттера (N×18px номеров) растягивала всю флекс-строку .ind-dsl-editor до ПОЛНОЙ высоты кода → абсолютная подложка #dsl-hl (inset:0) тоже (hlCH=1456 при 80 строках) и вообще не скроллилась, пока скроллилась textarea (до v378 это маскировалось тем же сквишем, который прижимал редактор). Номера строк вынесены в абсолютный .ind-dsl-glnwrap (#dsl-gutter-nums, overflow:hidden, scrollTop-синк), высоту строки редактора задаёт только textarea; плюс целочисленный line-height 18px (был 1.55×11.5=17.825px — накопление округлений), ре-синк hl.scrollTop/scrollLeft + gutter после КАЖДОГО рендера (innerHTML сбрасывает scrollTop), overflow-anchor:none у pre, ResizeObserver на ресайз текстарии. ④ ВСТАВКА: явный fast-path на 'paste' (рендер на следующем кадре без дебаунса) + мини regex-подсветка фолбэком, когда Lexer движка фатально падает (незакрытая строка и т.п.) — раньше весь код молча становился серым (замер: 0 спанов). ⑤ КНОПКА ОЧИСТКИ: 🗑 Clear в тулбаре редактора — стирает драфт, персистит, фокусирует. ⑥ PARSE-ОШИБКА: parseStrategy в двигателе теперь возвращает err.line/.column/.formatted (раньше терялись → красная строка гуттера не работала никогда), а _showFail('parse') не прогоняет formatParseError по уже-отформатированному сообщению (было задвоение «(line 3, col 15) … (line 1, col 1)» и каретка у первой строки); синхронно пропатчен dsl_engine_v376.js. РЕГРЕСС: diag_v378/diag_v378b/diag_v378c (сквиш воспроизведён: editorH=2px → устранён; hlCH 1456→250), repro_v378 — 25/25 PASS (редактор 252px после рана и после ошибки, компактная ошибка 32px с ✕ и ▾details, dismiss, paste-раскраска обычная и lexer-fatal, clear, скролл-синк hl/gutter/горизонталь, line-N match), repro_v377 — ALL PASS (марки/режимы/даты), mobile 390px OK, 0 pageerror. -->
     <!-- V379 RANGE PNL TOOL (юзер: «сделай новый инструмент, который выбирает рэндж на графике, и добавляет новую временную панель с пнл. Эту панель можно удалить вручную, но тогда тулз тоже деактивируется/удаляется с графика. На самом тулзе когда выбран рэндж появляется такое всплывающее меню как на линии с кнопками, где можно открыть модалку с настройками стратегий и другими фичами»): ① ИНСТРУМЕНТ Range PnL (mode stratrange, кнопка в группе Shapes рядом с Grid bot): два тапа ставят границы временного диапазона на главной панели → создаётся объект RangePnlObject (вертикальная полоса на всю высоту панели, пунктирные края, тикер-нескопирован — виден на всех монетах, как date-range тест) + СРАЗУ линкуется панель stratpnl: кирпич Strategy PnL (range) (panelMode separate, скрыт из пикера через META.hideFromPicker → listByCategory) со СВОЕЙ панелью под графиком: внутри [x1..x2] гоняется ТЕКУЩИЙ драфт Strategy Lab (ce_dsl_draft_v1 + ce_dsl_opts_v1, снапшот в кирпиче) через StrategyRunner, панель рисует equity стратегию + hold (% от баланса, уровень 100), мем-кэш по (rev|codeHash|x1|x2|count|lastX) — живой тик не перепускает движок, новый бар/рев/смена кода — да. ② ЖИЗНЕННЫЙ ЦИКЛ СВЯЗКИ в обе стороны: удаление панели (✕ шапки панели / карточка менеджера) → ChartAPI.removePanel/removeIndicator находят бэнд по pnlPanelId/pnlIndId и снимают его с графика (флаг _pnlLinkBusy против рекурсии); удаление бэнду (🗑 экшн-панели/дровер) → OverlayManager.onObjectRemoved → removePanel; рестор бакета/undo → OverlayManager.onObjectAdded → __stratRangeReconcile перелинковывает (кирпич есть — тихий ре-сет диапазона; кирпича нет — пересоздание с новым id, если и объект свежий; ручное удаление панели → кирпича нет, id есть → бэнд снимается — «панель удалена вручную, тулз ушёл с графика»). ③ ВСПЛЫВАЮЩЕЕ МЕНЮ НА БЭНДЕ — та же ToolActionPanel, что у нарисованных линий: [🗑 delete][🔒 lock][▶ run][⚡ strat]; ▶ — перепуск с ТЕКУЩИМ драфтом+опциями (refreshFromDraft + setRange + invalidate), ⚡ — открывает модалку Strategy Lab с пресетом From/To из дат диапазона (_renderStrategyLab 4-й арг rangePreset, persist в ce_dsl_opts_v1) — «модалка с настройками стратегий»; диспетчеры мыши и тача (resolveActionPanelButton + PointerController) проведены. ④ ДРАГИ: бэнд селектится тапом, края (hitTestEndpoint p1/p2, OVERLAY_OBJECT_REGISTRY hasEndpoint) тянутся — startDrag/updateDrag/_updateDrag_rangePnl двигают x1/x2, endDrag синкает кирпич и перепускает бэктест; body-drag переносит весь диапазон. ⑤ ПИЛЮЛЯ РЕЗУЛЬТАТА на бэнде: ⚡ +PnL% · Nt · WR (или ⚠ причина пустоты) — читает _pnlStats кирпича последнего прогона. ⑥ СЕРИАЛИЗАЦИЯ: pnlRange/pnlCode/pnlOpts едут в StatePersistence.serialize + PresetManager._captureSnapshot (рестарт/пресеты переживают), бэнд — в overlay-бакеты как обычный объект (toConfig/fromConfig + case rangepnl в addObject + классификация в жестах). ⑦ ЛАБА: ран/закрытие модалки дергают __stratPnlRefreshFromDraft — панели подхватывают правленный код (только если драфт реально менялся). РЕГРЕСС: node --check всех блоков, e2e (инструмент в тулбаре, 2 тапа → бэнд + панель + попап, ▶/⚡, удаление в обе стороны, рестарт страницы). -->
     <!-- V380 MARKS: PERSISTENT + SINGLE-STRATEGY + ON-CHART REMOVE; LAB SETTINGS STRIP (юзер: «Сделай марки персистент обновлению страницы. Марки только одной стратегии могут быть на графике. И можно их там удалить. Все еще часть с настройками и запуском в модалке выглядит плохо»): ① ОДНА СТРАТЕГИЯ — setResult (ce-dsl-marks-v376) больше не копит per-stamp кэш на 6 датасетов: единая запись state.active {sym, tf, name, barMs, marks[], times[]} ПЕРЕЗАПИСЫВАЕТСЯ каждым прогоном — новый ран вытесняет старые марки с графика. Видимость по symbol+TF через api.getSourceInfo() (кэш инвалидируется по дата-стампу DataStore): смена монеты/TF прячет марки и чип, возврат восстанавливает. ② ПЕРСИСТЕНТНОСТЬ F5 — запись сериализуется в ce_dsl_marks_data_v1 {v:1, sym, tf, name, barMs, savedStamp, marks:[[tMs,lo,hi,side,rule,lev,special]…] cap 3000, savedAt} при каждом setResult; на первом кадре рендера с загруженными данными ленивая регидратация (_ensureActive, once-per-session): color/dir пере-выводятся из side/special (styleOf), сетка времён баров times[] перестраивается из api.exportAllCandles() для точной ширины подписей (v377-гейт barPx≥14). clear() / чип-✕ удаляют запись и из localStorage. ③ ЧИП НА ГРАФИКЕ — пилюля .dsl-marks-chip в левом нижнем углу главной панели (панельные координаты ls.panels.main; fallback position:fixed, если контейнер канваса static): «⚡ имя · Режим ✕»; клик по телу циклит режим off→plain→lev→labels (setMode → onChange → синхронизация тумблера настроек и markrow в модалке), ✕ — снимает марки (clear + markAllDirtyAndRender). Хук в _overlayStage_renderObjects разгицеван: renderOverlay вызывается КАЖДЫЙ кадр и сам синхронизирует чип (скрыт при off / несовпадении sym+tf / пустой записи / незагруженных данных). Позиция ниже легенды не пересекает OHLC-шапку. ④ НАСТРОЙКИ+ЗАПУСК В МОДАЛКЕ — строка опций .ind-dsl-opts переделана в settings-strip .ind-dsl-setrow: грид 6 колонок + Range, стек «мини-лейбл (uppercase 8.5px) над инпутом», единая высота 24px/ширина 100%, кнопка «All data» в колонке Range, media≤720px → 3 колонки; убран продублированный пустой span #dsl-srcinfo после ▶ Run (мусорный узел в тулбаре); runEditorBacktest передаёт setResult {sym, tf, name:_stratName(code)} — имя стратегии = первый //-комментарий драфта (как в Save custom), чип показывает его вместо безликого «strategy». РЕГРЕСС: check_blocks (vm.Script), e2e_v380: экспоз→чип с именем, замена одной записи другим прогоном, чип-✕ → график+LS чистые, F5 → марки восстановились без рана, чужой sym в LS → чип скрыт, скрины модалки 1280/390, 0 pageerror. -->
+    <!-- V402 INVENT DATA-LOCK ROUND (юзер: «когда инвент идет, то при смене тикера или тф в инвенте тоже они меняются. По крайней мере сверху это пишет»): ① ЗАМОРОЗКА ШАПКИ — строка данных #dsl-srcinfo в шапке модалки читала ЖИВОЙ график на каждом открытии (boot-сайт + сайт после editor-рана), поэтому смена тикера/ТФ посреди рана выглядела как «инвент тоже перешёл на новый тикер». Реальность: оба пути рана держат СВОЙ снапшот (воркеры — structured clone при postMessage, single — приватные plain-объекты из getData()), поиск продолжает те же свечи — врала только шапка. Теперь шапку пишет __dslLabSyncSrcV402: ран жив → «SYM · TF · N bars · run» (символ/ТФ/бары заморожены в RT.symbol/RT.tf/RT.bars НА СТАРТЕ рана, title объясняет, что смена графика не влияет), ран кончился/idle → живой график как раньше; сайты: boot-модалки, после editor-рана (ранее писал поверх — теперь гард при живом ране), _syncFromRT (каждый тик прогресса — кэш-гвард на textContent/title, скрытая вкладка пропускается верхним hidden-guard). ② БОРД ИМЕНУЕТ СВОИ ДАННЫЕ: tblhead лайв-борда/лидерборда дописан «· SYM TF» — после смены тикера видно, к каким свечам относятся найденные стратегии (строка nowrap+ellipsis с V383 — лэйаут не прыгает). ③ RESUME-ГАРД ОТ СМЕШЕНИЯ ИНСТРУМЕНТОВ: в стартере рана, если снапшот ce_dsl_run_data_v1 недоступен (не записан/квота), раньше остаток бюджета+resumeBoard+seen накатывались на ЖИВОЙ график БЕЗ проверки ТФ — смена TF давала досмотр на ДРУГИХ свечах («свечи поменяли сами вольно», кросс-ТФ борд). Фолбэк на живые данные теперь только при совпадении И тикера, И ТФ чекпоинта (символ-чек был, ТФ-чека не было); иначе чекпоинт дропается (window.__dslLabResumeV399 = null) и стартует обычный полный ран — тихое смешение результатов разных инструментов/ТФ исключено. Снапшот-путь не тронут (resume на ТЕХ ЖЕ свечах при живом снапшоте работает независимо от текущего графика). ④ версия v402 (марки-модуль debug/exports). РЕГРЕСС: check_blocks 13/13; verify_v402 (пилюля/шапка: ран → шапка = данные рана + «· run», смена тикера не меняет шапку живого рана, done → живой график; tblhead содержит SYM TF; RT.bars заморожен; resume-drop при ТФ-мисматче без снапшота), далее verify_v400/401. -->
+    <!-- V401 INVENT ×3.3 + BACKGROUND/RESUME ROUND (юзер: «Инвент очень медленный. Ускорь в 10 раз. Это возможно, оригинальная имплементация была примерно такой. / На другой вкладке инвент останавливается почти полностью. / Когда после отрыва инвент возобновляется, количество свечей может поменяться самовольно»): ① СКОРОСТЬ ПОИСКА — замер фиксированной траектории (seed 424242, budget 3000, 8 chains, 4000 bars; исходный rev31-движок и порт дают БИТ-В-БИТ одинаковую траекторию: 4846 evals / 6173 backtests / одинаковый борд — бенч отпечаток): оригинал 127.6s → v401 38.7s = ×3.3 на поток; на 8+ ядрах воркеры умножают это на hw−1. Что дало ускорение (ВСЕ правки бит-в-бит,-board-parity подтверждена): (а) NS_CACHE бюджет 24MB/1200 → 48MB/3000 — замер показал 22k puts → 21k EVICTIONS (95% выбрасывалось, hit rate 34%): breadth-свип заливал кэш каталогом, depth-фаза перестраивала те же поддеревья снова и снова — ×1.6; (б) RULE-PLAN COMPILATION: каждое условие правила компилируется раз в (rule, runner) в план {series | && / || flattened parts | state-leaf | classic}, state-листья (pos.side == "flat") специализируются в прямые чтения this.position и ХОЙСТЯТСЯ в начало цепочки (чистые части без сайд-эффектов → (A && x) ≡ (x && A)), generic 'x'-листья сохраняют порядок; инлайн &&-цикла в traceRuleCondition — пер-барная цена условия упала с ~2µs до ~0.1µs; (в) векторизованные kernels с EXACT-семантикой: divergence (monotonic deque, tie = старейший экстремум — как скалярный обратный проход), rollingExtremes (stoch/stoch_rsi/stc, deque + prefix-NaN-guard), donchian (deque), chop (TR-массив на слайс), linreg/slope (dense-src суммы, тот же порядок аккумуляции), zscore/sum/avg/stdev/median/highest/lowest (dense raw source через resolveSeriesValue + точный NaN-fallback extractNumber(evaluateNode(...))), willr (RL_CACHE rolling extremum); calculateEquity пропускается на плоской позиции (equity == balance — два числа-компаратора вместо 15M вызовов); modifier-free правила не зовут shouldEvaluateRule; (г) CHAINS/THREADS CAP 8 → 16 — на 12+ ядрах воркеров теперь хватает на все чейны. ПАРИТИ: 30 handcrafted-стратегий на каждый оптимизированный kernel + полный прогон — трейды/статы/борд бит-в-бит с rev31 (scripts/kernel_parity_v401.js, scripts/parity_v401.js). ② ФОНОВАЯ ВКЛАДКА — ANTI-FREEZE WEB LOCK: Chrome Tab Freezing/Memory Saver замораживает скрытую вкладку через ~5 мин И ВОРКЕРЫ ТОЖЕ (frozen renderer) — MessageChannel- yield и потоки воркеров бессильны против frozen-процесса; документированный opt-out — УДЕРЖАНИЕ WEB LOCK (lock manager обязан уметь будить waiters → event loop жив). Пока ран жив, держится shared-lock «ce-lab-run-keepalive» (navigator.locks, ref-counted: parallel→single fallback держит до конца последнего рана; ран кончился — lock отпущен, вкладка снова freezable). ③ RESUME НА ТЕХ ЖЕ СВЕЧАХ: датасет рана снапшотится в ce_dsl_run_data_v1 ОДИН раз на старте (последние 4000 баров = maxDataBars-слайс, плоский [t,o,h,l,c,v]-массив, ~300KB, symbol/tf-валидация) — авто-resume после краша/выгрузки БЕРЁТ СНАПШОТ вместо свежезагруженных свечей: «количество свечей поменялось самовольно» больше не воспроизводится; на 'done' снапшот чистится, при новом ране — перезаписывается. ④ версия v401. РЕГРЕСС: check_blocks 13/13; kernel-parity 30/30 бит-в-бит; board-parity (полный прогон seed 424242) — IDENTICAL; bench_fixed 38.7s vs 127.6s; verify_v397/398/400 далее. -->
     <!-- V400 PANES/INVENT ROUND (юзер: «При добавлении индикатора на новую панель… индикатора на нем нет вначале — нужно пропаннить или зумить. / Если главный график в лог, то и другие панели по умолчанию будут в лог. Странно. / Лэйбл работающего инвента на графике снизу может исчезать. / Во время инвента все оч тормозит, использую 8 чейнов. / Инвент сильно замедляется в другой вкладке. / Браузер очищает вкладку с приложением и она загружается с нуля — инвент должен продолжаться с момента до краша, как и оптимизатор/монте карло»): ① НОВАЯ ПАНЕЛЬ ПУСТАЯ ДО ПАНА/ЗУМА (корень найден воспроизведением: RSI с anchor 1d на своей панели — viewport навсегда [0,1]-сентинел при 1000 конечных значений): autofit-кэш DataContext ключуется (dsVersion, Σ ind._auxRev, iMin, iMax); ЯКОРНЫЕ данные приземляются БЕЗ бампа версии датастора, а _auxRev двигали только aux-кирпичи (V359) → re-render от anchor-ready callback считал по вчерашним all-NaN результатам, шкала оставалась сентинелом, линия рисовалась вне видимой области. Фикс: anchor-ready callback бампит ind._auxRev (+ belt&braces: dataContext._autofitCacheVersion=-1 + invalidateYRangeCache) — тот же класс, что V359, anchored-близнец. ② ПАНЕЛИ БОЛЬШЕ НЕ НАСЛЕДУЮТ ЛОГ (V373 panelsFollowMain default true → FALSE): новая панель стартует линейной с собственной шкалой; одноразовая миграция старого сохранённого true → false (ce_panels_follow_migrated_v399), тумблер Axis & Scale возвращает наследование по желанию. ③ ПИЛЮЛЯ ИНВЕНТА: _cleanup (закрытие модалки) при живом ране re-армит miniDismissed — «открыл лабу посреди рана → закрыл → пилюля исчезла навсегда» больше не воспроизводится; «✓ done»-правило V393 не тронуто. ④ ПЕРФ ИНВЕНТА: (а) threads = hw−1 (воркеры == ядрам — CPU oversubscribed, UI-поток голодал при 8 чейнах; chains распределяются по шардам — 8 чейнов живут на hw−1 воркерах); (б) агрегация коалесцируется через MessageChannel-макротаску (56 сообщений/с × 8 шардами больше не гоняют _labAggregate синхронно), пропуск агрегата при неизменном сиге; (в) hidden-вкладка: DOM-письма подписчика и kickRender пропускаются (state агрегируется как раньше), один kickRender по visibilitychange при возврате — пилюля не показывает протухшие %. ⑤ ФОНОВАЯ ВКЛАДКА: ни один горячий путь не полагается на throttled-таймеры — Lab/optimizer/WF yield через MessageChannel (макротаски не троттлятся), воркеры — отдельные потоки; проверено замером evals/sec visible vs hidden. ⑥ ЧЕКПОИНТЫ РАНОВ (ce_dsl_run_ckpt_v1 + pagehide-flush): ИНВЕНТ возобновляется АВТОМАТИЧЕСКИ после reload/выгрузки вкладки — чекпоинт {cfg, symbol, tf, evals, board(top24 lite), seen(хэши до 6000)} → на след. буте авто-открытие лабы + старт с ОСТАВШИМСЯ бюджетом (maxEvals − сделано), найденные стратегии возвращаются через engine resumeBoard, дедуп уже протестированных геномов через resumeSeen, chain-0 сидируется «resume best»; после старта модалка авто-закрывается (ран течёт фоном под пилюлей); symbol-mismatch → авто-resume отменяется. OPTIMIZE/WF/MC: финальный результат сохраняется и восстанавливается рендером + баннер «Recovered from previous session»; прерванный ран — баннер «▶ Run again (same settings)» (opt/wf). ⑦ версия v400. РЕГРЕСС: check_blocks 13/13; diag-пробы панелей (до/после), verify_v397/verify_v398 (марки/якорный хвост — регрессия), новый verify_v400 (панель-лин/лог, пилюля-rearm, чекпоинт-resume с reload, перф-смоук evals/sec, hidden-режим), 0 pageerror. -->
     <!-- V399 ANCHORED LINE: NATURAL FORMING TAIL FOR INTERP MODES (юзер, после V398: «Ниче не изменилос. Обрати внимание на Tema на 4ч тф у бтс. Ты увидишь, что у последней свечи она резко ломается вниз. Ничего не изменилось.»): ПРИЧИНА, почему V398 юзер не увидел: V398 чинил ТОЛЬКО step/asof (дефолт), а все якорные линии юзера в его пресете — anchorInterpolation CUBIC (wma-100/tema-40/vwma-44, якорь 1d; «линии кривые» = интерполяционные режимы). Для linear/cosine/cubic V398 сознательно оставил V252-ветку: формирующий хвост рисовался КОМПРЕССИРОВАННЫМ изингом от последнего ЗАКРЫТОГО значения (на границе периода) к ПОЛНОМУ живому значению (НА ПОСЛЕДНЕМ БАРЕ). Математика бага (живой замер TEMA(40,1d,cubic) на 4h BTC): закрытая часть — сплайн Catmull-Rom по дневным узлам, пер-бар дельты −29.8/−31.8/−34.0/−36.2/−38.6/−41.1 (гладко), а хвост 57598.59→57441.49→57302.01 — дельты −157.1/−139.5, в ~4 раза круче: полный дневной ход (TEMA[lastClosed]→live, ~−296) был сплющен в 2 видимых бара формирующегося дня вместо 6 баров полного сегмента — визуально «у последней свечи резко ломается вниз», «последний сегмент всегда ломанный, неверно определяя конечную точку при последней формирующейся свече». ФИКС (только определение КРАЙНЕЙ точки, отступ/шифт НЕ тронуты — юзер: «отступ/шифт по данным самой линии корректен, его не менять. Все что надо поправить, это то, как определяется последняя точка линии»): в close-time-сдвинутой таймлайне натуральное место формирующего узла = formingStart + anchorIntervalMs (закрытие формирующегося периода — точка ЗА правым краем графика), поэтому для linear/cosine/cubic ветка V62 БОЛЬШЕ НЕ ПЕРЕКРЫВАЕТ маппинг: бар проваливается в anchorSource.at(x) — тот же Source, те же узлы, что и у закрытой части → сплайн ЕСТЕСТВЕННО интерполирует к живому значению на ВСЁМ формирующемся периоде, видимый хвост = лишь начало этого сегмента, последний бар показывает ЗНАЧЕНИЕ ИЗ ИНТЕРПОЛЯЦИИ САМОЙ ЛИНИИ (для cubic Catmull-Rom C1-непрерывен с закрытой частью ПО КОНСТРУКЦИИ; проверено: хвост 57598.59→57550.65→57495.06, дельты −48/−55.6 против закрытых −41 — без излома), а не прибитое живое значение. step/asof НЕ тронут (V398-рампа — утверждённый вид). band-mirror (band_upper/band_lower) — тот же провал в _bandSrc.at(x) для interp-режимов, step ветка байтово прежняя. Мёртвый код V69-тангенса (_v62CubicTangent0/_bTangent0) остаётся вычисляться, но больше не читается — убран только изинг в маппинг-лупах. РЕГРЕСС: node --check блоков; verify_v398 (step-режим EMA/1d: рампа/граница/шифт — все чеки прежние) PASS; новый verify_v399 (cubic TEMA/1d на 4h: последний бар == натуральное значение сплайна ±1.0, НЕ live; скачок дельты на границе ≤ 2× средней закрытой дельты; узел границы == значение закрытой части; linear/cosine аналогично; закрытая часть байт-стабильна) PASS; 0 pageerror. -->
     <!-- V398 MARKS SETTINGS IN THE LAB MODAL + ANCHORED-LINE LAST SEGMENT (юзер: «А где эти настройки? Они должны быть там же где сегмент кнопки, коллапсед раздел. Еще, посмотри на линии кривые, которы с якорем… У них последний сегмент всегда ломанный, неверно определяя конечную точку при последней формирующейся свече. Важно: отступ/шифт по данным самой линии корректен, его не менять. Все что надо поправить, это то, как определяется последняя точка линии»): ① НАСТРОЙКИ МАРОК В МОДАЛКЕ ЛАБА — V397-поповер у чипа на графике юзер не нашёл, спросил «а где эти настройки?» и указал место: ТАМ ЖЕ, где сегмент-кнопки режима (Off/Marks/×Lev/Labels в markrow блока результатов), КОЛЛАПСЕД-РАЗДЕЛОМ. Сделано: в markrow добавлен дисклоузер ⚙ (.ind-dsl-mgear, прижат вправо, подсвечивается когда открыт), под markrow рендерится секция .dsl-marks-pop.mp-in-modal (переиспользует ВСЕ классы поповера .mp-* — те же контролы 1:1: чекбоксы side/rule/×lev, слайдер+свотч текста, ЦВЕТА ПО СТОРОНАМ Long(▲buy/▼sell)/Short(▼short/▲cover)/Service(•lev/⚠liq/⏹end), слайдер прозрачности марок, Reset) со статичной раскладкой внутри модалки (position:static, width:auto, max-width 430px, без тени). Секция коллапсед по умолчанию; состояние открыт/закрыт переживает перерендер результатов (модульная переменная) И оффлайн-перезагрузку (localStorage ce_dsl_marks_ui_v1={open}); правки пишутся через MKS.setConfig → та же валидация+персистенция ce_dsl_marks_v1, что у поповера; MKS.onChange зеркалит правки поповера в открытую секцию (и наоборот). Модулю марок добавлены наружные getDefaultConfig() (Reset) и defaultColorFor(side) (свотчи показывают каноничный цвет стороны, пока оверрайд не задан); версионик v398. Глобальный принцип «ни одной лишней кнопки» соблюдён: ⚙ — дисклоузер, запрошенный юзером («коллапсед раздел»), других новых кнопок нет. ② ПОСЛЕДНИЙ СЕГМЕНТ ЯКОРНЫХ ЛИНИЙ (Timeframe anchor, напр. 4h-график + якорь 1d, интерполяция step — дефолт) — ПРИЧИНА: close-time-shift V64 ставит бары ЗАКРЫТЫХ периодов на ОДИН период назад (бар дня K показывает значение дня K−1 — утверждено юзером, НЕ ТРОНУТО), а формирующий хвост V62/V251 в step-режиме рисовался ПЛОСКО НА живом формирующемся значении ОТ САМОЙ ГРАНИЦЫ периода: сегмент [последний бар закрытого периода → граничный бар] соединял anchorData[lastClosed−1] (значение дня K−1) напрямую с «живым» значением формирующегося дня K — ПЕРЕПРЫГИВАЯ anchorData[lastClosed] (значение дня K, которое на графике якорного ТФ видно весь день K). Итог: при каждом входе в формирующийся период линия делала ДВОЙНОЙ шаг вниз/вверх (на скрине — обрыв 65774→64695 через пропущенный ~65100), юзер читает это как «последний сегмент всегда ломанный, неверно определяя конечную точку». ФИКС (только определение КРАЙНЕЙ точки хвоста, шифт не тронут): формирующий сегмент теперь ВО ВСЕХ режимах интерполяции (step/asof тоже) — ОДНА ПРЯМАЯ от ПОСЛЕДНЕГО ЗАКРЫТОГО значения (на границе периода, t=0) к ПОЛНОМУ живому значению формирующегося бара (на последней свече, t=1) — граничный бар показывает значение дня K (обычный ОДИНАРНЫЙ шаг, как на всех закрытых границах), хвост плавно докатывается до текущего уровня; linear/cosine/cubic не изменены (у них так и было); закрытые периоды байт-в-байт прежние (asof по сдвинутому x). Проверено живым замером до/после: до — bar[00:00]=64695.79 (живое), после — bar[00:00]=EMA[последнего закрытого дня], bar[last]=64695.79 (живое) — обрыв исчез. РЕГРЕСС: node --check блоков; playwright verify_v398: markrow ⚙ открывает секцию (3 чекбокса, 7 свотчей, 2 слайдера, Reset), showSide=false из секции убирает BUY/SELL из текстов на графике, цвет buy → #ff00ff реально на канвасе, reload восстанавливает cfg + open-состояние секции, якорная EMA(30,1d) на 4h: |mapped(граница) − EMA_закрытого| ≤ 0.05 и |mapped(последний бар) − EMA_формирующегося| ≤ 0.05, закрытый бар перед границей == EMA дня K−1 (шифт не тронут), 0 pageerror. -->
@@ -130239,8 +130241,16 @@ function rlPut(key, val, bars) {
 // GS_CACHE (FIFO sweep at 85% of the byte budget).
 // ============================================================
 
-const NS_BYTE_LIMIT  = 24 * 1024 * 1024;
-const NS_COUNT_LIMIT = 1200;
+// V401 — cache budget raised. The old 24MB / 1200-entry cap evicted 95%
+// of everything a full search run stored (measured: 22k puts → 21k
+// evictions, hit rate 34%): the breadth sweep floods the cache with every
+// catalog family, and the depth phase then rebuilt the same parent
+// subtrees again and again. Series are cheap (≤33KB per 4k-bar slice) and
+// this cache IS the search's working set — 48MB / 3000 entries keeps a
+// whole breadth episode + the active hill-climb neighborhoods resident
+// (worst case ≈ 60MB per worker, typically far less).
+const NS_BYTE_LIMIT  = 48 * 1024 * 1024;
+const NS_COUNT_LIMIT = 3000;
 const NS_CACHE = new Map();
 const NS_BYTES = [];
 let   NS_BYTES_TOTAL = 0;
@@ -130444,6 +130454,7 @@ class StrategyRunner {
     this.rulePhase = new Map();
     for (const rule of this.ast.rules) {
       this.rulePhase.set(rule.name, this.classifyRulePhase(rule));
+      rule.__noMods = !rule.modifiers || rule.modifiers.length === 0;   // V401 — fast gate
     }
 
     // Runtime state
@@ -130499,6 +130510,8 @@ class StrategyRunner {
     this._eqPeakPct = -Infinity;
     this._eqMaxDD   = 0;
     this._eqFinalPct = 100;
+    this._eqFlatBal  = NaN;   // V401 — flat-equity cache (invalid until first bar)
+    this._eqFlatEq   = 0;
 
     this.variables = {};
     this.state = {};
@@ -130646,6 +130659,7 @@ class StrategyRunner {
     this.rulePhase     = new Map();
     for (const rule of ast.rules) {
       this.rulePhase.set(rule.name, this.classifyRulePhase(rule));
+      rule.__noMods = !rule.modifiers || rule.modifiers.length === 0;   // V401 — fast gate
     }
 
     // Runtime state — identical reset to the constructor
@@ -130680,6 +130694,8 @@ class StrategyRunner {
     this._eqPeakPct  = -Infinity;
     this._eqMaxDD    = 0;
     this._eqFinalPct = 100;
+    this._eqFlatBal  = NaN;   // V401 — flat-equity cache (invalid until first bar)
+    this._eqFlatEq   = 0;
 
     this.variables   = {};
     this.state       = {};
@@ -131557,6 +131573,27 @@ class StrategyRunner {
     );
   }
 
+  // V401 — TRUE RANGE as one Float64Array per data slice, built once and
+  // shared by every windowed consumer (chop, ATR, …). Values are produced
+  // by the same trueRangeAt arithmetic, so every consumer sees bit-identical
+  // numbers — only the per-element function-call glue disappears. The
+  // cache lives for the runner lifetime (a runner instance is pinned to
+  // one data slice — rebinding swaps strategies, never candles).
+  _trArr() {
+    if (this._trCacheArr) return this._trCacheArr;
+    const d = this.data;
+    const n = d.length;
+    const arr = new Float64Array(n);
+    for (let i = 0; i < n; i++) {
+      const c = d[i];
+      if (!c) { arr[i] = 0; continue; }
+      if (i === 0) { arr[i] = c.high - c.low; continue; }
+      const p = d[i - 1].close;
+      arr[i] = Math.max(c.high - c.low, Math.abs(c.high - p), Math.abs(c.low - p));
+    }
+    return (this._trCacheArr = arr);
+  }
+
   // ============================================================
   // CHANNELS
   // ============================================================
@@ -131627,16 +131664,31 @@ class StrategyRunner {
     this._donchianSeries[key] = pack;
     if (n === 0 || period < 1) return pack;
 
-    for (let i = period - 1; i < n; i++) {
-      let hi = -Infinity;
-      let lo = Infinity;
-      for (let j = i - period + 1; j <= i; j++) {
-        hi = Math.max(hi, this.data[j].high);
-        lo = Math.min(lo, this.data[j].low);
+    // V401 — monotonic deques (sliding max of highs / min of lows),
+    // O(n) total instead of the O(n·period) naive scan. max/min are
+    // exact SELECTION operations — the deque returns the very same
+    // values the inner loop produced, only without re-scanning the
+    // window bar by bar on every step.
+    const d = this.data;
+    const dqHi = new Int32Array(n);
+    const dqLo = new Int32Array(n);
+    let hHi = 0, tHi = 0, hLo = 0, tLo = 0;
+    for (let i = 0; i < n; i++) {
+      // push bar i into both deques
+      while (tHi > hHi && d[dqHi[tHi - 1]].high <= d[i].high) tHi--;
+      dqHi[tHi++] = i;
+      while (tLo > hLo && d[dqLo[tLo - 1]].low >= d[i].low) tLo--;
+      dqLo[tLo++] = i;
+      if (i >= period - 1) {
+        const wStart = i - period + 1;
+        while (hHi < tHi && dqHi[hHi] < wStart) hHi++;
+        while (hLo < tLo && dqLo[hLo] < wStart) hLo++;
+        const hi = d[dqHi[hHi]].high;
+        const lo = d[dqLo[hLo]].low;
+        pack.upper[i] = hi;
+        pack.lower[i] = lo;
+        pack.mid[i]   = (hi + lo) / 2;
       }
-      pack.upper[i] = hi;
-      pack.lower[i] = lo;
-      pack.mid[i]   = (hi + lo) / 2;
     }
 
     return pack;
@@ -131719,12 +131771,18 @@ class StrategyRunner {
 
     const denomLog = Math.log10(period);
 
+    // V401 — true ranges come from the shared per-slice TR array
+    // (bit-identical values, no per-element call glue). The window sum
+    // keeps the exact same accumulation order, so every sumTR — and
+    // therefore every chop value — is unchanged down to the last bit.
+    const tr = this._trArr();
+
     for (let i = period; i < n; i++) {
       let sumTR = 0;
       let hi    = -Infinity;
       let lo    = Infinity;
       for (let j = i - period + 1; j <= i; j++) {
-        sumTR += this.trueRangeAt(j);
+        sumTR += tr[j];
         hi = Math.max(hi, this.data[j].high);
         lo = Math.min(lo, this.data[j].low);
       }
@@ -131840,19 +131898,42 @@ class StrategyRunner {
     const hi = new Float64Array(n).fill(NaN);
     const lo = new Float64Array(n).fill(NaN);
     if (n === 0 || period < 1) return { hi, lo };
-    for (let i = period - 1; i < n; i++) {
-      let h = -Infinity;
-      let l = Infinity;
-      let bad = false;
-      for (let j = i - period + 1; j <= i; j++) {
-        const v = src[j];
-        if (isNaN(v)) { bad = true; break; }
-        if (v > h) h = v;
-        if (v < l) l = v;
+    // V401 — monotonic deques: sliding max/min in O(n) total instead of
+    // the O(n·period) scan (this kernel fed stoch / stoch_rsi / stc — the
+    // hottest builds of the whole search). max/min are exact selection
+    // operations, so the deque returns the very same values. NaN rows
+    // poison the whole window in the scalar loop (`bad → continue`) —
+    // a prefix NaN-count reproduces that exactly: any NaN inside
+    // [i−period+1 … i] keeps hi/lo at NaN.
+    const nanC = new Int32Array(n + 1);
+    let acc = 0;
+    for (let i = 0; i < n; i++) {
+      if (src[i] !== src[i]) acc++;
+      nanC[i + 1] = acc;
+    }
+    const dqHi = new Int32Array(n);
+    const dqLo = new Int32Array(n);
+    let hH = 0, tH = 0, hL = 0, tL = 0;
+    for (let i = 0; i < n; i++) {
+      const v = src[i];
+      if (v === v) {
+        while (tH > hH && src[dqHi[tH - 1]] <= v) tH--;
+        dqHi[tH++] = i;
+        while (tL > hL && src[dqLo[tL - 1]] >= v) tL--;
+        dqLo[tL++] = i;
       }
-      if (bad) continue;
-      hi[i] = h;
-      lo[i] = l;
+      const wStart = i - period + 1;
+      const w0 = wStart < 0 ? 0 : wStart;
+      while (hH < tH && dqHi[hH] < wStart) hH++;
+      while (hL < tL && dqLo[hL] < wStart) hL++;
+      if (
+        i >= period - 1 &&
+        tH > hH && tL > hL &&
+        nanC[i + 1] - nanC[w0] === 0
+      ) {
+        hi[i] = src[dqHi[hH]];
+        lo[i] = src[dqLo[hL]];
+      }
     }
     return { hi, lo };
   }
@@ -132343,7 +132424,9 @@ class StrategyRunner {
       if (!isNaN(fastE[i]) && !isNaN(slowE[i])) macd[i] = fastE[i] - slowE[i];
     }
 
-    const clamp01 = (v) => Math.max(0, Math.min(100, v));
+    // V401 — clamp01 inlined into the loop (the per-bar arrow call was a
+    // measurable slice of the whole search). Math.max(0, Math.min(100, x))
+    // branchlessly identical.
     // Flat window (MACD line pinned) → neutral midline 50
     const stochOf = (src, n) => {
       const out = new Float64Array(n).fill(NaN);
@@ -132351,7 +132434,9 @@ class StrategyRunner {
       for (let i = 0; i < n; i++) {
         if (isNaN(src[i]) || isNaN(hi[i]) || isNaN(lo[i])) continue;
         const range = hi[i] - lo[i];
-        out[i] = range > 0 ? clamp01((100 * (src[i] - lo[i])) / range) : 50;
+        out[i] = range > 0
+          ? Math.max(0, Math.min(100, (100 * (src[i] - lo[i])) / range))
+          : 50;
       }
       return out;
     };
@@ -133161,8 +133246,13 @@ class StrategyRunner {
 
       if (!sessionMode) {
         // DEFAULT MODE — one rule pass per bar, fills at the close price.
-        for (const rule of this.rules) {
-          if (this.shouldEvaluateRule(rule, candle)) {
+        const rulesArr = this.rules;
+        for (let ri = 0; ri < rulesArr.length; ri++) {
+          const rule = rulesArr[ri];
+          // V401 — modifier-free rules (every genome strategy) always
+          // evaluate: shouldEvaluateRule with an empty modifier list is a
+          // guaranteed true — skip the call entirely.
+          if (rule.__noMods || this.shouldEvaluateRule(rule, candle)) {
             try {
               const conditionMet = this.traceRuleCondition(rule, candle);
               if (conditionMet) {
@@ -133221,7 +133311,22 @@ class StrategyRunner {
         }
       }
 
-      const equity = this.calculateEquity(candle.close);
+      // V401 — flat-position equity skip: with size 0 the equity IS the
+      // wallet balance — it changes only when a fill moved the balance.
+      // Most bars of most candidates run flat, so the per-bar
+      // calculateEquity + drawdown bookkeeping collapses to two number
+      // compares. Values stay bit-identical (the cached pair is exactly
+      // what calculateEquity returned for this balance).
+      let equity;
+      if (this.position.size === 0 && this.balance === this._eqFlatBal) {
+        equity = this._eqFlatEq;
+      } else {
+        equity = this.calculateEquity(candle.close);
+        if (this.position.size === 0) {
+          this._eqFlatBal = this.balance;
+          this._eqFlatEq = equity;
+        }
+      }
       if (this.slimEquity) {
         // numbers-only equity tracking: peak / max drawdown / final,
         // exactly what labWindowScore() reads from stats
@@ -133472,7 +133577,47 @@ class StrategyRunner {
     this._reasonCtx = this.light ? null : { hit: null };
     let conditionMet = false;
     try {
-      conditionMet = this.evaluateNode(rule.condition);
+      // V401 — compiled rule plan. Light runs (Lab search) with a
+      // compilable condition skip the per-bar AST walk entirely; the
+      // editor (non-light) keeps the full walk so U29 trigger reasons
+      // record the exact ||-arm that fired. Session mode is excluded:
+      // phase-dependent time accessors make plans unsafe there.
+      if (
+        this.light &&
+        !this.options.noRulePlan &&
+        this.executionMode !== 'open_close'
+      ) {
+        const plan = this._rulePlan(rule);
+        if (!plan) {
+          conditionMet = this.evaluateNode(rule.condition);
+        } else if (plan.t === '&&') {
+          // V401 — inlined flat-&& evaluation (the hot path: every bar of
+          // every light backtest walks this loop).
+          const i = this.currentBar;
+          const parts = plan.parts;
+          conditionMet = true;
+          for (let k = 0; k < parts.length; k++) {
+            const p = parts[k];
+            if (p.t === 's') {
+              let s = p.sv;
+              if (!s) {
+                s = this._densePureSeries(p.node);
+                if (!s) { p.t = 'x'; if (!this._evalPlan(p, i)) { conditionMet = false; break; } continue; }
+                p.sv = s;
+              }
+              const v = s[i];
+              if (v === undefined || v === null || !v) { conditionMet = false; break; }
+            } else if (!this._evalPlan(p, i)) {
+              conditionMet = false;
+              break;
+            }
+          }
+        } else {
+          conditionMet = this._evalPlan(plan, this.currentBar);
+        }
+      } else {
+        conditionMet = this.evaluateNode(rule.condition);
+      }
     } finally {
       const hit = this._reasonCtx ? this._reasonCtx.hit : null;
       this._reasonCtx = null;
@@ -135318,6 +135463,10 @@ class StrategyRunner {
   // NS_CACHE lookup → full build (which also registers the series for
   // cross-candidate reuse). Values carry the dispatch NaN remap where
   // the indicator defines one; raw pass-through series may hold NaN.
+  // V401: pure EXPRESSION subtrees (comparisons, &&/|| chains, ternaries,
+  // range checks) and PACK property accessors (bb(...).mid, macd(...).line)
+  // materialize here too — nested logic chains vectorize end-to-end and
+  // the rule-plan compiler gets a uniform series API for every pure node.
   _densePureSeries(sub) {
     if (!sub || typeof sub !== 'object') return null;
     if (sub.__nsR === this && Array.isArray(sub.__nsS)) return sub.__nsS;
@@ -135341,7 +135490,246 @@ class StrategyRunner {
         return s;
       }
     }
+    if (sub.type === 'BinaryOp' || sub.type === 'UnaryOp' ||
+        sub.type === 'RangeCheck' || sub.type === 'Ternary' ||
+        sub.type === 'TernaryOp') {
+      if (sub.__nsPx === false || !this._nsPure(sub, 0)) return null;
+      let s = this.globalSeriesLookup(sub);
+      if (!s) {
+        s = this.buildExprSeries(sub);
+        if (s) this.globalSeriesStore(sub, s);
+      }
+      if (s) {
+        sub.__nsR = this;
+        sub.__nsS = s;
+        if (this._nsNodes) this._nsNodes.push(sub);
+        else this._nsNodes = [sub];
+        return s;
+      }
+      return null;
+    }
+    if (sub.type === 'PropertyAccess') {
+      const obj = sub.object;
+      const callee = obj && obj.type === 'Call'
+        ? (typeof obj.callee === 'string' ? obj.callee : obj.callee?.name)
+        : null;
+      if (callee && StrategyRunner.PACK_CALLS.has(callee) &&
+          this.staticCallArgs(obj.args || [])) {
+        const s = this.buildPackSeries(sub, callee, obj.args || [], sub.property);
+        if (s) {
+          sub.__nsR = this;
+          sub.__nsS = s;
+          if (this._nsNodes) this._nsNodes.push(sub);
+          else this._nsNodes = [sub];
+          return s;
+        }
+      }
+    }
     return null;
+  }
+
+  // ============================================================
+  // V401 — RULE-PLAN COMPILATION (light runs only)
+  //
+  // The Lab screens/upgrades thousands of candidates; EVERY bar of EVERY
+  // backtest used to walk the whole condition AST with evaluateNode()
+  // (~2-4 µs/bar of interpreter glue) even when all the arithmetic was
+  // already materialized by the ns fast path. A rule PLAN splits the
+  // condition once per (rule, runner):
+  //   { t:'s' }  — the whole subtree is PURE: one dense series lookup
+  //   { t:'&&' | '||' | '!' } — logic over child plans (short-circuit kept)
+  //   { t:'x' }  — state-dependent leaf (pos.* / balance / counters):
+  //                classic per-bar evaluateNode, unchanged semantics
+  // Genome-shaped conditions («A && B && pos.side == "flat"») compile to
+  // a handful of array reads + one tiny state comparison per bar. Plans
+  // are cached on the rule object keyed by runner identity; node series
+  // slots still ride the rebind reset (_nsNodes). Disabled by
+  // options.noRulePlan (parity harness), non-light runs (editor: trigger
+  // reasons need the tree walk) and session mode (phase time purity).
+  // ============================================================
+
+  _rulePlan(rule) {
+    if (rule.__planR === this) return rule.__plan;
+    rule.__planR = this;
+    rule.__plan = this._compileCond(rule.condition, 0);
+    return rule.__plan;
+  }
+
+  // POS_NUMERIC_FIELDS — pos.* properties that are plain number fields of
+  // this.position (a specialized state leaf may read them directly).
+  static POS_NUMERIC_FIELDS = {
+    size: 'size', entries: 'entries',
+    avg_price: 'avgPrice', entry_price: 'entryPrice',
+    margin: 'cost',
+  };
+
+  _compileCond(node, depth) {
+    if (!node || typeof node !== 'object' || depth > 32) return null;
+    if (this._nsPure(node, 0)) return { t: 's', node, sv: null };
+    switch (node.type) {
+      case 'BinaryOp': {
+        // Logic chains FLATTEN into one part list: a && (b && c) ≡
+        // [a, b, c] with the same short-circuit order (the classic slow
+        // path returns strict booleans for && / || — replicated below).
+        // Any OTHER binary op is a leaf — pure comparisons are already
+        // caught above; impure ones specialize to state fast forms when
+        // possible (pos.side == "flat" …) or stay classic 'x'.
+        if (node.operator === '&&' || node.operator === '||') {
+          const parts = [];
+          const flat = (n) => {
+            const c = this._compileCond(n, depth + 1);
+            if (!c) return false;
+            if (c.t === node.operator) { for (const q of c.parts) parts.push(q); }
+            else parts.push(c);
+            return true;
+          };
+          if (!flat(node.left) || !flat(node.right)) return null;
+          // V401 — state leaves first. All pure parts are side-effect-free
+          // by the purity contract and the specialized state leaves are
+          // read-only position checks, so (A && x) ≡ (x && A) exactly;
+          // generic 'x' leaves may mutate counters and keep their order.
+          // While a position is open the entry rule's whole chain dies on
+          // the cheap state leaf without touching a single series.
+          if (parts.length > 1) {
+            const state = [], rest = [];
+            for (const q of parts) (q.t === 'side' || q.t === 'posnum' ? state : rest).push(q);
+            if (state.length && rest.length) {
+              parts.length = 0;
+              for (const q of state) parts.push(q);
+              for (const q of rest) parts.push(q);
+            }
+          }
+          return { t: node.operator, parts, node };
+        }
+        return this._compileStateLeaf(node) || { t: 'x', node };
+      }
+      case 'UnaryOp': {
+        if (node.operator !== '!') return null;
+        const c = this._compileCond(node.operand, depth + 1);
+        return c ? { t: '!', c, node } : null;
+      }
+      // V401 — any other impure node (state ternaries, counter
+      // mutations…) stays classic per-bar: an 'x' leaf, NOT a plan
+      // failure. The genome condition «A && B && pos.side == "flat"»
+      // must compile to [series && … && side], not to null.
+      default:
+        return { t: 'x', node };
+    }
+  }
+
+  // Specialized state leaves — the per-bar cost of a classic
+  // pos.* comparison is a full evaluateNode walk (~0.5 µs); these
+  // precompiled forms read this.position directly with EXACTLY the
+  // slow path's semantics:
+  //   pos.side ==/!= "x"  → String(left) === String(right) on plain
+  //                         strings ≡ strict === / !==
+  //   pos.<num> <op> K    → extractNumber(plain number field) = the
+  //                         field itself; K is bar-constant (_constNum)
+  _compileStateLeaf(node) {
+    if (node.type !== 'BinaryOp') return null;
+    const op = node.operator;
+    if (op === '==' || op === '!=') {
+      const L = node.left, R = node.right;
+      if (L.type === 'PropertyAccess' && L.object && L.object.type === 'Identifier' &&
+          L.object.name === 'pos' && L.property === 'side' &&
+          R.type === 'String') {
+        return { t: 'side', neg: op === '!=', sv: String(R.value), node };
+      }
+      return null;
+    }
+    if (op === '<' || op === '<=' || op === '>' || op === '>=') {
+      const L = node.left, R = node.right;
+      if (L.type === 'PropertyAccess' && L.object && L.object.type === 'Identifier' &&
+          L.object.name === 'pos') {
+        const f = StrategyRunner.POS_NUMERIC_FIELDS[L.property];
+        if (f) {
+          const k = this._constNum(R);
+          if (k !== null && typeof k === 'number') {
+            return { t: 'posnum', f, op, k, node };
+          }
+        }
+      }
+      return null;
+    }
+    return null;
+  }
+
+  _evalPlan(p, i) {
+    switch (p.t) {
+      case 's': {
+        let s = p.sv;
+        if (!s) {
+          s = this._densePureSeries(p.node);
+          if (!s) { p.t = 'x'; return this.evaluateNode(p.node); }
+          p.sv = s;
+        }
+        const v = s[i];
+        return v === undefined || v === null ? false : !!v;
+      }
+      case '&&': {
+        const ps = p.parts;
+        for (let k = 0; k < ps.length; k++) {
+          if (!this._evalPlan(ps[k], i)) return false;
+        }
+        return true;
+      }
+      case '||': {
+        const ps = p.parts;
+        for (let k = 0; k < ps.length; k++) {
+          if (this._evalPlan(ps[k], i)) return true;
+        }
+        return false;
+      }
+      case '!':  return !this._evalPlan(p.c, i);
+      case 'side':
+        return p.neg
+          ? this.position.side !== p.sv
+          : this.position.side === p.sv;
+      case 'posnum': {
+        const v = this.position[p.f];
+        const x = typeof v === 'number' ? v : this.extractNumber(v);
+        switch (p.op) {
+          case '<':  return x < p.k;
+          case '<=': return x <= p.k;
+          case '>':  return x > p.k;
+          default:   return x >= p.k;
+        }
+      }
+      default:   return this.evaluateNode(p.node);
+    }
+  }
+
+  // V401 — RAW per-bar source array for windowed-statistics builds
+  // (zscore / sum / avg / stdev …). Every entry comes from the SAME
+  // resolveSeriesValue the scalar path reads per window element, so the
+  // array is bit-identical to what the naive scan would see — the build
+  // only replaces n×p resolves with n. currentBar is restored around the
+  // extraction (resolveSeriesValue may evaluate the node at each bar).
+  _denseSourceRaw(node) {
+    const n = this.data.length;
+    if (!n) return null;
+    const src = new Array(n);
+    const saved = this.currentBar;
+    try {
+      for (let i = 0; i < n; i++) src[i] = this.resolveSeriesValue(node, i);
+    } catch (_e) {
+      return null;   // unproven source → generic scalar loop
+    } finally {
+      this.currentBar = saved;
+    }
+    return src;
+  }
+
+  // The scalar NaN fallback of calcZscore / aggregateFn:
+  // extractNumber(evaluateNode(expr)) evaluated AT the window bar.
+  _denseNanFallback(node, bar) {
+    const saved = this.currentBar;
+    try {
+      this.currentBar = bar;
+      return this.extractNumber(this.evaluateNode(node));
+    } finally {
+      this.currentBar = saved;
+    }
   }
 
   // Bar-constant numeric operand (Number / Percent / Boolean / const
@@ -135396,7 +135784,11 @@ class StrategyRunner {
         return out;
       }
 
-      // ---- comparisons vs a bar-constant operand ----
+      // ---- comparisons vs a bar-constant operand, or SERIES vs SERIES ----
+      // V401: when neither side is a bar-constant (c < vwma(c, p),
+      // c < bb(20, 2).mid, ema(c, 8) > ema(c, 21) …) both dense series
+      // still compare bar-by-bar with the same NaN→0 (extractNumber)
+      // coercion and the ==/!= 1e-9 epsilon of the slow path.
       if (op === '<' || op === '<=' || op === '>' || op === '>=' ||
           op === '==' || op === '!=') {
         let L = null, R = null, k = null, mirrored = false;
@@ -135405,18 +135797,39 @@ class StrategyRunner {
           // String-const right keeps the string-equality slow path
           if (node.right && node.right.type === 'String') return null;
           k = this._constNum(node.right);
-          if (k === null) return null;
+          if (k === null) {
+            R = this._densePureSeries(node.right);
+            if (!R) return null;
+            k = 'S';   // marker: both sides dense
+          }
         } else {
           R = this._densePureSeries(node.right);
           if (!R) return null;
           if (node.left && node.left.type === 'String') return null;
           k = this._constNum(node.left);
-          if (k === null) return null;
+          if (k === null) {
+            L = this._densePureSeries(node.left);
+            if (!L) return null;
+            k = 'S';
+          }
           mirrored = true;
         }
         const out = new Array(n);
         // extractNumber(NaN) === 0 — the slow path compares the
         // COERCED value, so raw-NaN series entries coerce to 0 here too.
+        if (k === 'S') {
+          // V401 — series vs series (mirrored is irrelevant: both sides dense)
+          // extractNumber(null/undefined/NaN) === 0 — same coercion per entry.
+          switch (op) {
+            case '<':  for (let i = 0; i < n; i++) { let x = L[i]; x = (x == null || x !== x) ? 0 : x; let y = R[i]; y = (y == null || y !== y) ? 0 : y; out[i] = x < y; } break;
+            case '<=': for (let i = 0; i < n; i++) { let x = L[i]; x = (x == null || x !== x) ? 0 : x; let y = R[i]; y = (y == null || y !== y) ? 0 : y; out[i] = x <= y; } break;
+            case '>':  for (let i = 0; i < n; i++) { let x = L[i]; x = (x == null || x !== x) ? 0 : x; let y = R[i]; y = (y == null || y !== y) ? 0 : y; out[i] = x > y; } break;
+            case '>=': for (let i = 0; i < n; i++) { let x = L[i]; x = (x == null || x !== x) ? 0 : x; let y = R[i]; y = (y == null || y !== y) ? 0 : y; out[i] = x >= y; } break;
+            case '==': for (let i = 0; i < n; i++) { let x = L[i]; x = (x == null || x !== x) ? 0 : x; let y = R[i]; y = (y == null || y !== y) ? 0 : y; out[i] = Math.abs(x - y) < 1e-9; } break;
+            default:   for (let i = 0; i < n; i++) { let x = L[i]; x = (x == null || x !== x) ? 0 : x; let y = R[i]; y = (y == null || y !== y) ? 0 : y; out[i] = Math.abs(x - y) >= 1e-9; } break;
+          }
+          return out;
+        }
         if (!mirrored) {
           switch (op) {
             case '<':  for (let i = 0; i < n; i++) { const v = L[i]; const x = v !== v ? 0 : v; out[i] = x < k; } break;
@@ -135729,6 +136142,215 @@ class StrategyRunner {
         }
         return true;
       }
+
+      // V401 — regression family as one series build per (source, params).
+      // Values come from the SAME linregAt / vwLinregAt the scalar
+      // dispatch uses, so every entry is bit-identical; the build only
+      // removes the per-bar dispatch glue and lets NS_CACHE share the
+      // series across hill-climb mutants. `linreg`'s optional offset arg
+      // must be bar-constant (Number / Percent / const @param) — anything
+      // else falls back to the generic loop.
+      case 'linreg':
+      case 'slope':
+      case 'vwlr':
+      case 'vwls': {
+        const a0 = args && args[0];
+        if (!a0) return false;
+        const isSlope = name === 'slope';
+        const isVw = name === 'vwlr' || name === 'vwls';
+        const period = this.resolvePeriodArg(args[1], 20);
+        let offset = 0;
+        if (!isSlope && !isVw && args[2]) {
+          const k = this._constNum(args[2]);
+          if (k === null) return false;
+          offset = Math.max(0, Math.round(k));
+        }
+        // V401 — raw-field sources read through one dense array: the
+        // per-window sums keep the EXACT same values and accumulation
+        // order as linregAt (same getRawField numbers, j = 0..period-1),
+        // so every entry is bit-identical — the build only removes the
+        // per-element switch+call glue. Expr sources stay on linregAt.
+        const field = this.resolveSourceField(a0);
+        if (field && !isVw) {
+          const src = new Array(n);
+          for (let i = 0; i < n; i++) src[i] = this.getRawField(field, i);
+          const wantSlope = isSlope;
+          for (let bar = 0; bar < n; bar++) {
+            const start = bar - period + 1;
+            if (period < 2 || start < 0) {
+              // warmup — scalar semantics: linreg → CLOSE (hardwired in the
+              // dispatch), slope → 0
+              out[bar] = wantSlope ? 0 : this.getRawField('c', bar);
+              continue;
+            }
+            let sumX = 0, sumY = 0, sumXY = 0, sumX2 = 0;
+            for (let j = 0; j < period; j++) {
+              const y = src[start + j];
+              if (y !== y) { sumX = NaN; break; }
+              sumX  += j;
+              sumY  += y;
+              sumXY += j * y;
+              sumX2 += j * j;
+            }
+            if (sumX !== sumX) {
+              out[bar] = wantSlope ? 0 : this.getRawField('c', bar);
+              continue;
+            }
+            const denom = period * sumX2 - sumX * sumX;
+            if (denom === 0) {
+              out[bar] = wantSlope ? 0 : this.getRawField('c', bar);
+              continue;
+            }
+            const slope     = (period * sumXY - sumX * sumY) / denom;
+            if (wantSlope) { out[bar] = isNaN(slope) ? 0 : slope; continue; }
+            const intercept = (sumY - slope * sumX) / period;
+            const val = intercept + slope * (period - 1 - offset);
+            out[bar] = isNaN(val) ? this.getRawField('c', bar) : val;
+          }
+          return true;
+        }
+        for (let i = 0; i < n; i++) {
+          if (isVw) {
+            const lr = this.vwLinregAt(a0, period, i);
+            out[i] = (!lr || isNaN(lr.value)) ? this.getRawField('c', i) : lr.value;
+          } else if (isSlope) {
+            const lr = this.linregAt(a0, period, 0, i);
+            out[i] = (!lr || isNaN(lr.slope)) ? 0 : lr.slope;
+          } else {
+            const lr = this.linregAt(a0, period, offset, i);
+            out[i] = (!lr || isNaN(lr.value)) ? this.getRawField('c', i) : lr.value;
+          }
+        }
+        return true;
+      }
+
+      // V401 — windowed statistics over a RAW dense source: the source
+      // values are extracted once via the same resolveSeriesValue the
+      // scalar path reads per window element; each bar's fresh window
+      // pass then reads a plain array with the SAME accumulation order —
+      // bit-identical results, no per-element dispatch. NaN entries keep
+      // the exact calcZscore / aggregateFn fallback
+      // (extractNumber(evaluateNode(expr)) at that bar).
+      case 'zscore': {
+        const a0 = args && args[0];
+        if (!a0) return false;
+        const period = this.resolvePeriodArg(args[1], 20);
+        const src = this._denseSourceRaw(a0);
+        if (!src) return false;
+        for (let bar = 0; bar < n; bar++) {
+          const m = Math.min(period, bar + 1);
+          if (m < 2) { out[bar] = 0; continue; }
+          let sum = 0, sum2 = 0, count = 0;
+          for (let i = 0; i < m; i++) {
+            const v = src[bar - i];
+            const num = v === v ? v : this._denseNanFallback(a0, bar - i);
+            if (num === num) { sum += num; sum2 += num * num; count++; }
+          }
+          if (count < 2) { out[bar] = 0; continue; }
+          const mean = sum / count;
+          const variance = sum2 / count - mean * mean;
+          const sd = variance > 0 ? Math.sqrt(variance) : 0;
+          if (sd === 0) { out[bar] = 0; continue; }
+          const cur = src[bar];
+          const curNum = cur === cur ? cur : this._denseNanFallback(a0, bar);
+          out[bar] = (curNum - mean) / sd;
+        }
+        return true;
+      }
+      case 'sum':
+      case 'avg':
+      case 'stdev':
+      case 'highest':
+      case 'lowest': {
+        // OHLCV highest/lowest already ride the cached rolling extremum
+        // inside aggregateFn (O(1) per bar) — leave them there.
+        if ((name === 'highest' || name === 'lowest') &&
+            args && args[0] && args[0].type === 'OHLCV') return false;
+        const a0 = args && args[0];
+        if (!a0) return false;
+        const period = this.resolvePeriodArg(args[1], 10);
+        const src = this._denseSourceRaw(a0);
+        if (!src) return false;
+        for (let bar = 0; bar < n; bar++) {
+          const count = Math.min(period, bar + 1);
+          if (count === 0) { out[bar] = 0; continue; }
+          if (name === 'stdev') {
+            const vals = new Array(count);
+            let sum = 0;
+            for (let i = 0; i < count; i++) {
+              const v = src[bar - i];
+              const num = v === v ? v : this._denseNanFallback(a0, bar - i);
+              vals[i] = num;
+              sum += num;
+            }
+            const avg = sum / count;
+            let acc = 0;
+            for (let i = 0; i < count; i++) acc += Math.pow(vals[i] - avg, 2);
+            out[bar] = Math.sqrt(acc / count);
+          } else if (name === 'highest' || name === 'lowest') {
+            // exact aggregateFn('max'/'min') semantics incl. NaN fallback
+            let best = name === 'highest' ? -Infinity : Infinity;
+            for (let i = 0; i < count; i++) {
+              const v = src[bar - i];
+              const num = v === v ? v : this._denseNanFallback(a0, bar - i);
+              best = name === 'highest' ? Math.max(best, num) : Math.min(best, num);
+            }
+            out[bar] = best;
+          } else {
+            let sum = 0;
+            for (let i = 0; i < count; i++) {
+              const v = src[bar - i];
+              sum += v === v ? v : this._denseNanFallback(a0, bar - i);
+            }
+            out[bar] = name === 'avg' ? sum / count : sum;
+          }
+        }
+        return true;
+      }
+      case 'median': {
+        // V401 — exact median over a raw dense source: same values, same
+        // NaN fallback, same numeric sort — the build only removes the
+        // per-element resolveSeriesValue dispatch (n×p → n).
+        const a0 = args && args[0];
+        if (!a0) return false;
+        const period = this.resolvePeriodArg(args[1], 10);
+        const src = this._denseSourceRaw(a0);
+        if (!src) return false;
+        const scratch = new Float64Array(period);
+        for (let bar = 0; bar < n; bar++) {
+          const m = Math.min(period, bar + 1);
+          let cnt = 0;
+          for (let i = 0; i < m; i++) {
+            const v = src[bar - i];
+            const num = v === v ? v : this._denseNanFallback(a0, bar - i);
+            if (num === num) scratch[cnt++] = num;
+          }
+          if (!cnt) { out[bar] = 0; continue; }
+          const view = scratch.subarray(0, cnt).sort();
+          const mid = Math.floor(cnt / 2);
+          out[bar] = cnt % 2 === 0 ? (view[mid - 1] + view[mid]) / 2 : view[mid];
+        }
+        return true;
+      }
+
+      case 'willr': {
+        // V401 — Williams %R over the cached rolling extremum (exact same
+        // max/min values as the scalar scan, O(1) per bar, shared across
+        // every candidate via RL_CACHE).
+        const period = this.resolvePeriodArg(args[0], 14);
+        const HH = this.getRollingExtremum('h', 0, period, 'agg', 'max');
+        const LL = this.getRollingExtremum('l', 0, period, 'agg', 'min');
+        for (let i = 0; i < n; i++) {
+          if (i < period - 1) { out[i] = -50; continue; }
+          const highest = HH[i];
+          const lowest  = LL[i];
+          const range = highest - lowest;
+          out[i] = range > 0
+            ? ((highest - this.data[i].close) / range) * -100
+            : -50;
+        }
+        return true;
+      }
       default:
         break;
     }
@@ -135758,6 +136380,60 @@ class StrategyRunner {
           out[i] = (pa >= pb && ca < cb &&
             pa === pa && pb === pb && ca === ca && cb === cb) ? true : false;
         }
+      }
+      return true;
+    }
+
+    // V401 — VECTORIZED DIVERGENCE (bullish_divergence / bearish_divergence).
+    // The scalar dispatch is O(lookback) PER BAR (window scan) and paid it
+    // on every bar of every candidate that used a divergence family — the
+    // single hottest kernel of the whole search (~15% of lab CPU). This
+    // build is one O(n) monotonic-deque pass over the same window
+    // [b−lookback, b−1] with the EXACT tie behavior of the scalar scan:
+    // the scalar loop walks i from b−2 DOWN to max(0, b−lookback) keeping
+    // a candidate on `low[i] <= best` (bearish: high[i] >= best), so the
+    // OLDEST extreme wins ties — the deque pops back strictly (>, <) and
+    // therefore keeps every equal extremum with the oldest at the front.
+    // Price gate, NaN gate and the strict > / < oscillator comparison
+    // replicate bullishDivergence / bearishDivergence verbatim.
+    if (name === 'bullish_divergence' || name === 'bearish_divergence') {
+      const a0 = args && args[0];
+      if (!a0) return false;
+      const lookback = this.resolvePeriodArg(args[1], 30);
+      if (lookback < 2) return false;
+      const osc = this._densePureSeries(a0);
+      if (!osc) return false;   // unproven arg → generic scalar loop
+      const data = this.data;
+      const bull = name === 'bullish_divergence';
+      const dq = new Int32Array(n);
+      let head = 0, tail = 0, nextAdd = 0;
+      for (let b = 0; b < n; b++) {
+        if (b < 2) { out[b] = false; continue; }
+        while (nextAdd <= b - 1) {
+          const idx = nextAdd++;
+          if (bull) {
+            while (tail > head && data[dq[tail - 1]].low > data[idx].low) tail--;
+          } else {
+            while (tail > head && data[dq[tail - 1]].high < data[idx].high) tail--;
+          }
+          dq[tail++] = idx;
+        }
+        const wStart = b - lookback;
+        while (head < tail && dq[head] < wStart) head++;
+        const prevIdx = dq[head];
+        let res = false;
+        if (bull) {
+          if (data[b].low < data[prevIdx].low) {
+            const oPrev = osc[prevIdx], oCur = osc[b];
+            if (!(isNaN(oPrev) || isNaN(oCur))) res = oCur > oPrev;
+          }
+        } else {
+          if (data[b].high > data[prevIdx].high) {
+            const oPrev = osc[prevIdx], oCur = osc[b];
+            if (!(isNaN(oPrev) || isNaN(oCur))) res = oCur < oPrev;
+          }
+        }
+        out[b] = res;
       }
       return true;
     }
@@ -137880,14 +138556,28 @@ class StrategyRunner {
     const start = barIndex - period + 1;
     if (start < 0) return NaN;
 
+    // V401 — resolve the source ONCE per call (the node never changes
+    // mid-window); values and accumulation order are untouched.
+    const field = this.resolveSourceField(node);
     let sumX = 0, sumY = 0, sumXY = 0, sumX2 = 0;
-    for (let j = 0; j < period; j++) {
-      const y = this.sourceValueAt(node, start + j);
-      if (isNaN(y)) return NaN;
-      sumX  += j;
-      sumY  += y;
-      sumXY += j * y;
-      sumX2 += j * j;
+    if (field) {
+      for (let j = 0; j < period; j++) {
+        const y = this.getRawField(field, start + j);
+        if (isNaN(y)) return NaN;
+        sumX  += j;
+        sumY  += y;
+        sumXY += j * y;
+        sumX2 += j * j;
+      }
+    } else {
+      for (let j = 0; j < period; j++) {
+        const y = this.resolveSeriesValue(node, start + j);
+        if (isNaN(y)) return NaN;
+        sumX  += j;
+        sumY  += y;
+        sumXY += j * y;
+        sumX2 += j * j;
+      }
     }
 
     const denom = period * sumX2 - sumX * sumX;
@@ -137913,16 +138603,31 @@ class StrategyRunner {
     const start = barIndex - period + 1;
     if (start < 0) return NaN;
 
+    // V401 — source resolved once per call (see linregAt).
+    const field = this.resolveSourceField(node);
     let sw = 0, swx = 0, swy = 0, swxy = 0, swxx = 0;
-    for (let j = 0; j < period; j++) {
-      const y = this.sourceValueAt(node, start + j);
-      if (isNaN(y)) return NaN;
-      const w = Math.max(0, this.getRawField('v', start + j) || 0);
-      sw   += w;
-      swx  += w * j;
-      swy  += w * y;
-      swxy += w * j * y;
-      swxx += w * j * j;
+    if (field) {
+      for (let j = 0; j < period; j++) {
+        const y = this.getRawField(field, start + j);
+        if (isNaN(y)) return NaN;
+        const w = Math.max(0, this.getRawField('v', start + j) || 0);
+        sw   += w;
+        swx  += w * j;
+        swy  += w * y;
+        swxy += w * j * y;
+        swxx += w * j * j;
+      }
+    } else {
+      for (let j = 0; j < period; j++) {
+        const y = this.resolveSeriesValue(node, start + j);
+        if (isNaN(y)) return NaN;
+        const w = Math.max(0, this.getRawField('v', start + j) || 0);
+        sw   += w;
+        swx  += w * j;
+        swy  += w * y;
+        swxy += w * j * y;
+        swxx += w * j * j;
+      }
     }
     if (sw <= 0) {
       const lr = this.linregAt(node, period, 0, barIndex);
@@ -146610,7 +147315,11 @@ class StrategyLab {
     this.capped = this.coins.some((c) => c.capped);
 
     this.options = {
-      chains:       Math.max(1, Math.min(8, options.chains || 4)),
+      // V401 — cap 8 → 16: the pool runs one shard per core (hw−1) and every
+      // extra chain is another island — on 12+ core machines 8 chains left
+      // real cores idle. Chain counts beyond the shard count distribute
+      // round-robin (_labDistributeChains), so nothing else changes.
+      chains:       Math.max(1, Math.min(16, options.chains || 4)),
       maxEvals:     Math.max(10, options.maxEvals || 300),
       // Time cap. 0 / null / undefined = NO time limit — the eval
       // budget is the only stop. A huge budget ("300 000 evals") used
@@ -152072,7 +152781,7 @@ window.__dslMarksV375 = (function () {
         const cur = curSymTf();
         const a = state.active;
         return {
-            version: 'v400',
+            version: 'v402',
             mode: state.mode,
             cfg: state.cfg,
             stamp: cur.stamp,
@@ -152094,7 +152803,7 @@ window.__dslMarksV375 = (function () {
     }
 
     return {
-        version: 'v400',
+        version: 'v402',
         setResult, clear, removeMarks: clear, clearIfOwnedBy, getActive,
         hasResult, isEnabled, setEnabled, getMode, setMode, renderOverlay,
         getConfig, setConfig,                   // V397: rich appearance settings
@@ -152647,7 +153356,7 @@ window.__dslTabsV376 = (function () {
         page.innerHTML =
             '<div class="ind-dsl-cfgrow">' +
                 field('Budget', num('dsl-lab-evals', cfg.maxEvals, 10, 200000, 10), 'evaluations (strategy backtests); cached hits are free') +
-                field('Chains', num('dsl-lab-chains', cfg.chains, 1, 8, 1), 'parallel island searches') +
+                field('Chains', num('dsl-lab-chains', cfg.chains, 1, 16, 1), 'parallel island searches — about as many as CPU cores') +
                 field('Sides', sel('dsl-lab-sides', [['both', 'Both'], ['long', 'Long'], ['short', 'Short'], ['dual', 'Dual']], cfg.sides), 'dual = long+short in one strategy') +
                 field('Score', sel('dsl-lab-score', [['pnl', 'PnL'], ['winrate', 'Win rate']], cfg.scoreMode)) +
                 field('Exits', sel('dsl-lab-exits', [['any', 'Any'], ['no_tp', 'No TP'], ['no_sl', 'No SL'], ['signal', 'Signal only']], cfg.exitMode), 'which stop/target orders the generator may use') +
@@ -152784,7 +153493,7 @@ window.__dslTabsV376 = (function () {
 
         const saveCfg = () => {
             cfg.maxEvals = Math.max(10, Number(q('#dsl-lab-evals').value) || 150);
-            cfg.chains = Math.max(1, Math.min(8, Number(q('#dsl-lab-chains').value) || 4));
+            cfg.chains = Math.max(1, Math.min(16, Number(q('#dsl-lab-chains').value) || 4));
             cfg.sides = q('#dsl-lab-sides').value;
             cfg.scoreMode = q('#dsl-lab-score').value;
             cfg.exitMode = q('#dsl-lab-exits').value;
@@ -152881,7 +153590,10 @@ window.__dslTabsV376 = (function () {
             } catch (_) {}
             const scrollEl = (out.closest && out.closest('.ind-dsl-scroll')) || null;
             const outTop = out.scrollTop, scTop = scrollEl ? scrollEl.scrollTop : 0;
+            // V402: the board names ITS OWN dataset — after a ticker/TF
+            // switch the leaderboard still belongs to the run's candles.
             let h = '<div class="ind-dsl-tblhead">' + (live ? 'Live board' : 'Leaderboard') + ' — ' + rows.length + ' strategies found' +
+                (RT.symbol ? ' · ' + escH(RT.symbol) + ' ' + escH(String(RT.tf || '')) : '') +
                 (live ? ' (search still running)' : '') + '</div>';
             rows.slice(0, 24).forEach((e, i) => {
                 const st = e.stats || (e.full && e.full.stats) || null;
@@ -152971,7 +153683,7 @@ window.__dslTabsV376 = (function () {
             //   Chains), so chains=8 still runs 8 chains on hw−1 shards with
             //   the same total eval throughput — the main thread just breathes.
             const workers = Math.max(1, hw - 1);
-            return Math.max(1, Math.min(8, workers, byBudget, Math.max(1, chains | 0)));
+            return Math.max(1, Math.min(16, workers, byBudget, Math.max(1, chains | 0)));   // V401 — 8 → 16
         }
         const _labPoolState = (window.__dslLabPoolV390 = window.__dslLabPoolV390 || { pool: null, size: 0 });
         function _labEngineText() {
@@ -153130,6 +153842,7 @@ window.__dslTabsV376 = (function () {
             RT.t0 = Date.now(); RT.endedAt = 0;
             RT.symbol = (data.symbol || '');
             RT.tf = (data.tf || '');
+            RT.bars = (data.ohlcv && data.ohlcv.length) | 0;   // V402 — frozen at start for the header
             RT.statusText = '';
             // V399-resume: consumed once — a manual restart runs full budget.
             window.__dslLabResumeV399 = null;
@@ -153137,6 +153850,8 @@ window.__dslTabsV376 = (function () {
             // through the run and stay as «✓ done · N» until the Lab opens.
             RT.miniDismissed = false;
             RT.notify();
+            // V401 — hold the anti-freeze Web Lock while the run lives
+            try { window.__dslLabKeepaliveV401.acquire(); } catch (_) {}
             _labSetButtons(true);
             try { q('#dsl-lab-progwrap').style.display = ''; } catch (_) {}
             out.innerHTML = '<div class="ind-dsl-hint">Inventing strategies…</div>';
@@ -153147,6 +153862,7 @@ window.__dslTabsV376 = (function () {
                 const lb = (res && res.leaderboard) || [];
                 renderBoard(lb, false);
                 _ckptSave('done', lb, true);   // V399-resume
+                try { window.__dslRunCkptV399.clearData(); } catch (_) {}   // V401 — dataset snapshot consumed
                 const found = lb.filter((e) => e && e.code && !e.seedRow && !e.reference).length;
                 RT.status = 'done'; RT.endedAt = Date.now();
                 _setStatus('<div class="ind-dsl-status" data-rt-status="1">Lab finished in ' + ((Date.now() - RT.t0) / 1000).toFixed(1) + 's · ' +
@@ -153161,6 +153877,8 @@ window.__dslTabsV376 = (function () {
                 RT.notify();
             } finally {
                 if (RT.jobSingle === jobLocal) RT.jobSingle = null;
+                // V401 — run over → the tab may freeze again
+                try { window.__dslLabKeepaliveV401.release(); } catch (_) {}
                 _labSetButtons(false);
             }
         }
@@ -153204,10 +153922,13 @@ window.__dslTabsV376 = (function () {
             RT.t0 = pjob.t0; RT.endedAt = 0;
             RT.symbol = (data.symbol || '');
             RT.tf = (data.tf || '');
+            RT.bars = (data.ohlcv && data.ohlcv.length) | 0;   // V402 — frozen at start for the header
             RT.statusText = '';
             // V393: a NEW run re-arms the on-chart mini pill (see startSingleLab)
             RT.miniDismissed = false;
             RT.notify();
+            // V401 — hold the anti-freeze Web Lock while the run lives
+            try { window.__dslLabKeepaliveV401.acquire(); } catch (_) {}
             _labSetButtons(true);
             try { q('#dsl-lab-progwrap').style.display = ''; } catch (_) {}
             out.innerHTML = '<div class="ind-dsl-hint">Inventing strategies — ' + threads + ' worker shards…</div>';
@@ -153371,6 +154092,8 @@ window.__dslTabsV376 = (function () {
         function _labFinalize(stopped) {
             if (!pjob || pjob.finished) return;
             pjob.finished = true;
+            // V401 — run over → the tab may freeze again
+            try { window.__dslLabKeepaliveV401.release(); } catch (_) {}
             try { document.removeEventListener('visibilitychange', pjob._onVis); } catch (_) {}
             if (pjob._bootT) { clearTimeout(pjob._bootT); pjob._bootT = null; }
             if (pjob._stopT) { clearTimeout(pjob._stopT); pjob._stopT = null; }
@@ -153405,6 +154128,7 @@ window.__dslTabsV376 = (function () {
             const merged = Array.from(byCode.values()).sort((a, b) => (b.fitness || -Infinity) - (a.fitness || -Infinity));
             renderBoard(merged, false);
             _ckptSave('done', merged, true);   // V399-resume: final board survives reload (no auto-resume on 'done')
+            try { window.__dslRunCkptV399.clearData(); } catch (_) {}   // V401 — dataset snapshot consumed
             const found = merged.filter((e) => e && e.code && !e.seedRow && !e.reference).length;
             const t0 = pjob.t0, threads = pjob.threads, wasStop = stopped || pjob.stopReq;
             pjob = null; RT.job = null;
@@ -153451,7 +154175,38 @@ window.__dslTabsV376 = (function () {
             // background run is alive
             if (RT.status === 'running') { _syncFromRT(); return; }
             saveCfg();
-            const data = getData();
+            // V401 — AUTO-RESUME uses the checkpoint's OWN dataset snapshot:
+            // the freshly re-loaded chart may carry a different bar count
+            // («количество свечей может поменяться самовольно») — the resumed
+            // search must run on the candles it was interrupted on. A manual
+            // start snapshots the CURRENT chart data instead (once per run).
+            const RS0 = (window.__dslLabResumeV399 && window.__dslLabResumeV399.kind === undefined)
+                ? window.__dslLabResumeV399 : null;
+            let data = null;
+            if (RS0) {
+                data = window.__dslRunCkptV399.loadData(RS0.symbol, RS0.tf);
+                if (data && (!RS0.symbol || !data.symbol || data.symbol === RS0.symbol)) {
+                    console.info('[Lab] resume uses the checkpoint dataset (' + data.bars + ' bars)');
+                } else {
+                    data = null;   // snapshot missing/mismatched — live data
+                }
+                if (!data) {
+                    // V402 — no usable snapshot: fall back to the live chart
+                    // ONLY if it is still the instrument+TF the run started
+                    // on. Otherwise the remaining budget, the resume board
+                    // and the tested-genome dedup would silently mix results
+                    // from OTHER candles — the checkpoint is dropped instead.
+                    const d0 = getData();
+                    const sameSym = !RS0.symbol || !!(d0 && d0.symbol === RS0.symbol);
+                    const sameTf = !RS0.tf || !!(d0 && String(d0.tf || '') === String(RS0.tf || ''));
+                    if (!(sameSym && sameTf)) { window.__dslLabResumeV399 = null; console.warn('[Lab] resume dropped — checkpoint symbol/tf no longer match the chart'); }   // not resumable on other data
+                    data = d0;
+                }
+            }
+            if (!data) {
+                data = getData();
+                if (data) window.__dslRunCkptV399.saveData(data);
+            }
             if (!data) { out.innerHTML = '<div class="ind-dsl-errbox">no chart data — open a symbol first (need ≥ 30 candles)</div>'; return; }
             const seedNum = seedToInt(cfg.seed);
             const threads = _labPickThreads(cfg.maxEvals, cfg.chains);
@@ -153548,6 +154303,9 @@ window.__dslTabsV376 = (function () {
             //   tab fires the visibilitychange kick which redraws once from
             //   the fresh RT state.
             if (typeof document !== 'undefined' && document.hidden) return;
+            // V402: the header line follows the run — locked to the run's
+            //   own symbol/tf while it lives, back to the chart when idle.
+            try { if (window.__dslLabSyncSrcV402) window.__dslLabSyncSrcV402(); } catch (_) {}
             const running = RT.status === 'running';
             _labSetButtons(running);
             if (running) {
@@ -153643,6 +154401,101 @@ window.__dslRunCkptV399 = {
     },
 };
 window.__dslLabResumeV399 = null;   // pending auto-resume payload (consumed once by the run starter)
+
+// ═══ V401: BACKGROUND-TAB KEEPALIVE — a Web Lock against tab freezing ═══
+// «на другой вкладке инвент останавливается почти полностью». Chrome's
+// Tab Freezing / Memory Saver freezes a HIDDEN tab after ~5 minutes — and
+// a frozen renderer stops the WORKERS too: MessageChannel macro-tasks and
+// worker threads cannot help against a frozen process. A page that HOLDS
+// a Web Lock is exempt from freezing (documented Chromium behaviour — the
+// lock manager must stay able to wake waiters, so the event loop lives).
+// One SHARED lock ("ce-lab-run-keepalive") is held for the lifetime of a
+// research run and released the moment it finishes/stops. Reference-
+// counted: a parallel→single fallback keeps it alive until the last run
+// ends; no run — no lock — the tab becomes freezable again.
+window.__dslLabKeepaliveV401 = {
+    _refs: 0,
+    _release: null,
+    acquire() {
+        this._refs++;
+        if (this._release) return;
+        try {
+            if (typeof navigator === 'undefined' || !navigator.locks || !navigator.locks.request) return;
+            let rel = null;
+            const held = new Promise((res) => { rel = res; });
+            navigator.locks.request('ce-lab-run-keepalive', { mode: 'shared' }, () => held);
+            this._release = rel;
+        } catch (_) {}
+    },
+    release() {
+        this._refs = Math.max(0, this._refs - 1);
+        if (this._refs === 0 && this._release) {
+            try { this._release(); } catch (_) {}
+            this._release = null;
+        }
+    },
+};
+
+// ═══ V401: RUN DATASET SNAPSHOT — the resume uses the ORIGINAL candles ═══
+// «когда инвент возобновляется, количество свечей может поменяться
+// самовольно» — after a crash/reload the chart re-loads from the feed and
+// may carry a different bar count; the resumed search then ran on OTHER
+// data. The dataset the search uses is snapshotted into localStorage ONCE
+// per run start (the engine caps to the last 4000 bars — the snapshot
+// stores exactly that slice), and the auto-resume prefers it over the
+// freshly loaded chart candles. Cleared when a run finishes (status done).
+Object.assign(window.__dslRunCkptV399, {
+    DATA_KEY: 'ce_dsl_run_data_v1',
+    _dataCacheS: '',
+    saveData(dataObj) {
+        try {
+            const ohlcv = dataObj && dataObj.ohlcv;
+            if (!ohlcv || ohlcv.length < 30) return;
+            const slice = ohlcv.length > 4000 ? ohlcv.slice(ohlcv.length - 4000) : ohlcv;
+            const n = slice.length;
+            const flat = new Array(n * 6);
+            for (let i = 0; i < n; i++) {
+                const c = slice[i];
+                const j = i * 6;
+                flat[j]     = c.time;
+                flat[j + 1] = c.open;
+                flat[j + 2] = c.high;
+                flat[j + 3] = c.low;
+                flat[j + 4] = c.close;
+                flat[j + 5] = c.volume;
+            }
+            const rec = { v: 401, symbol: dataObj.symbol || '', tf: dataObj.tf || '', bars: n, flat };
+            const s = JSON.stringify(rec);
+            if (s.length > 3000000) return;   // stay far below the 5MB quota
+            if (s === this._dataCacheS) return;   // unchanged dataset — skip the write
+            this._dataCacheS = s;
+            try { localStorage.setItem(this.DATA_KEY, s); } catch (_) {}
+        } catch (_) {}
+    },
+    loadData(symbol, tf) {
+        try {
+            const raw = localStorage.getItem(this.DATA_KEY);
+            if (!raw) return null;
+            const rec = JSON.parse(raw);
+            if (!rec || !Array.isArray(rec.flat) || !(rec.bars >= 30)) return null;
+            if (symbol && rec.symbol && rec.symbol !== symbol) return null;
+            if (tf && rec.tf && rec.tf !== tf) return null;
+            const ohlcv = new Array(rec.bars);
+            for (let i = 0; i < rec.bars; i++) {
+                const j = i * 6;
+                ohlcv[i] = {
+                    time: rec.flat[j], open: rec.flat[j + 1], high: rec.flat[j + 2],
+                    low: rec.flat[j + 3], close: rec.flat[j + 4], volume: rec.flat[j + 5],
+                };
+            }
+            return { ohlcv, symbol: rec.symbol, tf: rec.tf, bars: rec.bars };
+        } catch (_) { return null; }
+    },
+    clearData() {
+        try { localStorage.removeItem(this.DATA_KEY); } catch (_) {}
+        this._dataCacheS = '';
+    },
+});
 // Flush the live run state on pagehide — the browser may kill the tab before
 // the next throttled tick; the last progress post carries everything needed.
 window.addEventListener('pagehide', () => {
@@ -154363,6 +155216,31 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
         _dataCache = { ohlcv, yRef, barMs, symbol, tf, len: arr.length, lastX: arr.length ? arr[arr.length - 1]._x : 0, raw: arr };
         return _dataCache;
     }
+    // V402 — HEADER DATA LOCK: «когда инвент идет, при смене тикера или тф
+    // в инвенте тоже они меняются, по крайней мере сверху это пишет». The
+    // header line (#dsl-srcinfo) read the LIVE chart on every modal open,
+    // so a mid-run ticker/TF switch made the invent LOOK like it now ran
+    // other candles. Reality: both run paths (workers via structured clone,
+    // single via getData's private copy) keep their start snapshot — only
+    // the header lied. While a run is alive the header shows the RUN's own
+    // symbol/tf/bars (frozen at start into RT); idle — the live chart.
+    window.__dslLabSyncSrcV402 = function () {
+        const src = q('#dsl-srcinfo');
+        if (!src) return;
+        const R = window.__dslLabRunV391;
+        let t, tt;
+        if (R && R.status === 'running' && R.symbol) {
+            t = R.symbol + ' · ' + (R.tf || '') + ' · ' + ((R.bars | 0) || '?') + ' bars · run';
+            tt = 'Data of the RUNNING search — locked at start; changing the chart ticker/TF does not affect it';
+        } else {
+            const d = getData();
+            if (!d) return;
+            t = (d.symbol || '?') + ' · ' + (d.tf || '') + ' · ' + d.ohlcv.length + ' bars';
+            tt = 'Chart data the Lab tests on';
+        }
+        if (src.textContent !== t) src.textContent = t;
+        if (src.title !== tt) src.title = tt;
+    };
     function getOpts() {
         return {
             initialBalance: Number(q('#dsl-o-bal').value) || 10000,
@@ -155044,8 +155922,11 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
         if ((result.stats.totalTrades | 0) === 0 && !(result.stats.runtimeErrors || []).length) {
             outEl.insertAdjacentHTML('afterbegin', diagnostics(data, result, optsUsed, volAllZero, usedVol));
         }
+        // V402: while a search is alive the header stays locked to the
+        // run's own data — an editor run on the chart must not flip it.
         const src = q('#dsl-srcinfo');
-        if (src) src.textContent = (data.symbol || '?') + ' · ' + (data.tf || '') + ' · ' + fullLen + ' bars' + (ohlcv.length !== fullLen ? ' (tested ' + ohlcv.length + ')' : '');
+        const _R0 = window.__dslLabRunV391;
+        if (src && !(_R0 && _R0.status === 'running' && _R0.symbol)) src.textContent = (data.symbol || '?') + ' · ' + (data.tf || '') + ' · ' + fullLen + ' bars' + (ohlcv.length !== fullLen ? ' (tested ' + ohlcv.length + ')' : '');
         // V390: store the snapshot for the reopen-restore
         _saveLastRun(codeEl.value, optsUsed, { symbol: data.symbol, tf: data.tf, bars: ohlcv.length, fullBars: fullLen, opts: optsUsed }, result, warns);
         return result;
@@ -155228,11 +156109,9 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
     renderHighlight();
     switchTab(curTab);
     updateSetSummary();
-    {
-        const src = q('#dsl-srcinfo');
-        const d = getData();
-        if (src && d) src.textContent = (d.symbol || '?') + ' · ' + (d.tf || '') + ' · ' + d.ohlcv.length + ' bars';
-    }
+    // V402: header via the data-lock helper — a live background run keeps
+    //   its own symbol/tf in the header even after a chart switch.
+    try { window.__dslLabSyncSrcV402(); } catch (_) {}
 };
 </script>
 <script id="ce-range-pnl-v379">
