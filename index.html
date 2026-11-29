@@ -45,6 +45,7 @@
     <!-- V378 DSL EDITOR FIXES (юзер: «Текстбокс с кодом — подложка с текстом порой не совпадает в линию с раскрашенным текстом. Нужна кнопка очистить. При вставке код не размечивается цветом. Ошибка закрывает весь код или уменьшает текстбокс до мин, ошибку не закрыть. Нужно компактнее»): ① КОЛЛАПС РЕДАКТОРА: детерминированный флекс-сквиш — #tab-editor (min-height:0) и .ind-dsl-editor (overflow:hidden → min-height:auto=0) сжимались, когда результаты/ошибка делали контент выше тела модалки (замер: editorH=2px при 250px textarea!) — все дети .ind-dsl-scroll и таб-страниц теперь flex-shrink:0, скроллится контейнер, редактор держит высоту. ② КОМПАКТНЫЕ ЗАКРЫВАЕМЫЕ ОШИБКИ: каждый .ind-dsl-errbox = одна строка-сводка (ellipsis) + «▾» details (полный текст, max 150px, скролл) + «✕» закрыть (делегированный клик по #dsl-out); применено к parse/runtime/range/nodata/warnings/диагностике/ok — ошибка больше не накрывает код и закрывается. ③ ВЫРАВНИВАНИЕ — НАСТОЯЩАЯ ПРИЧИНА «не совпадает в линию»: авто-высота гуттера (N×18px номеров) растягивала всю флекс-строку .ind-dsl-editor до ПОЛНОЙ высоты кода → абсолютная подложка #dsl-hl (inset:0) тоже (hlCH=1456 при 80 строках) и вообще не скроллилась, пока скроллилась textarea (до v378 это маскировалось тем же сквишем, который прижимал редактор). Номера строк вынесены в абсолютный .ind-dsl-glnwrap (#dsl-gutter-nums, overflow:hidden, scrollTop-синк), высоту строки редактора задаёт только textarea; плюс целочисленный line-height 18px (был 1.55×11.5=17.825px — накопление округлений), ре-синк hl.scrollTop/scrollLeft + gutter после КАЖДОГО рендера (innerHTML сбрасывает scrollTop), overflow-anchor:none у pre, ResizeObserver на ресайз текстарии. ④ ВСТАВКА: явный fast-path на 'paste' (рендер на следующем кадре без дебаунса) + мини regex-подсветка фолбэком, когда Lexer движка фатально падает (незакрытая строка и т.п.) — раньше весь код молча становился серым (замер: 0 спанов). ⑤ КНОПКА ОЧИСТКИ: 🗑 Clear в тулбаре редактора — стирает драфт, персистит, фокусирует. ⑥ PARSE-ОШИБКА: parseStrategy в двигателе теперь возвращает err.line/.column/.formatted (раньше терялись → красная строка гуттера не работала никогда), а _showFail('parse') не прогоняет formatParseError по уже-отформатированному сообщению (было задвоение «(line 3, col 15) … (line 1, col 1)» и каретка у первой строки); синхронно пропатчен dsl_engine_v376.js. РЕГРЕСС: diag_v378/diag_v378b/diag_v378c (сквиш воспроизведён: editorH=2px → устранён; hlCH 1456→250), repro_v378 — 25/25 PASS (редактор 252px после рана и после ошибки, компактная ошибка 32px с ✕ и ▾details, dismiss, paste-раскраска обычная и lexer-fatal, clear, скролл-синк hl/gutter/горизонталь, line-N match), repro_v377 — ALL PASS (марки/режимы/даты), mobile 390px OK, 0 pageerror. -->
     <!-- V379 RANGE PNL TOOL (юзер: «сделай новый инструмент, который выбирает рэндж на графике, и добавляет новую временную панель с пнл. Эту панель можно удалить вручную, но тогда тулз тоже деактивируется/удаляется с графика. На самом тулзе когда выбран рэндж появляется такое всплывающее меню как на линии с кнопками, где можно открыть модалку с настройками стратегий и другими фичами»): ① ИНСТРУМЕНТ Range PnL (mode stratrange, кнопка в группе Shapes рядом с Grid bot): два тапа ставят границы временного диапазона на главной панели → создаётся объект RangePnlObject (вертикальная полоса на всю высоту панели, пунктирные края, тикер-нескопирован — виден на всех монетах, как date-range тест) + СРАЗУ линкуется панель stratpnl: кирпич Strategy PnL (range) (panelMode separate, скрыт из пикера через META.hideFromPicker → listByCategory) со СВОЕЙ панелью под графиком: внутри [x1..x2] гоняется ТЕКУЩИЙ драфт Strategy Lab (ce_dsl_draft_v1 + ce_dsl_opts_v1, снапшот в кирпиче) через StrategyRunner, панель рисует equity стратегию + hold (% от баланса, уровень 100), мем-кэш по (rev|codeHash|x1|x2|count|lastX) — живой тик не перепускает движок, новый бар/рев/смена кода — да. ② ЖИЗНЕННЫЙ ЦИКЛ СВЯЗКИ в обе стороны: удаление панели (✕ шапки панели / карточка менеджера) → ChartAPI.removePanel/removeIndicator находят бэнд по pnlPanelId/pnlIndId и снимают его с графика (флаг _pnlLinkBusy против рекурсии); удаление бэнду (🗑 экшн-панели/дровер) → OverlayManager.onObjectRemoved → removePanel; рестор бакета/undo → OverlayManager.onObjectAdded → __stratRangeReconcile перелинковывает (кирпич есть — тихий ре-сет диапазона; кирпича нет — пересоздание с новым id, если и объект свежий; ручное удаление панели → кирпича нет, id есть → бэнд снимается — «панель удалена вручную, тулз ушёл с графика»). ③ ВСПЛЫВАЮЩЕЕ МЕНЮ НА БЭНДЕ — та же ToolActionPanel, что у нарисованных линий: [🗑 delete][🔒 lock][▶ run][⚡ strat]; ▶ — перепуск с ТЕКУЩИМ драфтом+опциями (refreshFromDraft + setRange + invalidate), ⚡ — открывает модалку Strategy Lab с пресетом From/To из дат диапазона (_renderStrategyLab 4-й арг rangePreset, persist в ce_dsl_opts_v1) — «модалка с настройками стратегий»; диспетчеры мыши и тача (resolveActionPanelButton + PointerController) проведены. ④ ДРАГИ: бэнд селектится тапом, края (hitTestEndpoint p1/p2, OVERLAY_OBJECT_REGISTRY hasEndpoint) тянутся — startDrag/updateDrag/_updateDrag_rangePnl двигают x1/x2, endDrag синкает кирпич и перепускает бэктест; body-drag переносит весь диапазон. ⑤ ПИЛЮЛЯ РЕЗУЛЬТАТА на бэнде: ⚡ +PnL% · Nt · WR (или ⚠ причина пустоты) — читает _pnlStats кирпича последнего прогона. ⑥ СЕРИАЛИЗАЦИЯ: pnlRange/pnlCode/pnlOpts едут в StatePersistence.serialize + PresetManager._captureSnapshot (рестарт/пресеты переживают), бэнд — в overlay-бакеты как обычный объект (toConfig/fromConfig + case rangepnl в addObject + классификация в жестах). ⑦ ЛАБА: ран/закрытие модалки дергают __stratPnlRefreshFromDraft — панели подхватывают правленный код (только если драфт реально менялся). РЕГРЕСС: node --check всех блоков, e2e (инструмент в тулбаре, 2 тапа → бэнд + панель + попап, ▶/⚡, удаление в обе стороны, рестарт страницы). -->
     <!-- V380 MARKS: PERSISTENT + SINGLE-STRATEGY + ON-CHART REMOVE; LAB SETTINGS STRIP (юзер: «Сделай марки персистент обновлению страницы. Марки только одной стратегии могут быть на графике. И можно их там удалить. Все еще часть с настройками и запуском в модалке выглядит плохо»): ① ОДНА СТРАТЕГИЯ — setResult (ce-dsl-marks-v376) больше не копит per-stamp кэш на 6 датасетов: единая запись state.active {sym, tf, name, barMs, marks[], times[]} ПЕРЕЗАПИСЫВАЕТСЯ каждым прогоном — новый ран вытесняет старые марки с графика. Видимость по symbol+TF через api.getSourceInfo() (кэш инвалидируется по дата-стампу DataStore): смена монеты/TF прячет марки и чип, возврат восстанавливает. ② ПЕРСИСТЕНТНОСТЬ F5 — запись сериализуется в ce_dsl_marks_data_v1 {v:1, sym, tf, name, barMs, savedStamp, marks:[[tMs,lo,hi,side,rule,lev,special]…] cap 3000, savedAt} при каждом setResult; на первом кадре рендера с загруженными данными ленивая регидратация (_ensureActive, once-per-session): color/dir пере-выводятся из side/special (styleOf), сетка времён баров times[] перестраивается из api.exportAllCandles() для точной ширины подписей (v377-гейт barPx≥14). clear() / чип-✕ удаляют запись и из localStorage. ③ ЧИП НА ГРАФИКЕ — пилюля .dsl-marks-chip в левом нижнем углу главной панели (панельные координаты ls.panels.main; fallback position:fixed, если контейнер канваса static): «⚡ имя · Режим ✕»; клик по телу циклит режим off→plain→lev→labels (setMode → onChange → синхронизация тумблера настроек и markrow в модалке), ✕ — снимает марки (clear + markAllDirtyAndRender). Хук в _overlayStage_renderObjects разгицеван: renderOverlay вызывается КАЖДЫЙ кадр и сам синхронизирует чип (скрыт при off / несовпадении sym+tf / пустой записи / незагруженных данных). Позиция ниже легенды не пересекает OHLC-шапку. ④ НАСТРОЙКИ+ЗАПУСК В МОДАЛКЕ — строка опций .ind-dsl-opts переделана в settings-strip .ind-dsl-setrow: грид 6 колонок + Range, стек «мини-лейбл (uppercase 8.5px) над инпутом», единая высота 24px/ширина 100%, кнопка «All data» в колонке Range, media≤720px → 3 колонки; убран продублированный пустой span #dsl-srcinfo после ▶ Run (мусорный узел в тулбаре); runEditorBacktest передаёт setResult {sym, tf, name:_stratName(code)} — имя стратегии = первый //-комментарий драфта (как в Save custom), чип показывает его вместо безликого «strategy». РЕГРЕСС: check_blocks (vm.Script), e2e_v380: экспоз→чип с именем, замена одной записи другим прогоном, чип-✕ → график+LS чистые, F5 → марки восстановились без рана, чужой sym в LS → чип скрыт, скрины модалки 1280/390, 0 pageerror. -->
+    <!-- V400 PANES/INVENT ROUND (юзер: «При добавлении индикатора на новую панель… индикатора на нем нет вначале — нужно пропаннить или зумить. / Если главный график в лог, то и другие панели по умолчанию будут в лог. Странно. / Лэйбл работающего инвента на графике снизу может исчезать. / Во время инвента все оч тормозит, использую 8 чейнов. / Инвент сильно замедляется в другой вкладке. / Браузер очищает вкладку с приложением и она загружается с нуля — инвент должен продолжаться с момента до краша, как и оптимизатор/монте карло»): ① НОВАЯ ПАНЕЛЬ ПУСТАЯ ДО ПАНА/ЗУМА (корень найден воспроизведением: RSI с anchor 1d на своей панели — viewport навсегда [0,1]-сентинел при 1000 конечных значений): autofit-кэш DataContext ключуется (dsVersion, Σ ind._auxRev, iMin, iMax); ЯКОРНЫЕ данные приземляются БЕЗ бампа версии датастора, а _auxRev двигали только aux-кирпичи (V359) → re-render от anchor-ready callback считал по вчерашним all-NaN результатам, шкала оставалась сентинелом, линия рисовалась вне видимой области. Фикс: anchor-ready callback бампит ind._auxRev (+ belt&braces: dataContext._autofitCacheVersion=-1 + invalidateYRangeCache) — тот же класс, что V359, anchored-близнец. ② ПАНЕЛИ БОЛЬШЕ НЕ НАСЛЕДУЮТ ЛОГ (V373 panelsFollowMain default true → FALSE): новая панель стартует линейной с собственной шкалой; одноразовая миграция старого сохранённого true → false (ce_panels_follow_migrated_v399), тумблер Axis & Scale возвращает наследование по желанию. ③ ПИЛЮЛЯ ИНВЕНТА: _cleanup (закрытие модалки) при живом ране re-армит miniDismissed — «открыл лабу посреди рана → закрыл → пилюля исчезла навсегда» больше не воспроизводится; «✓ done»-правило V393 не тронуто. ④ ПЕРФ ИНВЕНТА: (а) threads = hw−1 (воркеры == ядрам — CPU oversubscribed, UI-поток голодал при 8 чейнах; chains распределяются по шардам — 8 чейнов живут на hw−1 воркерах); (б) агрегация коалесцируется через MessageChannel-макротаску (56 сообщений/с × 8 шардами больше не гоняют _labAggregate синхронно), пропуск агрегата при неизменном сиге; (в) hidden-вкладка: DOM-письма подписчика и kickRender пропускаются (state агрегируется как раньше), один kickRender по visibilitychange при возврате — пилюля не показывает протухшие %. ⑤ ФОНОВАЯ ВКЛАДКА: ни один горячий путь не полагается на throttled-таймеры — Lab/optimizer/WF yield через MessageChannel (макротаски не троттлятся), воркеры — отдельные потоки; проверено замером evals/sec visible vs hidden. ⑥ ЧЕКПОИНТЫ РАНОВ (ce_dsl_run_ckpt_v1 + pagehide-flush): ИНВЕНТ возобновляется АВТОМАТИЧЕСКИ после reload/выгрузки вкладки — чекпоинт {cfg, symbol, tf, evals, board(top24 lite), seen(хэши до 6000)} → на след. буте авто-открытие лабы + старт с ОСТАВШИМСЯ бюджетом (maxEvals − сделано), найденные стратегии возвращаются через engine resumeBoard, дедуп уже протестированных геномов через resumeSeen, chain-0 сидируется «resume best»; после старта модалка авто-закрывается (ран течёт фоном под пилюлей); symbol-mismatch → авто-resume отменяется. OPTIMIZE/WF/MC: финальный результат сохраняется и восстанавливается рендером + баннер «Recovered from previous session»; прерванный ран — баннер «▶ Run again (same settings)» (opt/wf). ⑦ версия v400. РЕГРЕСС: check_blocks 13/13; diag-пробы панелей (до/после), verify_v397/verify_v398 (марки/якорный хвост — регрессия), новый verify_v400 (панель-лин/лог, пилюля-rearm, чекпоинт-resume с reload, перф-смоук evals/sec, hidden-режим), 0 pageerror. -->
     <!-- V399 ANCHORED LINE: NATURAL FORMING TAIL FOR INTERP MODES (юзер, после V398: «Ниче не изменилос. Обрати внимание на Tema на 4ч тф у бтс. Ты увидишь, что у последней свечи она резко ломается вниз. Ничего не изменилось.»): ПРИЧИНА, почему V398 юзер не увидел: V398 чинил ТОЛЬКО step/asof (дефолт), а все якорные линии юзера в его пресете — anchorInterpolation CUBIC (wma-100/tema-40/vwma-44, якорь 1d; «линии кривые» = интерполяционные режимы). Для linear/cosine/cubic V398 сознательно оставил V252-ветку: формирующий хвост рисовался КОМПРЕССИРОВАННЫМ изингом от последнего ЗАКРЫТОГО значения (на границе периода) к ПОЛНОМУ живому значению (НА ПОСЛЕДНЕМ БАРЕ). Математика бага (живой замер TEMA(40,1d,cubic) на 4h BTC): закрытая часть — сплайн Catmull-Rom по дневным узлам, пер-бар дельты −29.8/−31.8/−34.0/−36.2/−38.6/−41.1 (гладко), а хвост 57598.59→57441.49→57302.01 — дельты −157.1/−139.5, в ~4 раза круче: полный дневной ход (TEMA[lastClosed]→live, ~−296) был сплющен в 2 видимых бара формирующегося дня вместо 6 баров полного сегмента — визуально «у последней свечи резко ломается вниз», «последний сегмент всегда ломанный, неверно определяя конечную точку при последней формирующейся свече». ФИКС (только определение КРАЙНЕЙ точки, отступ/шифт НЕ тронуты — юзер: «отступ/шифт по данным самой линии корректен, его не менять. Все что надо поправить, это то, как определяется последняя точка линии»): в close-time-сдвинутой таймлайне натуральное место формирующего узла = formingStart + anchorIntervalMs (закрытие формирующегося периода — точка ЗА правым краем графика), поэтому для linear/cosine/cubic ветка V62 БОЛЬШЕ НЕ ПЕРЕКРЫВАЕТ маппинг: бар проваливается в anchorSource.at(x) — тот же Source, те же узлы, что и у закрытой части → сплайн ЕСТЕСТВЕННО интерполирует к живому значению на ВСЁМ формирующемся периоде, видимый хвост = лишь начало этого сегмента, последний бар показывает ЗНАЧЕНИЕ ИЗ ИНТЕРПОЛЯЦИИ САМОЙ ЛИНИИ (для cubic Catmull-Rom C1-непрерывен с закрытой частью ПО КОНСТРУКЦИИ; проверено: хвост 57598.59→57550.65→57495.06, дельты −48/−55.6 против закрытых −41 — без излома), а не прибитое живое значение. step/asof НЕ тронут (V398-рампа — утверждённый вид). band-mirror (band_upper/band_lower) — тот же провал в _bandSrc.at(x) для interp-режимов, step ветка байтово прежняя. Мёртвый код V69-тангенса (_v62CubicTangent0/_bTangent0) остаётся вычисляться, но больше не читается — убран только изинг в маппинг-лупах. РЕГРЕСС: node --check блоков; verify_v398 (step-режим EMA/1d: рампа/граница/шифт — все чеки прежние) PASS; новый verify_v399 (cubic TEMA/1d на 4h: последний бар == натуральное значение сплайна ±1.0, НЕ live; скачок дельты на границе ≤ 2× средней закрытой дельты; узел границы == значение закрытой части; linear/cosine аналогично; закрытая часть байт-стабильна) PASS; 0 pageerror. -->
     <!-- V398 MARKS SETTINGS IN THE LAB MODAL + ANCHORED-LINE LAST SEGMENT (юзер: «А где эти настройки? Они должны быть там же где сегмент кнопки, коллапсед раздел. Еще, посмотри на линии кривые, которы с якорем… У них последний сегмент всегда ломанный, неверно определяя конечную точку при последней формирующейся свече. Важно: отступ/шифт по данным самой линии корректен, его не менять. Все что надо поправить, это то, как определяется последняя точка линии»): ① НАСТРОЙКИ МАРОК В МОДАЛКЕ ЛАБА — V397-поповер у чипа на графике юзер не нашёл, спросил «а где эти настройки?» и указал место: ТАМ ЖЕ, где сегмент-кнопки режима (Off/Marks/×Lev/Labels в markrow блока результатов), КОЛЛАПСЕД-РАЗДЕЛОМ. Сделано: в markrow добавлен дисклоузер ⚙ (.ind-dsl-mgear, прижат вправо, подсвечивается когда открыт), под markrow рендерится секция .dsl-marks-pop.mp-in-modal (переиспользует ВСЕ классы поповера .mp-* — те же контролы 1:1: чекбоксы side/rule/×lev, слайдер+свотч текста, ЦВЕТА ПО СТОРОНАМ Long(▲buy/▼sell)/Short(▼short/▲cover)/Service(•lev/⚠liq/⏹end), слайдер прозрачности марок, Reset) со статичной раскладкой внутри модалки (position:static, width:auto, max-width 430px, без тени). Секция коллапсед по умолчанию; состояние открыт/закрыт переживает перерендер результатов (модульная переменная) И оффлайн-перезагрузку (localStorage ce_dsl_marks_ui_v1={open}); правки пишутся через MKS.setConfig → та же валидация+персистенция ce_dsl_marks_v1, что у поповера; MKS.onChange зеркалит правки поповера в открытую секцию (и наоборот). Модулю марок добавлены наружные getDefaultConfig() (Reset) и defaultColorFor(side) (свотчи показывают каноничный цвет стороны, пока оверрайд не задан); версионик v398. Глобальный принцип «ни одной лишней кнопки» соблюдён: ⚙ — дисклоузер, запрошенный юзером («коллапсед раздел»), других новых кнопок нет. ② ПОСЛЕДНИЙ СЕГМЕНТ ЯКОРНЫХ ЛИНИЙ (Timeframe anchor, напр. 4h-график + якорь 1d, интерполяция step — дефолт) — ПРИЧИНА: close-time-shift V64 ставит бары ЗАКРЫТЫХ периодов на ОДИН период назад (бар дня K показывает значение дня K−1 — утверждено юзером, НЕ ТРОНУТО), а формирующий хвост V62/V251 в step-режиме рисовался ПЛОСКО НА живом формирующемся значении ОТ САМОЙ ГРАНИЦЫ периода: сегмент [последний бар закрытого периода → граничный бар] соединял anchorData[lastClosed−1] (значение дня K−1) напрямую с «живым» значением формирующегося дня K — ПЕРЕПРЫГИВАЯ anchorData[lastClosed] (значение дня K, которое на графике якорного ТФ видно весь день K). Итог: при каждом входе в формирующийся период линия делала ДВОЙНОЙ шаг вниз/вверх (на скрине — обрыв 65774→64695 через пропущенный ~65100), юзер читает это как «последний сегмент всегда ломанный, неверно определяя конечную точку». ФИКС (только определение КРАЙНЕЙ точки хвоста, шифт не тронут): формирующий сегмент теперь ВО ВСЕХ режимах интерполяции (step/asof тоже) — ОДНА ПРЯМАЯ от ПОСЛЕДНЕГО ЗАКРЫТОГО значения (на границе периода, t=0) к ПОЛНОМУ живому значению формирующегося бара (на последней свече, t=1) — граничный бар показывает значение дня K (обычный ОДИНАРНЫЙ шаг, как на всех закрытых границах), хвост плавно докатывается до текущего уровня; linear/cosine/cubic не изменены (у них так и было); закрытые периоды байт-в-байт прежние (asof по сдвинутому x). Проверено живым замером до/после: до — bar[00:00]=64695.79 (живое), после — bar[00:00]=EMA[последнего закрытого дня], bar[last]=64695.79 (живое) — обрыв исчез. РЕГРЕСС: node --check блоков; playwright verify_v398: markrow ⚙ открывает секцию (3 чекбокса, 7 свотчей, 2 слайдера, Reset), showSide=false из секции убирает BUY/SELL из текстов на графике, цвет buy → #ff00ff реально на канвасе, reload восстанавливает cfg + open-состояние секции, якорная EMA(30,1d) на 4h: |mapped(граница) − EMA_закрытого| ≤ 0.05 и |mapped(последний бар) − EMA_формирующегося| ≤ 0.05, закрытый бар перед границей == EMA дня K−1 (шифт не тронут), 0 pageerror. -->
     <!-- V397 MARKS RICH SETTINGS (юзер: «Сделай более богатую настройку для маркс. И цвета, и не писать but/sell, и прозрачность и тд. Разумеется в зависимости от бай селд сайд. И офлайн перзист»): ① CFG — state.cfg {alpha, textAlpha, textColor, showSide, showRule, showLev, colors{buy,sell,short,cover,leverage,liq,end}} валидируется (_loadCfg: числа клампятся 0.05…1, цвета строго #rrggbb, чужие ключи отбрасываются) и ОФЛАЙН ПЕРСИСТИТСЯ в ce_dsl_marks_v1={mode,cfg} (обратная совместимость: старая запись {mode} даёт дефолты; дефолтный cfg = точный внешний вид V396: alpha 1, textAlpha .92, текст #e6edf3 — ничего не меняется до первого касания настроек). Цвета применяются В МОМЕНТ РЕНДЕРА (markColor: special liq/end → colors.liq/end, иначе colors[side]; m.color записи остаётся каноничным) — регидратированные из ce_dsl_marks_data_v1 марки перекрашиваются без перезапуска бэктеста; альфы: globalAlpha=cfg.alpha на фигуры, globalAlpha=cfg.textAlpha + fillStyle=cfg.textColor на текст (octx.restore() в конце кадра сбрасывает). ② ТЕКСТ (markText по cfg): showSide — слова BUY/SELL/SHORT/COVER («не писать buy/sell»), showRule — имя правила, showLev — ×N на входах И текст точек смены плеча (mode 'lev' при showLev=false молчит полностью); все три off в labels → '' → марка деградирует в голый треугольник. Спешлы ⚠ LIQ / ⏹ END пишутся всегда (это не side-слова). ③ UI — у чипа марок новый ⚙ (mc-gear между режимом и ✕; клик ⚙ НЕ циклит режим): компактный поповер .dsl-marks-pop 240px под чипом — сегмент-контрол режима (Off/Marks/×Lev/Labels), чекбоксы side/rule/×lev, слайдер прозрачности текста + свотч цвета текста, ЦВЕТА ПО СТОРОНАМ: LONG (▲ buy / ▼ sell), SHORT (▼ short / ▲ cover), SERVICE (• leverage / ⚠ liq / ⏹ end) — input[type=color] с глифом стороны, красящимся в текущий цвет; слайдер прозрачности марок; Reset. Изменения применяются мгновенно (setConfig: валидация → persist → notify → _dirty), поповер живёт в хосте канваса (absolute/fixed как чип), репозиционируется каждый кадр _syncChip'ом, закрывается по клику вне / при скрытии чипа (off / смена монеты / ✕). ④ API: getConfig()/setConfig(patch) наружу (тесты и будущие входы), debug() несёт cfg; версионик v397. РЕГРЕСС: node --check блоков; playwright verify_v397: gear открывает поповер (4 режима, 3 чекбокса, 7 свотчей, 2 слайдера), setConfig({showSide:false}) убирает BUY/SELL из текстов, цвета buy→#ff00ff реально на канвасе (пиксель-скан), reload восстанавливает mode+cfg из LS (офлайн-персист), Off в поповере выключает марки и закрывает поповер, pageerror 0. -->
@@ -9956,7 +9957,14 @@ const ChartDefaults = {
             //   главный в логе»). A panel whose visible data dips ≤ 0 falls
             //   back to linear automatically (ticks-generator guard) — that
             //   was the reason for the V50 blanket 'linear'.
-            panelsFollowMain: true,
+            //   V399: DEFAULT FLIPPED to false («если главный графиш в лог,
+            //   то и другие панели по умолчанию будут в лог. Странно») — a
+            //   NEW panel now starts linear with its OWN independent scale;
+            //   the toggle «Panels: Follow main / Independent» (Axis & Scale)
+            //   still re-enables the V373 inheritance on demand. The saved
+            //   value from the old default is migrated to false once in the
+            //   StatePersistence restore (see V399 there).
+            panelsFollowMain: false,
             panels: { main: { mode: 'log' } }            // V50: main price panel uses log scale
         },
         lazyLoad: { prefetchPercent: 30, prefetchMultiplier: 2.0 },
@@ -11985,7 +11993,10 @@ function parseYAxisKey(key) {
 function cePanelDefaultScaleMode(yAxisCfg, pId) {
     const own = yAxisCfg?.panels?.[pId]?.mode;
     if (own) return own;
-    if (pId !== 'main' && yAxisCfg?.panelsFollowMain !== false) {
+    // V399: inheritance requires an EXPLICIT panelsFollowMain === true — the
+    //   default flipped to false (a new pane must NOT inherit the main chart's
+    //   log scale; «Странно»). An undefined value now means Independent.
+    if (pId !== 'main' && yAxisCfg?.panelsFollowMain === true) {
         if (yAxisCfg?.panels?.main?.mode === 'log') return 'log';
     }
     return yAxisCfg?.defaultMode || 'linear';
@@ -56519,7 +56530,8 @@ class AxisAPI {
 
     // ── V373: panels-follow-main scale inheritance ──
     getPanelsFollowMain() {
-        return this._ctx.config.settings?.yAxis?.panelsFollowMain !== false;
+        // V399: undefined now means Independent (default flipped to false)
+        return this._ctx.config.settings?.yAxis?.panelsFollowMain === true;
     }
 
     setPanelsFollowMain(v) {
@@ -69052,6 +69064,18 @@ class Engine {
                     ind._computeVersion = -1;
                     ind._computeMutation = null;
                     ind._computeAnchorVer = null;
+                    // V399-pane-empty: bump the async-data revision so the
+                    //   _autofit cache key (dsVersion, Σ _auxRev, iMin, iMax)
+                    //   MOVES. Anchor data lands WITHOUT a datastore version
+                    //   bump and anchored bricks never carried _auxRev (the
+                    //   V359 fingerprint only covered aux-series bricks) —
+                    //   so the re-render that fires below kept auto-fitting
+                    //   the all-NaN pre-fetch results, the fresh pane stayed
+                    //   pinned at the [0,1] sentinel viewport and looked
+                    //   EMPTY until the user panned/zoomed (i-range change
+                    //   was the only cache buster). Same bug class as V359,
+                    //   anchored-TF twin.
+                    ind._auxRev = ((ind._auxRev) || 0) + 1;
                     // V251-anchor-epoch: also DROP the brick's cached Derived
                     //   sequence. The tail refresh changes ONLY the forming
                     //   candle's close (value-only update), and the Derived
@@ -69075,6 +69099,14 @@ class Engine {
                 }
             }
             this.indicatorManager.invalidateCache();
+            // V399-pane-empty: belt & braces (same as V359 (d) for aux
+            //   bricks) — invalidate the autofit/Y-range caches directly so
+            //   the very next frame re-fits even if a fingerprint was missed.
+            try {
+                const dc = this.dataContext;
+                if (dc && typeof dc === 'object' && '_autofitCacheVersion' in dc) dc._autofitCacheVersion = -1;
+            } catch (_) {}
+            try { if (typeof this.invalidateYRangeCache === 'function') this.invalidateYRangeCache(); } catch (_) {}
             // V49n-fix: set dirty flags so the render loop actually executes
             //   _renderMainFrame (which calls computeAll + renderAll).
             //   Without this, requestRender() schedules a frame but the
@@ -104441,8 +104473,29 @@ const ChartStatePersistence = (() => {
                 }
                 if (s.yAxis && cfg.settings.yAxis) {
                     if (s.yAxis.defaultMode) cfg.settings.yAxis.defaultMode = s.yAxis.defaultMode;
-                    // V373: panels-follow-main flag (default true on a fresh config)
-                    if (s.yAxis.panelsFollowMain !== undefined) cfg.settings.yAxis.panelsFollowMain = !!s.yAxis.panelsFollowMain;
+                    // V373: panels-follow-main flag. V399: the default flipped
+                    //   true → false (new panels must NOT inherit the main
+                    //   chart's log scale — «Странно»). A stored `true` is the
+                    //   OLD default, not a deliberate choice — migrate it to
+                    //   false once; users who actually want the inheritance
+                    //   re-enable it via the Axis & Scale toggle, and THAT
+                    //   explicit value (set through setPanelsFollowMain →
+                    //   autosave) is preserved from then on because the
+                    //   migration only downgrades the value read from OLD
+                    //   records — after the first save the stored value is
+                    //   whatever the user last picked. To keep an explicit
+                    //   re-enable sticky we stamp the migration with a
+                    //   one-time localStorage flag.
+                    if (s.yAxis.panelsFollowMain !== undefined) {
+                        let pf = !!s.yAxis.panelsFollowMain;
+                        try {
+                            if (pf && !localStorage.getItem('ce_panels_follow_migrated_v399')) {
+                                pf = false;
+                                localStorage.setItem('ce_panels_follow_migrated_v399', '1');
+                            }
+                        } catch (_) {}
+                        cfg.settings.yAxis.panelsFollowMain = pf;
+                    }
                     if (s.yAxis.panels) {
                         cfg.settings.yAxis.panels = cfg.settings.yAxis.panels || {};
                         for (const pId in s.yAxis.panels) {
@@ -152019,7 +152072,7 @@ window.__dslMarksV375 = (function () {
         const cur = curSymTf();
         const a = state.active;
         return {
-            version: 'v399',
+            version: 'v400',
             mode: state.mode,
             cfg: state.cfg,
             stamp: cur.stamp,
@@ -152041,7 +152094,7 @@ window.__dslMarksV375 = (function () {
     }
 
     return {
-        version: 'v399',
+        version: 'v400',
         setResult, clear, removeMarks: clear, clearIfOwnedBy, getActive,
         hasResult, isEnabled, setEnabled, getMode, setMode, renderOverlay,
         getConfig, setConfig,                   // V397: rich appearance settings
@@ -152240,6 +152293,7 @@ window.__dslTabsV376 = (function () {
         q('#dsl-opt-run').onclick = async () => {
             if (job) return;
             saveCfg();
+            _jobCkptSave('opt', 'running', cfg);   // V399-resume
             const data = getData();
             if (!data) { out.innerHTML = '<div class="ind-dsl-errbox">no chart data — open a symbol first (need ≥ 30 candles)</div>'; return; }
             let ast;
@@ -152279,6 +152333,7 @@ window.__dslTabsV376 = (function () {
                 const res = await job.optimize();
                 if (!res) throw new Error('optimizer stopped');
                 renderResults(res);
+                _jobCkptSave('opt', 'done', cfg, res);   // V399-resume
                 q('#dsl-opt-progtext').textContent = 'done in ' + ((Date.now() - t0) / 1000).toFixed(1) + 's · ' + res.iterations + ' evals' +
                     (res.gridInfo ? ' · lattice ' + res.gridInfo.total + (res.gridInfo.sampled ? ' (sampled ' + res.gridInfo.planned + ')' : '') : '');
             } catch (e) {
@@ -152290,6 +152345,21 @@ window.__dslTabsV376 = (function () {
             }
         };
         q('#dsl-opt-stop').onclick = () => { if (job) { try { job.cancelled = true; } catch (_) {} } };
+
+        // V399-resume: restore the finished optimization after a tab reload / offer
+        //   a one-click re-run when the previous run was interrupted.
+        const _rcOpt = _jobCkptLoad('opt');
+        if (_rcOpt && _rcOpt.status === 'done' && _rcOpt.result) {
+            try { renderResults(_rcOpt.result); } catch (_) {}
+            _jobCkptBanner(out, 'Recovered optimization results from the previous session (' + new Date(_rcOpt.savedAt).toLocaleString() + ')');
+        } else if (_rcOpt && _rcOpt.status === 'running') {
+            _jobCkptBanner(out, 'The previous optimization run was interrupted by a tab reload.', (b) => {
+                const btn = document.createElement('button');
+                btn.className = 'ind-dsl-btn tiny primary'; btn.textContent = '▶ Run again (same settings)';
+                btn.onclick = () => { try { b.remove(); } catch (_) {} try { q('#dsl-opt-run').click(); } catch (_) {} };
+                b.appendChild(btn);
+            });
+        }
     }
 
     // ═══════════════════════ WALK-FORWARD TAB ═══════════════════════
@@ -152340,6 +152410,7 @@ window.__dslTabsV376 = (function () {
         q('#dsl-wf-run').onclick = async () => {
             if (job) return;
             saveCfg();
+            _jobCkptSave('wf', 'running', cfg);   // V399-resume
             const data = getData();
             if (!data) { out.innerHTML = '<div class="ind-dsl-errbox">no chart data — open a symbol first</div>'; return; }
             let ast;
@@ -152351,6 +152422,7 @@ window.__dslTabsV376 = (function () {
                 return;
             }
             const runnerOpts = Object.assign({}, getOpts(), { params: getParamOverrides() });
+            let _wfResult = null;   // V399-resume: captured per mode for the checkpoint
             q('#dsl-wf-run').style.display = 'none';
             q('#dsl-wf-stop').style.display = '';
             out.innerHTML = '<div class="ind-dsl-hint">Running walk-forward…</div>';
@@ -152363,6 +152435,7 @@ window.__dslTabsV376 = (function () {
                         optimizerOptions: { method: 'walk', iterations: cfg.iterations, metric: cfg.metric, runnerOptions: runnerOpts },
                     });
                     const res = await job.analyze();
+                    _wfResult = res;
                     renderWFA(res);
                 } else {
                     job = new ENG.WalkForwardOptimizer(ast, data.ohlcv, {
@@ -152371,8 +152444,10 @@ window.__dslTabsV376 = (function () {
                         runnerOptions: runnerOpts,
                     });
                     const res = await job.run();
+                    _wfResult = res;
                     renderU21(res);
                 }
+                _jobCkptSave('wf', 'done', cfg, { mode: cfg.mode, res: _wfResult });   // V399-resume
                 out.insertAdjacentHTML('afterbegin', '<div class="ind-dsl-status">walk-forward done in ' + ((Date.now() - t0) / 1000).toFixed(1) + 's</div>');
             } catch (e) {
                 out.innerHTML = '<div class="ind-dsl-errbox">' + escH(String((e && e.message) || e)) + '</div>';
@@ -152383,6 +152458,24 @@ window.__dslTabsV376 = (function () {
             }
         };
         q('#dsl-wf-stop').onclick = () => { if (job) { try { job.cancelled = true; } catch (_) {} try { job.requestStop && job.requestStop(); } catch (_) {} } };
+
+        // V399-resume: restore the finished walk-forward after a tab reload / offer
+        //   a one-click re-run when the previous run was interrupted.
+        const _rcWf = _jobCkptLoad('wf');
+        if (_rcWf && _rcWf.status === 'done' && _rcWf.result && _rcWf.result.res) {
+            try {
+                if (_rcWf.result.mode === 'u21') renderU21(_rcWf.result.res);
+                else renderWFA(_rcWf.result.res);
+                _jobCkptBanner(out, 'Recovered walk-forward results from the previous session (' + new Date(_rcWf.savedAt).toLocaleString() + ')');
+            } catch (_) {}
+        } else if (_rcWf && _rcWf.status === 'running') {
+            _jobCkptBanner(out, 'The previous walk-forward run was interrupted by a tab reload.', (b) => {
+                const btn = document.createElement('button');
+                btn.className = 'ind-dsl-btn tiny primary'; btn.textContent = '▶ Run again (same settings)';
+                btn.onclick = () => { try { b.remove(); } catch (_) {} try { q('#dsl-wf-run').click(); } catch (_) {} };
+                b.appendChild(btn);
+            });
+        }
 
         function renderWFA(res) {
             if (!res || !res.windows || !res.windows.length) { out.innerHTML = '<div class="ind-dsl-hint">not enough data for the requested windows</div>'; return; }
@@ -152437,6 +152530,30 @@ window.__dslTabsV376 = (function () {
     }
 
     // ═══════════════════════ MONTE CARLO TAB ═══════════════════════
+    // ═══ V399-resume: Optimize / Walk-Forward / Monte Carlo checkpoint ═══
+    // Finished analyses survive a reload (the result is a pure function of
+    // code+data+params — the recovered RENDER is exact); an interrupted run
+    // leaves a one-click recovery banner. The invent tab has its own full
+    // resume (see ce_dsl_run_ckpt_v1 + __dslLabResumeV399).
+    function _jobCkptSave(kind, status, cfg, result) {
+        try { window.__dslRunCkptV399.save({ kind, status, cfg: cfg || null, result: result || null }, true); } catch (_) {}
+    }
+    function _jobCkptLoad(kind) {
+        try {
+            const ck = window.__dslRunCkptV399.load();
+            if (!ck || ck.kind !== kind) return null;
+            if (Date.now() - (ck.savedAt || 0) > 24 * 3600 * 1000) return null;
+            return ck;
+        } catch (_) { return null; }
+    }
+    function _jobCkptBanner(outEl, html, wire) {
+        try {
+            outEl.insertAdjacentHTML('afterbegin', '<div class="ind-dsl-status" data-rc="1">' + html + '</div>');
+            const b = outEl.querySelector('[data-rc="1"]');
+            if (b && wire) wire(b);
+        } catch (_) {}
+    }
+
     function renderMC(ctx) {
         const { ENG, root, escH, fmtN2, fmtPct, toast, lastRunRef } = ctx;
         const cfg = _ls(LS.mc, { simulations: 1000, confidence: 95 });
@@ -152492,6 +152609,7 @@ window.__dslTabsV376 = (function () {
                 simulations: cfg.simulations, confidence: cfg.confidence / 100, initialBalance: bal,
             }).run();
             render(res);
+            _jobCkptSave('mc', 'done', cfg, res);   // V399-resume: the analysis survives a reload
         };
 
         q('#dsl-mc-run').onclick = () => {
@@ -152507,6 +152625,13 @@ window.__dslTabsV376 = (function () {
             if (lr && lr.trades && lr.trades.length) runSim(lr.trades);
             else out.innerHTML = '<div class="ind-dsl-errbox">' + escH('backtest produced no trades — nothing to shuffle') + '</div>';
         };
+
+        // V399-resume: restore the finished MC analysis after a tab reload
+        const _rcMc = _jobCkptLoad('mc');
+        if (_rcMc && _rcMc.status === 'done' && _rcMc.result) {
+            render(_rcMc.result);
+            _jobCkptBanner(out, 'Recovered Monte Carlo results from the previous session (' + new Date(_rcMc.savedAt).toLocaleString() + ')');
+        }
     }
 
     // ═══════════════════════ INVENT (STRATEGY LAB) TAB ═══════════════════════
@@ -152596,8 +152721,12 @@ window.__dslTabsV376 = (function () {
                     };
                 } catch (_) {}
                 // re-sync the on-chart pill; throttled — the chart renders on
-                // ticks anyway, this just repaints when the chart is idle
+                // ticks anyway, this just repaints when the chart is idle.
+                // V399-perf: in a HIDDEN tab rAF is paused — a kickRender
+                //   there only burns main-thread CPU on a frame nobody sees;
+                //   the pill catches up via the visibilitychange kick below.
                 try {
+                    if (typeof document !== 'undefined' && document.hidden) return;
                     const now = Date.now();
                     if (!(RT._miniKickAt) || now - RT._miniKickAt >= 1000) {
                         RT._miniKickAt = now;
@@ -152608,6 +152737,50 @@ window.__dslTabsV376 = (function () {
             },
             subscribe(fn) { this.subs.add(fn); return () => { this.subs.delete(fn); }; },
         });
+        // V399-perf/background: one repaint when the tab becomes visible again
+        //   — the pill's % / board were frozen while hidden (rAF paused), so
+        //   the first frame after the return must carry the CURRENT numbers
+        //   instead of the stale ones the user saw on leaving.
+        if (!window.__dslLabVisKickV399) {
+            window.__dslLabVisKickV399 = true;
+            document.addEventListener('visibilitychange', () => {
+                try {
+                    if (document.hidden) return;
+                    const R = window.__dslLabRunV391;
+                    if (R) { R._miniKickAt = 0; R.notify(); }
+                    const mk = window.__dslMarksV375;
+                    if (mk && typeof mk.kickRender === 'function') mk.kickRender();
+                } catch (_) {}
+            });
+        }
+
+        // V399-resume: checkpoint helpers — the pagehide flush and the
+        //   throttled progress saves both feed from this snapshot; the
+        //   auto-resume on the next boot consumes it (resumeBoard +
+        //   resumeSeen + remaining budget).
+        function _ckptObj(status, boardOverride) {
+            const rows = (boardOverride || lastBoard || RT.board || [])
+                .filter((e) => e && e.code && !e.seedRow && !e.reference)
+                .slice(0, 24)
+                .map((e) => ({ code: e.code, fitness: e.fitness, train: e.train, test: e.test, desc: e.desc, origin: e.origin, stats: e.stats || null }));
+            return {
+                kind: 'invent', status,
+                t0: RT.t0 || 0, symbol: RT.symbol || '', tf: RT.tf || '',
+                evals: (RT.agg && (RT.agg.evals | 0)) || 0,
+                found: (RT.agg && (RT.agg.found | 0)) || rows.length,
+                cfg: Object.assign({}, cfg),
+                board: rows,
+                seen: (pjob && pjob._seenOut) || (RT.jobSingle && RT.jobSingle._ckSeen) || [],
+            };
+        }
+        function _ckptSave(status, boardOverride, force) {
+            try { window.__dslRunCkptV399.save(_ckptObj(status, boardOverride), force); } catch (_) {}
+        }
+        // pagehide flush hook — the browser can kill the tab between two
+        // throttled saves; the LAST progress post still has everything.
+        window.__dslLabCkptCollectV399 = () => {
+            try { return (RT.status === 'running') ? _ckptObj('running') : null; } catch (_) { return null; }
+        };
 
         const saveCfg = () => {
             cfg.maxEvals = Math.max(10, Number(q('#dsl-lab-evals').value) || 150);
@@ -152790,7 +152963,15 @@ window.__dslTabsV376 = (function () {
             let hw = 4;
             try { if (typeof navigator !== 'undefined' && navigator.hardwareConcurrency) hw = navigator.hardwareConcurrency; } catch (_) {}
             const byBudget = Math.max(1, Math.floor((maxEvals || 0) / 12));
-            return Math.max(1, Math.min(8, hw, byBudget, Math.max(1, chains | 0)));
+            // V399-perf: leave ONE core for the main thread (chart, UI, input).
+            //   A worker count == hw oversubscribed the CPU (8 workers + the
+            //   main thread on 8 cores), and the OS scheduler starved the UI
+            //   thread → «во время инвента все оч тормозит, использую 8
+            //   чейнов». Chains are DISTRIBUTED over shards (_labDistribute-
+            //   Chains), so chains=8 still runs 8 chains on hw−1 shards with
+            //   the same total eval throughput — the main thread just breathes.
+            const workers = Math.max(1, hw - 1);
+            return Math.max(1, Math.min(8, workers, byBudget, Math.max(1, chains | 0)));
         }
         const _labPoolState = (window.__dslLabPoolV390 = window.__dslLabPoolV390 || { pool: null, size: 0 });
         function _labEngineText() {
@@ -152905,17 +153086,35 @@ window.__dslTabsV376 = (function () {
             _prependStatus();
         }
         async function startSingleLab(seedNum, data) {
+            // V399-resume: single-engine fallback continues an interrupted run
+            //   the same way the pool does (remaining budget + restored board).
+            const RS = (window.__dslLabResumeV399 && window.__dslLabResumeV399.kind === undefined)
+                ? window.__dslLabResumeV399 : null;
+            const doneBefore = RS ? (RS.evals | 0) : 0;
             const labOpts = {
-                chains: cfg.chains, maxEvals: cfg.maxEvals, minTrades: cfg.minTrades,
+                chains: cfg.chains,
+                maxEvals: Math.max(20, (cfg.maxEvals | 0) - doneBefore),
+                minTrades: cfg.minTrades,
                 sides: cfg.sides, scoreMode: cfg.scoreMode, exitMode: cfg.exitMode,
                 levMode: cfg.levMode, flip: cfg.flip,
                 seed: seedNum,
+                resumeBoard: RS ? (RS.board || []) : [],
+                resumeSeen: RS ? (RS.seen || []) : [],
                 onlyFns: cfg.onlyFns ? cfg.onlyFns.split(/[,,\s]+/).filter(Boolean) : [],
                 runnerOptions: getOpts(),
                 onProgress: (p) => {
                     if (!p) return;
                     _labProgressUI(p, 0);
                     if (Array.isArray(p.board) && p.board.length) renderBoard(p.board, true);
+                    // V399-resume: dedup hashes for the checkpoint + throttled save
+                    if (Array.isArray(p.newSeen) && p.newSeen.length) {
+                        const js = RT.jobSingle;
+                        if (js) {
+                            js._ckSeen = (js._ckSeen || []).concat(p.newSeen);
+                            if (js._ckSeen.length > 6000) js._ckSeen.splice(0, js._ckSeen.length - 6000);
+                        }
+                    }
+                    _ckptSave('running');
                 },
             };
             if (cfg.exploreSeed) labOpts.exploreSeed = { code: getDraft(), name: 'editor seed' };
@@ -152932,6 +153131,8 @@ window.__dslTabsV376 = (function () {
             RT.symbol = (data.symbol || '');
             RT.tf = (data.tf || '');
             RT.statusText = '';
+            // V399-resume: consumed once — a manual restart runs full budget.
+            window.__dslLabResumeV399 = null;
             // V393: a NEW run re-arms the on-chart mini pill — it will live
             // through the run and stay as «✓ done · N» until the Lab opens.
             RT.miniDismissed = false;
@@ -152945,6 +153146,7 @@ window.__dslTabsV376 = (function () {
                 RT.jobSingle = null;
                 const lb = (res && res.leaderboard) || [];
                 renderBoard(lb, false);
+                _ckptSave('done', lb, true);   // V399-resume
                 const found = lb.filter((e) => e && e.code && !e.seedRow && !e.reference).length;
                 RT.status = 'done'; RT.endedAt = Date.now();
                 _setStatus('<div class="ind-dsl-status" data-rt-status="1">Lab finished in ' + ((Date.now() - RT.t0) / 1000).toFixed(1) + 's · ' +
@@ -152968,7 +153170,15 @@ window.__dslTabsV376 = (function () {
             return arr;
         }
         function runParallelLab(pool, threads, data) {
-            const evalsPer = Math.max(20, Math.round(cfg.maxEvals / threads));
+            // V399-resume: an auto-resumed run CONTINUES the interrupted
+            //   search — the found strategies come back via resumeBoard, the
+            //   tested-genome dedup via resumeSeen, and only the REMAINING
+            //   budget (maxEvals − evals done before the crash) is spent.
+            const RS = (window.__dslLabResumeV399 && window.__dslLabResumeV399.kind === undefined)
+                ? window.__dslLabResumeV399 : null;
+            const doneBefore = RS ? (RS.evals | 0) : 0;
+            const remaining = Math.max(20, (cfg.maxEvals | 0) - doneBefore);
+            const evalsPer = Math.max(20, Math.round(remaining / threads));
             const chainCounts = _labDistributeChains(cfg.chains, threads);
             // wall-clock runaway valve derived FROM the budget (1.5 s per
             // effective eval, floor 30 min) — the budget itself is the real stop
@@ -152982,8 +153192,12 @@ window.__dslTabsV376 = (function () {
                 shards: Array.from({ length: threads }, () => ({ evals: 0, total: 0, found: 0, best: null, lastEvent: null, elapsed: 0, phase: null, lastBoard: null })),
                 finished: false, booted: false, stopReq: false,
                 _lastMigrateAt: 0, _lastUiAt: 0,
+                _seenOut: [], _doneBefore: doneBefore, _resume: RS,
                 _onVis: null, _bootT: null, _stopT: null,
             };
+            // V399-resume: consumed once — a manual restart afterwards runs a
+            //   normal full-budget search.
+            window.__dslLabResumeV399 = null;
             RT.mode = 'parallel';
             RT.status = 'running';
             RT.threads = threads;
@@ -153028,6 +153242,10 @@ window.__dslTabsV376 = (function () {
                         // only shard 0 keeps the classic baseline seed
                         baseline: i === 0,
                         uiHidden: !!(document && document.hidden),
+                        // V399-resume: continue the interrupted session —
+                        //   found strategies + tested-genome dedup.
+                        resumeBoard: RS ? (RS.board || []) : [],
+                        resumeSeen: RS ? (RS.seen || []) : [],
                         ...(cfg.exploreSeed ? { exploreSeed: { code: getDraft(), name: 'editor seed' } } : {}),
                     } },
                 }, i);
@@ -153057,15 +153275,46 @@ window.__dslTabsV376 = (function () {
                 s.elapsed = Number(d.elapsed) || 0;
                 s.phase = d.phase || null;
                 if (Array.isArray(d.board) && d.board.length) s.lastBoard = d.board;
-                _labAggregate();
+                // V399-perf: collect the per-post dedup hashes for the crash
+                //   checkpoint (see ce_dsl_run_ckpt_v1) — capped, cheap.
+                if (Array.isArray(d.newSeen) && d.newSeen.length) {
+                    pjob._seenOut = (pjob._seenOut || []).concat(d.newSeen);
+                    if (pjob._seenOut.length > 6000) pjob._seenOut.splice(0, pjob._seenOut.length - 6000);
+                }
+                // V399-perf: COALESCE the aggregation. 8 shards × ~7 progress
+                //   posts/s = ~56 messages/s, each previously running
+                //   _labAggregate synchronously (shard loop + board dedup +
+                //   RT.notify → DOM writes). Now the shard state update is
+                //   the only per-message work; the aggregate runs at most
+                //   once per macrotask via an UNTHROTTLED MessageChannel
+                //   (setTimeout would be throttled to ~1 Hz in a hidden tab
+                //   and stall progress there).
+                _schedAgg();
             } else if (d.type === 'invent_result') {
-                if (!pjob.done[i]) { pjob.results[i] = d.result || null; pjob.done[i] = true; _labMaybeFinalize(); }
+                if (!pjob.done[i]) { pjob.results[i] = d.result || null; pjob.done[i] = true; _schedAgg(); _labMaybeFinalize(); }
             } else if (d.type === 'invent_error') {
                 if (!pjob.done[i]) {
                     pjob.results[i] = null; pjob.done[i] = true;
                     console.warn('[Lab] shard ' + i + ' failed:', d.message);
                     _labMaybeFinalize();
                 }
+            }
+        }
+        // V399-perf: MessageChannel-scheduled aggregation — coalesces bursty
+        //   worker progress into at most one aggregate pass per macrotask,
+        //   and the pass itself no-ops when nothing visible changed.
+        let _aggPending = false;
+        const _aggChan = (typeof MessageChannel !== 'undefined') ? new MessageChannel() : null;
+        if (_aggChan) { try { _aggChan.port1.start(); } catch (_) {} }
+        function _schedAgg() {
+            if (_aggPending) return;
+            _aggPending = true;
+            if (_aggChan) {
+                const h = () => { _aggPending = false; _labAggregate(); };
+                try { _aggChan.port1.addEventListener('message', h, { once: true }); _aggChan.port2.postMessage(0); }
+                catch (_) { _aggPending = false; setTimeout(() => { _aggPending = false; _labAggregate(); }, 0); }
+            } else {
+                setTimeout(() => { _aggPending = false; _labAggregate(); }, 0);
             }
         }
         function _labAggregate() {
@@ -153095,6 +153344,12 @@ window.__dslTabsV376 = (function () {
                     try { pjob.pool.post({ type: 'lab_migrant', payload: { code: best.code, fitness: best.fitness } }, i); } catch (_) {}
                 }
             }
+            // V399-perf: change-detection — a notify with identical numbers
+            //   (common when shards post at their own 150 ms cadence) wasted
+            //   a DOM progress write + a possible board re-render per tick.
+            const sig = evals + '|' + total + '|' + found + '|' + (best ? best.code.length : 0) + '|' + (lastEvent ? (lastEvent.text || '').length : 0) + '|' + live.length;
+            if (sig === pjob._lastAggSig && pjob._lastAggAt && (nowM - pjob._lastAggAt) < 1200) return;
+            pjob._lastAggSig = sig; pjob._lastAggAt = nowM;
             const now = Date.now();
             if (now - pjob._lastUiAt < 80) return;
             pjob._lastUiAt = now;
@@ -153106,6 +153361,7 @@ window.__dslTabsV376 = (function () {
                 lastEvent,
             }, pjob.threads);
             if (live.length) renderBoard(live, true);
+            _ckptSave('running');   // V399-resume: throttled (3 s gate) inside the store
         }
         function _labMaybeFinalize() {
             if (!pjob || pjob.finished) return;
@@ -153148,6 +153404,7 @@ window.__dslTabsV376 = (function () {
             }
             const merged = Array.from(byCode.values()).sort((a, b) => (b.fitness || -Infinity) - (a.fitness || -Infinity));
             renderBoard(merged, false);
+            _ckptSave('done', merged, true);   // V399-resume: final board survives reload (no auto-resume on 'done')
             const found = merged.filter((e) => e && e.code && !e.seedRow && !e.reference).length;
             const t0 = pjob.t0, threads = pjob.threads, wasStop = stopped || pjob.stopReq;
             pjob = null; RT.job = null;
@@ -153286,6 +153543,11 @@ window.__dslTabsV376 = (function () {
 
         // ── V391: UI subscriber — the modal draws whatever RT holds ──
         function _syncFromRT() {
+            // V399-perf: DOM writes are pointless while the tab is hidden —
+            //   RT keeps aggregating (the state survives), and reopening the
+            //   tab fires the visibilitychange kick which redraws once from
+            //   the fresh RT state.
+            if (typeof document !== 'undefined' && document.hidden) return;
             const running = RT.status === 'running';
             _labSetButtons(running);
             if (running) {
@@ -153343,6 +153605,108 @@ window.__dslLabOpenFromMiniV391 = function () {
         bd.classList.add('open');
     } catch (_) {}
 };
+
+// ═══ V399: RUN CHECKPOINT — survive tab reload / discard ═══
+// «В другой вкладке браузер часто очищает вкладку с приложением и когда я
+//  возвращаюсь на нее, то она загружается с нуля. Нужно иметь чтобы инвент
+//  продолжался с того момента, что до краша. Как и другие подобные штуки
+//  типа оптимизатора / монте карло.»
+// A long-running research job (invent / optimize / walk-forward / Monte
+// Carlo) checkpoints itself into localStorage while it runs. When the tab
+// comes back (cold reload, Chrome Memory-Saver discard), the state is
+// recovered:
+//   • invent — RESUMES AUTOMATICALLY: the engine already supports
+//     resumeBoard (restores the found strategies) + resumeSeen (skips every
+//     already-tested genome budget-free) + a "resume best" chain seed, so
+//     the new run continues the interrupted search from the checkpoint with
+//     the REMAINING eval budget (maxEvals − evals done before the crash).
+//   • optimize / walk-forward / monte carlo — the finished result is
+//     restored on reopen; an interrupted run shows a one-click recovery
+//     banner (the engines are pure functions of (code, data, params), so
+//     re-running with the same settings reproduces the analysis).
+window.__dslRunCkptV399 = {
+    KEY: 'ce_dsl_run_ckpt_v1',
+    _lastSave: 0,
+    load() { try { const r = localStorage.getItem(this.KEY); return r ? JSON.parse(r) : null; } catch (_) { return null; } },
+    clear() { try { localStorage.removeItem(this.KEY); } catch (_) {} },
+    save(st, force) {
+        try {
+            const now = Date.now();
+            if (!force && now - this._lastSave < 3000) return;
+            this._lastSave = now;
+            st.v = 399; st.savedAt = now;
+            let s;
+            try { s = JSON.stringify(st); } catch (_) { return; }
+            if (s.length > 900000) return;   // stay far below the 5MB quota
+            try { localStorage.setItem(this.KEY, s); } catch (_) {}
+        } catch (_) {}
+    },
+};
+window.__dslLabResumeV399 = null;   // pending auto-resume payload (consumed once by the run starter)
+// Flush the live run state on pagehide — the browser may kill the tab before
+// the next throttled tick; the last progress post carries everything needed.
+window.addEventListener('pagehide', () => {
+    try {
+        const collect = window.__dslLabCkptCollectV399;
+        if (typeof collect !== 'function') return;
+        const snap = collect();
+        if (snap) window.__dslRunCkptV399.save(snap, true);
+    } catch (_) {}
+});
+// ── AUTO-RESUME on boot: an invent run that was alive when the tab died
+//    (reload / Memory-Saver discard) restarts by itself. The modal opens,
+//    the run starts with the remaining budget, then the modal auto-closes —
+//    the search continues in the background under the on-chart pill.
+(function () {
+    const ck = (function () { try { return window.__dslRunCkptV399.load(); } catch (_) { return null; } })();
+    if (!ck || ck.kind !== 'invent' || ck.status !== 'running') return;
+    if (Date.now() - (ck.savedAt || 0) > 6 * 3600 * 1000) return;   // stale — not worth a silent restart
+    window.__dslLabResumeV399 = {
+        evals: ck.evals | 0, found: ck.found | 0,
+        board: Array.isArray(ck.board) ? ck.board : [],
+        seen: Array.isArray(ck.seen) ? ck.seen : [],
+        symbol: ck.symbol || '', tf: ck.tf || '', savedAt: ck.savedAt || 0,
+    };
+    const tryBoot = (tries) => {
+        try {
+            if (tries > 120) return;   // ~60 s — give up quietly
+            const api = (typeof window !== 'undefined') && window._chart && window._chart.api;
+            let n = 0, sym = '';
+            if (api && api.exportAllCandles) {
+                const c = api.exportAllCandles();
+                if (c && c.candles) { n = c.candles.length; sym = c.symbol || ''; }
+            }
+            if (typeof window.__dslLabOpenFromMiniV391 !== 'function' || n < 40) {
+                setTimeout(() => tryBoot(tries + 1), 500);
+                return;
+            }
+            // symbol must match — a recovered leaderboard is meaningless on
+            // another instrument; keep the checkpoint for the banner instead.
+            if ((window.__dslLabResumeV399.symbol || '') && sym && sym !== window.__dslLabResumeV399.symbol) {
+                window.__dslLabResumeV399 = null;
+                return;
+            }
+            window.__dslLabOpenFromMiniV391();
+            setTimeout(() => {
+                try {
+                    const btn = document.querySelector('#dsl-lab-run');
+                    if (btn && window.__dslLabResumeV399) btn.click();
+                    // auto-close shortly after the start — the run keeps going
+                    // in the background (the pill re-arms on close)
+                    setTimeout(() => {
+                        try {
+                            if (window.__dslLabRunV391 && window.__dslLabRunV391.status === 'running') {
+                                const x = document.querySelector('.ind-modal-backdrop .ind-modal-close');
+                                if (x) x.click();
+                            }
+                        } catch (_) {}
+                    }, 1500);
+                } catch (_) {}
+            }, 900);
+        } catch (_) {}
+    };
+    setTimeout(() => tryBoot(0), 1200);
+})();
 
 window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
     'use strict';
@@ -154775,6 +155139,18 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
         // run is stopped explicitly via the ■ Stop button, the on-chart mini
         // pill keeps signaling while it lives.
         try { if (typeof window.__dslLabDetachV391 === 'function') window.__dslLabDetachV391(); } catch (_) {}
+        // V399-pill-rearm: «лэйбл работающего инвента на графике снизу может
+        //   исчезать» — the concrete path: the user opened the Strategy Lab
+        //   mid-run (the open path sets RT.miniDismissed=true to avoid a
+        //   duplicate indicator while the modal shows the same info), closed
+        //   the modal, and the pill NEVER came back while the search kept
+        //   running (miniDismissed was only reset by a NEW run). Closing the
+        //   modal while the run is alive now re-arms the pill; the «✓ done»
+        //   pill still stays dismissed once the Lab was opened (V393 rule).
+        try {
+            const R = window.__dslLabRunV391;
+            if (R && R.status === 'running' && R.miniDismissed) { R.miniDismissed = false; R.notify(); }
+        } catch (_) {}
         // V379: on close, range panels pick up an edited (but not run) draft.
         try { if (window.__stratPnlRefreshFromDraft) window.__stratPnlRefreshFromDraft(api); } catch (_) {}
     };
