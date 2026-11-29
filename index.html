@@ -45,6 +45,7 @@
     <!-- V378 DSL EDITOR FIXES (юзер: «Текстбокс с кодом — подложка с текстом порой не совпадает в линию с раскрашенным текстом. Нужна кнопка очистить. При вставке код не размечивается цветом. Ошибка закрывает весь код или уменьшает текстбокс до мин, ошибку не закрыть. Нужно компактнее»): ① КОЛЛАПС РЕДАКТОРА: детерминированный флекс-сквиш — #tab-editor (min-height:0) и .ind-dsl-editor (overflow:hidden → min-height:auto=0) сжимались, когда результаты/ошибка делали контент выше тела модалки (замер: editorH=2px при 250px textarea!) — все дети .ind-dsl-scroll и таб-страниц теперь flex-shrink:0, скроллится контейнер, редактор держит высоту. ② КОМПАКТНЫЕ ЗАКРЫВАЕМЫЕ ОШИБКИ: каждый .ind-dsl-errbox = одна строка-сводка (ellipsis) + «▾» details (полный текст, max 150px, скролл) + «✕» закрыть (делегированный клик по #dsl-out); применено к parse/runtime/range/nodata/warnings/диагностике/ok — ошибка больше не накрывает код и закрывается. ③ ВЫРАВНИВАНИЕ — НАСТОЯЩАЯ ПРИЧИНА «не совпадает в линию»: авто-высота гуттера (N×18px номеров) растягивала всю флекс-строку .ind-dsl-editor до ПОЛНОЙ высоты кода → абсолютная подложка #dsl-hl (inset:0) тоже (hlCH=1456 при 80 строках) и вообще не скроллилась, пока скроллилась textarea (до v378 это маскировалось тем же сквишем, который прижимал редактор). Номера строк вынесены в абсолютный .ind-dsl-glnwrap (#dsl-gutter-nums, overflow:hidden, scrollTop-синк), высоту строки редактора задаёт только textarea; плюс целочисленный line-height 18px (был 1.55×11.5=17.825px — накопление округлений), ре-синк hl.scrollTop/scrollLeft + gutter после КАЖДОГО рендера (innerHTML сбрасывает scrollTop), overflow-anchor:none у pre, ResizeObserver на ресайз текстарии. ④ ВСТАВКА: явный fast-path на 'paste' (рендер на следующем кадре без дебаунса) + мини regex-подсветка фолбэком, когда Lexer движка фатально падает (незакрытая строка и т.п.) — раньше весь код молча становился серым (замер: 0 спанов). ⑤ КНОПКА ОЧИСТКИ: 🗑 Clear в тулбаре редактора — стирает драфт, персистит, фокусирует. ⑥ PARSE-ОШИБКА: parseStrategy в двигателе теперь возвращает err.line/.column/.formatted (раньше терялись → красная строка гуттера не работала никогда), а _showFail('parse') не прогоняет formatParseError по уже-отформатированному сообщению (было задвоение «(line 3, col 15) … (line 1, col 1)» и каретка у первой строки); синхронно пропатчен dsl_engine_v376.js. РЕГРЕСС: diag_v378/diag_v378b/diag_v378c (сквиш воспроизведён: editorH=2px → устранён; hlCH 1456→250), repro_v378 — 25/25 PASS (редактор 252px после рана и после ошибки, компактная ошибка 32px с ✕ и ▾details, dismiss, paste-раскраска обычная и lexer-fatal, clear, скролл-синк hl/gutter/горизонталь, line-N match), repro_v377 — ALL PASS (марки/режимы/даты), mobile 390px OK, 0 pageerror. -->
     <!-- V379 RANGE PNL TOOL (юзер: «сделай новый инструмент, который выбирает рэндж на графике, и добавляет новую временную панель с пнл. Эту панель можно удалить вручную, но тогда тулз тоже деактивируется/удаляется с графика. На самом тулзе когда выбран рэндж появляется такое всплывающее меню как на линии с кнопками, где можно открыть модалку с настройками стратегий и другими фичами»): ① ИНСТРУМЕНТ Range PnL (mode stratrange, кнопка в группе Shapes рядом с Grid bot): два тапа ставят границы временного диапазона на главной панели → создаётся объект RangePnlObject (вертикальная полоса на всю высоту панели, пунктирные края, тикер-нескопирован — виден на всех монетах, как date-range тест) + СРАЗУ линкуется панель stratpnl: кирпич Strategy PnL (range) (panelMode separate, скрыт из пикера через META.hideFromPicker → listByCategory) со СВОЕЙ панелью под графиком: внутри [x1..x2] гоняется ТЕКУЩИЙ драфт Strategy Lab (ce_dsl_draft_v1 + ce_dsl_opts_v1, снапшот в кирпиче) через StrategyRunner, панель рисует equity стратегию + hold (% от баланса, уровень 100), мем-кэш по (rev|codeHash|x1|x2|count|lastX) — живой тик не перепускает движок, новый бар/рев/смена кода — да. ② ЖИЗНЕННЫЙ ЦИКЛ СВЯЗКИ в обе стороны: удаление панели (✕ шапки панели / карточка менеджера) → ChartAPI.removePanel/removeIndicator находят бэнд по pnlPanelId/pnlIndId и снимают его с графика (флаг _pnlLinkBusy против рекурсии); удаление бэнду (🗑 экшн-панели/дровер) → OverlayManager.onObjectRemoved → removePanel; рестор бакета/undo → OverlayManager.onObjectAdded → __stratRangeReconcile перелинковывает (кирпич есть — тихий ре-сет диапазона; кирпича нет — пересоздание с новым id, если и объект свежий; ручное удаление панели → кирпича нет, id есть → бэнд снимается — «панель удалена вручную, тулз ушёл с графика»). ③ ВСПЛЫВАЮЩЕЕ МЕНЮ НА БЭНДЕ — та же ToolActionPanel, что у нарисованных линий: [🗑 delete][🔒 lock][▶ run][⚡ strat]; ▶ — перепуск с ТЕКУЩИМ драфтом+опциями (refreshFromDraft + setRange + invalidate), ⚡ — открывает модалку Strategy Lab с пресетом From/To из дат диапазона (_renderStrategyLab 4-й арг rangePreset, persist в ce_dsl_opts_v1) — «модалка с настройками стратегий»; диспетчеры мыши и тача (resolveActionPanelButton + PointerController) проведены. ④ ДРАГИ: бэнд селектится тапом, края (hitTestEndpoint p1/p2, OVERLAY_OBJECT_REGISTRY hasEndpoint) тянутся — startDrag/updateDrag/_updateDrag_rangePnl двигают x1/x2, endDrag синкает кирпич и перепускает бэктест; body-drag переносит весь диапазон. ⑤ ПИЛЮЛЯ РЕЗУЛЬТАТА на бэнде: ⚡ +PnL% · Nt · WR (или ⚠ причина пустоты) — читает _pnlStats кирпича последнего прогона. ⑥ СЕРИАЛИЗАЦИЯ: pnlRange/pnlCode/pnlOpts едут в StatePersistence.serialize + PresetManager._captureSnapshot (рестарт/пресеты переживают), бэнд — в overlay-бакеты как обычный объект (toConfig/fromConfig + case rangepnl в addObject + классификация в жестах). ⑦ ЛАБА: ран/закрытие модалки дергают __stratPnlRefreshFromDraft — панели подхватывают правленный код (только если драфт реально менялся). РЕГРЕСС: node --check всех блоков, e2e (инструмент в тулбаре, 2 тапа → бэнд + панель + попап, ▶/⚡, удаление в обе стороны, рестарт страницы). -->
     <!-- V380 MARKS: PERSISTENT + SINGLE-STRATEGY + ON-CHART REMOVE; LAB SETTINGS STRIP (юзер: «Сделай марки персистент обновлению страницы. Марки только одной стратегии могут быть на графике. И можно их там удалить. Все еще часть с настройками и запуском в модалке выглядит плохо»): ① ОДНА СТРАТЕГИЯ — setResult (ce-dsl-marks-v376) больше не копит per-stamp кэш на 6 датасетов: единая запись state.active {sym, tf, name, barMs, marks[], times[]} ПЕРЕЗАПИСЫВАЕТСЯ каждым прогоном — новый ран вытесняет старые марки с графика. Видимость по symbol+TF через api.getSourceInfo() (кэш инвалидируется по дата-стампу DataStore): смена монеты/TF прячет марки и чип, возврат восстанавливает. ② ПЕРСИСТЕНТНОСТЬ F5 — запись сериализуется в ce_dsl_marks_data_v1 {v:1, sym, tf, name, barMs, savedStamp, marks:[[tMs,lo,hi,side,rule,lev,special]…] cap 3000, savedAt} при каждом setResult; на первом кадре рендера с загруженными данными ленивая регидратация (_ensureActive, once-per-session): color/dir пере-выводятся из side/special (styleOf), сетка времён баров times[] перестраивается из api.exportAllCandles() для точной ширины подписей (v377-гейт barPx≥14). clear() / чип-✕ удаляют запись и из localStorage. ③ ЧИП НА ГРАФИКЕ — пилюля .dsl-marks-chip в левом нижнем углу главной панели (панельные координаты ls.panels.main; fallback position:fixed, если контейнер канваса static): «⚡ имя · Режим ✕»; клик по телу циклит режим off→plain→lev→labels (setMode → onChange → синхронизация тумблера настроек и markrow в модалке), ✕ — снимает марки (clear + markAllDirtyAndRender). Хук в _overlayStage_renderObjects разгицеван: renderOverlay вызывается КАЖДЫЙ кадр и сам синхронизирует чип (скрыт при off / несовпадении sym+tf / пустой записи / незагруженных данных). Позиция ниже легенды не пересекает OHLC-шапку. ④ НАСТРОЙКИ+ЗАПУСК В МОДАЛКЕ — строка опций .ind-dsl-opts переделана в settings-strip .ind-dsl-setrow: грид 6 колонок + Range, стек «мини-лейбл (uppercase 8.5px) над инпутом», единая высота 24px/ширина 100%, кнопка «All data» в колонке Range, media≤720px → 3 колонки; убран продублированный пустой span #dsl-srcinfo после ▶ Run (мусорный узел в тулбаре); runEditorBacktest передаёт setResult {sym, tf, name:_stratName(code)} — имя стратегии = первый //-комментарий драфта (как в Save custom), чип показывает его вместо безликого «strategy». РЕГРЕСС: check_blocks (vm.Script), e2e_v380: экспоз→чип с именем, замена одной записи другим прогоном, чип-✕ → график+LS чистые, F5 → марки восстановились без рана, чужой sym в LS → чип скрыт, скрины модалки 1280/390, 0 pageerror. -->
+    <!-- V403 INVENT RESUME-PROGRESS + RT-ANCHORED STOP ROUND (юзер: «При восстановлении инвента показывается прогресс снова с нуля. При этом прошлые стратегии остаются. / И еще, стоп в инвенте не работает. Или почти не работает.»): ① ПРОГРЕСС С НУЛЯ ПРИ ВОССТАНОВЛЕНИИ — корень: авто-resume стартует движок с ОСТАВШИМСЯ бюджетом (maxEvals − сделано), движок честно шлёт evals/total/percent ВНУТРИ этого остатка → полоса, пилюля и текст «N / M evals» обнулялись, хотя борд держал прошлые находки (resumed-строки). Фикс — КУМУЛЯТИВНАЯ публикация: чекпоинт-офсеты (evals+found сделанного до краша) прибавляются к каждому тику; parallel — офсет в _labAggregate (_doneBefore/_resume.found уже лежали в job), single — офсет в onProgress-обёртке startSingleLab; percent считается от кумулятивных чисел; при НЕ-resume ранах офсеты 0 — поведение бит-в-бит прежнее. ② СЧЁТЧИК FOUND ПОСЛЕ RESUME НЕ ДУБЛИРУЕТСЯ — каждый шард восстанавливал ЧЕКПОИНТ-борд (до 24 строк) в свой лидерборд и слал found=leaderboard.length → агрегат Σ шардов завышал found в threads раз (8 шардов × 24 строки = до 192 «найдено»). Движок теперь шлёт resumed=число восстановленных строк (this._restoredCount, поле в progress-пейлоаде), агрегат и single-путь считают found = офсет-чекпоинта + Σ(max(0, found−resumed)) — прошлые стратегии считаются ровно один раз. ③ ELAPSED ТОЖЕ НЕ С НУЛЯ — чекпоинт теперь несёт t0 исходного рана (ck.t0 уже сохранялся, но resume-пейлоад его терял): RT.t0/pjob.t0 восстанавливаются из RS.t0 и в parallel, и в single → «elapsed 5m» и финальное «Lab finished in Xs» показывают время всей сессии. Финальная строка статуса — тоже кумулятивные evals (офсет + сумма шардов/движка). ④ СТОП НЕ РАБОТАЛ — КОРЕНЬ НАЙДЕН: состояние рана с V391 живёт на window.__dslLabRunV391 и ПЕРЕЖИВАЕТ переоткрытие модалки (RT.job — объект СТАРОГО замыкания), но stopParallelLab/_labFinalize работали с замыкание-локальным pjob: в ПЕРЕОТКРЫТОЙ модалке pjob===null при живом RT.job → «if (!pjob) return» молчаливо глотал клик Stop (первая сессия стоп работала — «почти не работает»). Фикс — RT-АНКЕР: _labFinalize(job0, stopped) резолвит job = job0 || RT.job || pjob, stopParallelLab резолвит job = RT.job || pjob; watchdog-таймаут и _labMaybeFinalize передают job явно; после стопа из переоткрытой модалки graceful-broadcast lab_stop + 4с-вотчдог + финализация с live-снапшотов шардов работают как в родной сессии; single-путь и так был RT-анкерный (RT.jobSingle.requestStop). ⑤ версия v403 (марки-модуль debug/exports). РЕГРЕСС: check_blocks 13/13; verify_v403 (кумулятивный прогресс-офсет parallel/single, found без дублей resumed, t0-восстановление, стоп из переоткрытого инстанса — broadcast+финализация при чужом pjob=null), далее verify_v402/401/400. -->
     <!-- V402 INVENT DATA-LOCK ROUND (юзер: «когда инвент идет, то при смене тикера или тф в инвенте тоже они меняются. По крайней мере сверху это пишет»): ① ЗАМОРОЗКА ШАПКИ — строка данных #dsl-srcinfo в шапке модалки читала ЖИВОЙ график на каждом открытии (boot-сайт + сайт после editor-рана), поэтому смена тикера/ТФ посреди рана выглядела как «инвент тоже перешёл на новый тикер». Реальность: оба пути рана держат СВОЙ снапшот (воркеры — structured clone при postMessage, single — приватные plain-объекты из getData()), поиск продолжает те же свечи — врала только шапка. Теперь шапку пишет __dslLabSyncSrcV402: ран жив → «SYM · TF · N bars · run» (символ/ТФ/бары заморожены в RT.symbol/RT.tf/RT.bars НА СТАРТЕ рана, title объясняет, что смена графика не влияет), ран кончился/idle → живой график как раньше; сайты: boot-модалки, после editor-рана (ранее писал поверх — теперь гард при живом ране), _syncFromRT (каждый тик прогресса — кэш-гвард на textContent/title, скрытая вкладка пропускается верхним hidden-guard). ② БОРД ИМЕНУЕТ СВОИ ДАННЫЕ: tblhead лайв-борда/лидерборда дописан «· SYM TF» — после смены тикера видно, к каким свечам относятся найденные стратегии (строка nowrap+ellipsis с V383 — лэйаут не прыгает). ③ RESUME-ГАРД ОТ СМЕШЕНИЯ ИНСТРУМЕНТОВ: в стартере рана, если снапшот ce_dsl_run_data_v1 недоступен (не записан/квота), раньше остаток бюджета+resumeBoard+seen накатывались на ЖИВОЙ график БЕЗ проверки ТФ — смена TF давала досмотр на ДРУГИХ свечах («свечи поменяли сами вольно», кросс-ТФ борд). Фолбэк на живые данные теперь только при совпадении И тикера, И ТФ чекпоинта (символ-чек был, ТФ-чека не было); иначе чекпоинт дропается (window.__dslLabResumeV399 = null) и стартует обычный полный ран — тихое смешение результатов разных инструментов/ТФ исключено. Снапшот-путь не тронут (resume на ТЕХ ЖЕ свечах при живом снапшоте работает независимо от текущего графика). ④ версия v402 (марки-модуль debug/exports). РЕГРЕСС: check_blocks 13/13; verify_v402 (пилюля/шапка: ран → шапка = данные рана + «· run», смена тикера не меняет шапку живого рана, done → живой график; tblhead содержит SYM TF; RT.bars заморожен; resume-drop при ТФ-мисматче без снапшота), далее verify_v400/401. -->
     <!-- V401 INVENT ×3.3 + BACKGROUND/RESUME ROUND (юзер: «Инвент очень медленный. Ускорь в 10 раз. Это возможно, оригинальная имплементация была примерно такой. / На другой вкладке инвент останавливается почти полностью. / Когда после отрыва инвент возобновляется, количество свечей может поменяться самовольно»): ① СКОРОСТЬ ПОИСКА — замер фиксированной траектории (seed 424242, budget 3000, 8 chains, 4000 bars; исходный rev31-движок и порт дают БИТ-В-БИТ одинаковую траекторию: 4846 evals / 6173 backtests / одинаковый борд — бенч отпечаток): оригинал 127.6s → v401 38.7s = ×3.3 на поток; на 8+ ядрах воркеры умножают это на hw−1. Что дало ускорение (ВСЕ правки бит-в-бит,-board-parity подтверждена): (а) NS_CACHE бюджет 24MB/1200 → 48MB/3000 — замер показал 22k puts → 21k EVICTIONS (95% выбрасывалось, hit rate 34%): breadth-свип заливал кэш каталогом, depth-фаза перестраивала те же поддеревья снова и снова — ×1.6; (б) RULE-PLAN COMPILATION: каждое условие правила компилируется раз в (rule, runner) в план {series | && / || flattened parts | state-leaf | classic}, state-листья (pos.side == "flat") специализируются в прямые чтения this.position и ХОЙСТЯТСЯ в начало цепочки (чистые части без сайд-эффектов → (A && x) ≡ (x && A)), generic 'x'-листья сохраняют порядок; инлайн &&-цикла в traceRuleCondition — пер-барная цена условия упала с ~2µs до ~0.1µs; (в) векторизованные kernels с EXACT-семантикой: divergence (monotonic deque, tie = старейший экстремум — как скалярный обратный проход), rollingExtremes (stoch/stoch_rsi/stc, deque + prefix-NaN-guard), donchian (deque), chop (TR-массив на слайс), linreg/slope (dense-src суммы, тот же порядок аккумуляции), zscore/sum/avg/stdev/median/highest/lowest (dense raw source через resolveSeriesValue + точный NaN-fallback extractNumber(evaluateNode(...))), willr (RL_CACHE rolling extremum); calculateEquity пропускается на плоской позиции (equity == balance — два числа-компаратора вместо 15M вызовов); modifier-free правила не зовут shouldEvaluateRule; (г) CHAINS/THREADS CAP 8 → 16 — на 12+ ядрах воркеров теперь хватает на все чейны. ПАРИТИ: 30 handcrafted-стратегий на каждый оптимизированный kernel + полный прогон — трейды/статы/борд бит-в-бит с rev31 (scripts/kernel_parity_v401.js, scripts/parity_v401.js). ② ФОНОВАЯ ВКЛАДКА — ANTI-FREEZE WEB LOCK: Chrome Tab Freezing/Memory Saver замораживает скрытую вкладку через ~5 мин И ВОРКЕРЫ ТОЖЕ (frozen renderer) — MessageChannel- yield и потоки воркеров бессильны против frozen-процесса; документированный opt-out — УДЕРЖАНИЕ WEB LOCK (lock manager обязан уметь будить waiters → event loop жив). Пока ран жив, держится shared-lock «ce-lab-run-keepalive» (navigator.locks, ref-counted: parallel→single fallback держит до конца последнего рана; ран кончился — lock отпущен, вкладка снова freezable). ③ RESUME НА ТЕХ ЖЕ СВЕЧАХ: датасет рана снапшотится в ce_dsl_run_data_v1 ОДИН раз на старте (последние 4000 баров = maxDataBars-слайс, плоский [t,o,h,l,c,v]-массив, ~300KB, symbol/tf-валидация) — авто-resume после краша/выгрузки БЕРЁТ СНАПШОТ вместо свежезагруженных свечей: «количество свечей поменялось самовольно» больше не воспроизводится; на 'done' снапшот чистится, при новом ране — перезаписывается. ④ версия v401. РЕГРЕСС: check_blocks 13/13; kernel-parity 30/30 бит-в-бит; board-parity (полный прогон seed 424242) — IDENTICAL; bench_fixed 38.7s vs 127.6s; verify_v397/398/400 далее. -->
     <!-- V400 PANES/INVENT ROUND (юзер: «При добавлении индикатора на новую панель… индикатора на нем нет вначале — нужно пропаннить или зумить. / Если главный график в лог, то и другие панели по умолчанию будут в лог. Странно. / Лэйбл работающего инвента на графике снизу может исчезать. / Во время инвента все оч тормозит, использую 8 чейнов. / Инвент сильно замедляется в другой вкладке. / Браузер очищает вкладку с приложением и она загружается с нуля — инвент должен продолжаться с момента до краша, как и оптимизатор/монте карло»): ① НОВАЯ ПАНЕЛЬ ПУСТАЯ ДО ПАНА/ЗУМА (корень найден воспроизведением: RSI с anchor 1d на своей панели — viewport навсегда [0,1]-сентинел при 1000 конечных значений): autofit-кэш DataContext ключуется (dsVersion, Σ ind._auxRev, iMin, iMax); ЯКОРНЫЕ данные приземляются БЕЗ бампа версии датастора, а _auxRev двигали только aux-кирпичи (V359) → re-render от anchor-ready callback считал по вчерашним all-NaN результатам, шкала оставалась сентинелом, линия рисовалась вне видимой области. Фикс: anchor-ready callback бампит ind._auxRev (+ belt&braces: dataContext._autofitCacheVersion=-1 + invalidateYRangeCache) — тот же класс, что V359, anchored-близнец. ② ПАНЕЛИ БОЛЬШЕ НЕ НАСЛЕДУЮТ ЛОГ (V373 panelsFollowMain default true → FALSE): новая панель стартует линейной с собственной шкалой; одноразовая миграция старого сохранённого true → false (ce_panels_follow_migrated_v399), тумблер Axis & Scale возвращает наследование по желанию. ③ ПИЛЮЛЯ ИНВЕНТА: _cleanup (закрытие модалки) при живом ране re-армит miniDismissed — «открыл лабу посреди рана → закрыл → пилюля исчезла навсегда» больше не воспроизводится; «✓ done»-правило V393 не тронуто. ④ ПЕРФ ИНВЕНТА: (а) threads = hw−1 (воркеры == ядрам — CPU oversubscribed, UI-поток голодал при 8 чейнах; chains распределяются по шардам — 8 чейнов живут на hw−1 воркерах); (б) агрегация коалесцируется через MessageChannel-макротаску (56 сообщений/с × 8 шардами больше не гоняют _labAggregate синхронно), пропуск агрегата при неизменном сиге; (в) hidden-вкладка: DOM-письма подписчика и kickRender пропускаются (state агрегируется как раньше), один kickRender по visibilitychange при возврате — пилюля не показывает протухшие %. ⑤ ФОНОВАЯ ВКЛАДКА: ни один горячий путь не полагается на throttled-таймеры — Lab/optimizer/WF yield через MessageChannel (макротаски не троттлятся), воркеры — отдельные потоки; проверено замером evals/sec visible vs hidden. ⑥ ЧЕКПОИНТЫ РАНОВ (ce_dsl_run_ckpt_v1 + pagehide-flush): ИНВЕНТ возобновляется АВТОМАТИЧЕСКИ после reload/выгрузки вкладки — чекпоинт {cfg, symbol, tf, evals, board(top24 lite), seen(хэши до 6000)} → на след. буте авто-открытие лабы + старт с ОСТАВШИМСЯ бюджетом (maxEvals − сделано), найденные стратегии возвращаются через engine resumeBoard, дедуп уже протестированных геномов через resumeSeen, chain-0 сидируется «resume best»; после старта модалка авто-закрывается (ран течёт фоном под пилюлей); symbol-mismatch → авто-resume отменяется. OPTIMIZE/WF/MC: финальный результат сохраняется и восстанавливается рендером + баннер «Recovered from previous session»; прерванный ран — баннер «▶ Run again (same settings)» (opt/wf). ⑦ версия v400. РЕГРЕСС: check_blocks 13/13; diag-пробы панелей (до/после), verify_v397/verify_v398 (марки/якорный хвост — регрессия), новый verify_v400 (панель-лин/лог, пилюля-rearm, чекпоинт-resume с reload, перф-смоук evals/sec, hidden-режим), 0 pageerror. -->
@@ -150124,6 +150125,11 @@ class StrategyLab {
       total:   this.options.maxEvals,
       percent: Math.min(100, (eff / this.options.maxEvals) * 100),
       found:   this.leaderboard.length,
+      // V403 — rows restored from the interrupted session's checkpoint
+      //   (they inflate this lab's leaderboard without being NEW finds;
+      //   the UI subtracts them and adds the checkpoint's cumulative
+      //   counter instead — «прогресс снова с нуля» fix, found side).
+      resumed: this._restoredCount || 0,
       boardRev: this._boardRev,
       elapsed: now - this.t0,
       shard:   this.options.shardIndex,
@@ -150244,6 +150250,7 @@ class StrategyLab {
       ? opt.resumeBoard.filter((e) => e?.code && !e.reference)   // U6: old checkpoints may carry seed-only rows
       : [];
     this._resumedCount = resumeBoard.length;
+    this._restoredCount = 0;   // V403 — actually restored rows (progress payload)
     if (resumeBoard.length) {
       const restorable = [];
       for (const e of resumeBoard) {
@@ -150263,6 +150270,7 @@ class StrategyLab {
       }
       if (restorable.length) {
         this.leaderboard.push(...restorable);
+        this._restoredCount = restorable.length;   // V403 — for the found-counter fix
         this.leaderboard.sort((a, b) => (b.rank ?? b.fitness) - (a.rank ?? a.fitness));
         if (this.leaderboard.length > 12) this.leaderboard.length = 12;
         this._boardDirty = true;
@@ -152781,7 +152789,7 @@ window.__dslMarksV375 = (function () {
         const cur = curSymTf();
         const a = state.active;
         return {
-            version: 'v402',
+            version: 'v403',
             mode: state.mode,
             cfg: state.cfg,
             stamp: cur.stamp,
@@ -152803,7 +152811,7 @@ window.__dslMarksV375 = (function () {
     }
 
     return {
-        version: 'v402',
+        version: 'v403',
         setResult, clear, removeMarks: clear, clearIfOwnedBy, getActive,
         hasResult, isEnabled, setEnabled, getMode, setMode, renderOverlay,
         getConfig, setConfig,                   // V397: rich appearance settings
@@ -153803,6 +153811,11 @@ window.__dslTabsV376 = (function () {
             const RS = (window.__dslLabResumeV399 && window.__dslLabResumeV399.kind === undefined)
                 ? window.__dslLabResumeV399 : null;
             const doneBefore = RS ? (RS.evals | 0) : 0;
+            // V403 — cumulative progress display: the engine counts within the
+            //   REMAINING budget (maxEvals − doneBefore), so a resumed run
+            //   showed 0% / 0 evals while the board kept the old finds. The
+            //   UI adds the checkpoint's cumulative numbers back every tick.
+            const offFound = RS ? (RS.found | 0) : 0;
             const labOpts = {
                 chains: cfg.chains,
                 maxEvals: Math.max(20, (cfg.maxEvals | 0) - doneBefore),
@@ -153816,7 +153829,16 @@ window.__dslTabsV376 = (function () {
                 runnerOptions: getOpts(),
                 onProgress: (p) => {
                     if (!p) return;
-                    _labProgressUI(p, 0);
+                    // V403 — publish CUMULATIVE evals/total/found (see doneBefore)
+                    const ev = doneBefore + (p.evals | 0);
+                    const tt = Math.max(doneBefore + (p.total | 0), 1);
+                    _labProgressUI({
+                        evals: ev, total: tt,
+                        percent: Math.min(100, (ev / tt) * 100),
+                        found: offFound + Math.max(0, (p.found | 0) - (p.resumed | 0)),
+                        best: p.best || null, phase: p.phase || null,
+                        elapsed: p.elapsed || 0, lastEvent: p.lastEvent || null,
+                    }, 0);
                     if (Array.isArray(p.board) && p.board.length) renderBoard(p.board, true);
                     // V399-resume: dedup hashes for the checkpoint + throttled save
                     if (Array.isArray(p.newSeen) && p.newSeen.length) {
@@ -153839,7 +153861,11 @@ window.__dslTabsV376 = (function () {
             RT.jobSingle = jobLocal;
             RT.mode = 'single';
             RT.status = 'running';
-            RT.t0 = Date.now(); RT.endedAt = 0;
+            RT.threads = 0;   // V403 — a single run must not inherit the previous parallel pool's thread count
+            // V403 — a resumed run keeps the ORIGINAL start time: elapsed in
+            //   the progress text and the finish line reports the whole
+            //   session instead of restarting «с нуля».
+            RT.t0 = (RS && RS.t0) ? RS.t0 : Date.now(); RT.endedAt = 0;
             RT.symbol = (data.symbol || '');
             RT.tf = (data.tf || '');
             RT.bars = (data.ohlcv && data.ohlcv.length) | 0;   // V402 — frozen at start for the header
@@ -153865,8 +153891,9 @@ window.__dslTabsV376 = (function () {
                 try { window.__dslRunCkptV399.clearData(); } catch (_) {}   // V401 — dataset snapshot consumed
                 const found = lb.filter((e) => e && e.code && !e.seedRow && !e.reference).length;
                 RT.status = 'done'; RT.endedAt = Date.now();
+                // V403 — cumulative evals in the finish line too
                 _setStatus('<div class="ind-dsl-status" data-rt-status="1">Lab finished in ' + ((Date.now() - RT.t0) / 1000).toFixed(1) + 's · ' +
-                    (res.evals || 0) + ' evals (' + (res.effEvals ?? (res.evals || 0)) + ' effective) · ' + found + ' strategies' +
+                    (doneBefore + (res.evals || 0)) + ' evals (' + (doneBefore + (res.effEvals != null ? res.effEvals : (res.evals || 0))) + ' effective) · ' + found + ' strategies' +
                     (res.stoppedEarly ? ' · stopped early' : '') + '</div>');
                 RT.notify();
             } catch (e) {
@@ -153919,7 +153946,10 @@ window.__dslTabsV376 = (function () {
             RT.mode = 'parallel';
             RT.status = 'running';
             RT.threads = threads;
-            RT.t0 = pjob.t0; RT.endedAt = 0;
+            // V403 — a resumed run keeps the ORIGINAL start time from the
+            //   checkpoint: elapsed shows the whole session, not «с нуля».
+            const _t00 = (RS && RS.t0) ? RS.t0 : Date.now();
+            RT.t0 = _t00; pjob.t0 = _t00; RT.endedAt = 0;
             RT.symbol = (data.symbol || '');
             RT.tf = (data.tf || '');
             RT.bars = (data.ohlcv && data.ohlcv.length) | 0;   // V402 — frozen at start for the header
@@ -153991,6 +154021,7 @@ window.__dslTabsV376 = (function () {
                 s.evals = Number(d.evals) || 0;
                 s.total = Number(d.total) || 0;
                 s.found = Number(d.found) || 0;
+                s.resumed = Number(d.resumed) || 0;   // V403 — restored rows (found-counter fix)
                 s.best = d.best || null;
                 s.lastEvent = d.lastEvent || null;
                 s.elapsed = Number(d.elapsed) || 0;
@@ -154040,10 +154071,18 @@ window.__dslTabsV376 = (function () {
         }
         function _labAggregate() {
             if (!pjob) return;
+            // V403 — CUMULATIVE PROGRESS AFTER RESUME: shards count within
+            //   their REMAINING budget slice (total = remaining/threads), so
+            //   a resumed run displayed 0% / 0 evals with the old strategies
+            //   still on the board. The checkpoint's cumulative counters
+            //   (evals + found) are added back here on every tick.
+            const _off = pjob._doneBefore | 0;
+            const _offFound = pjob._resume ? (pjob._resume.found | 0) : 0;
             let evals = 0, total = 0, found = 0, elapsed = 0, best = null, anyBreadth = false, lastEvent = null;
             const live = [];
             for (const s of pjob.shards) {
-                evals += s.evals; total += s.total; found += s.found;
+                evals += s.evals; total += s.total;
+                found += Math.max(0, s.found - (s.resumed | 0));   // V403 — restored rows are not NEW finds
                 elapsed = Math.max(elapsed, s.elapsed);
                 if (s.phase === 'breadth') anyBreadth = true;
                 if (s.best && (!best || (s.best.fitness || -Infinity) > (best.fitness || -Infinity))) best = s.best;
@@ -154074,10 +154113,12 @@ window.__dslTabsV376 = (function () {
             const now = Date.now();
             if (now - pjob._lastUiAt < 80) return;
             pjob._lastUiAt = now;
+            // V403 — publish CUMULATIVE numbers: off + shard sums (see above)
+            const _ev = _off + evals, _tt = _off + total, _fd = _offFound + found;
             _labProgressUI({
-                evals, total,
-                percent: Math.min(100, (evals / Math.max(1, total)) * 100),
-                found, elapsed, best,
+                evals: _ev, total: _tt,
+                percent: Math.min(100, (_ev / Math.max(1, _tt)) * 100),
+                found: _fd, elapsed, best,
                 phase: anyBreadth ? 'breadth' : 'depth',
                 lastEvent,
             }, pjob.threads);
@@ -154087,22 +154128,29 @@ window.__dslTabsV376 = (function () {
         function _labMaybeFinalize() {
             if (!pjob || pjob.finished) return;
             if (pjob.done.some((x) => !x)) return;
-            _labFinalize(false);
+            _labFinalize(null, false);
         }
-        function _labFinalize(stopped) {
-            if (!pjob || pjob.finished) return;
-            pjob.finished = true;
+        // V403 — RT-ANCHORED FINALIZE: the run state lives on window.__dslLabRunV391
+        //   and SURVIVES the modal being closed/re-opened, but this function used
+        //   the closure-local `pjob` — in a RE-OPENED modal that is null while
+        //   RT.job is the old instance's live run, so Stop silently did nothing
+        //   («стоп в инвенте не работает»). Every caller now passes the job (or
+        //   null → resolve from RT.job || pjob), any modal instance can finalize.
+        function _labFinalize(job0, stopped) {
+            const job = job0 || RT.job || pjob;
+            if (!job || job.finished) return;
+            job.finished = true;
             // V401 — run over → the tab may freeze again
             try { window.__dslLabKeepaliveV401.release(); } catch (_) {}
-            try { document.removeEventListener('visibilitychange', pjob._onVis); } catch (_) {}
-            if (pjob._bootT) { clearTimeout(pjob._bootT); pjob._bootT = null; }
-            if (pjob._stopT) { clearTimeout(pjob._stopT); pjob._stopT = null; }
-            const results = pjob.results.filter(Boolean);
+            try { document.removeEventListener('visibilitychange', job._onVis); } catch (_) {}
+            if (job._bootT) { clearTimeout(job._bootT); job._bootT = null; }
+            if (job._stopT) { clearTimeout(job._stopT); job._stopT = null; }
+            const results = job.results.filter(Boolean);
             if (!results.length) {
                 // every shard failed — fall back to the single engine unless
                 // the user asked to stop (the live board already shows the
                 // finds so far, finalized from the shard snapshots)
-                const alive = pjob.shards.some((s) => s.lastBoard && s.lastBoard.length);
+                const alive = job.shards.some((s) => s.lastBoard && s.lastBoard.length);
                 pjob = null; RT.job = null;
                 RT.status = 'done'; RT.endedAt = Date.now();
                 RT.notify();
@@ -154130,29 +154178,37 @@ window.__dslTabsV376 = (function () {
             _ckptSave('done', merged, true);   // V399-resume: final board survives reload (no auto-resume on 'done')
             try { window.__dslRunCkptV399.clearData(); } catch (_) {}   // V401 — dataset snapshot consumed
             const found = merged.filter((e) => e && e.code && !e.seedRow && !e.reference).length;
-            const t0 = pjob.t0, threads = pjob.threads, wasStop = stopped || pjob.stopReq;
+            // V403 — cumulative evals: shards only count the POST-resume work
+            const _offE = job._doneBefore | 0;
+            const t0 = job.t0, threads = job.threads, wasStop = stopped || job.stopReq;
             pjob = null; RT.job = null;
             RT.status = 'done'; RT.endedAt = Date.now();
             _labSetButtons(false);
             // V391: status line lives in RT — it survives modal close/open
             _setStatus('<div class="ind-dsl-status" data-rt-status="1">Lab finished in ' + ((Date.now() - t0) / 1000).toFixed(1) + 's · ' +
-                evals + ' evals (' + effEvals + ' effective) · ' + found + ' strategies · ' + threads + ' threads' +
+                (_offE + evals) + ' evals (' + (_offE + effEvals) + ' effective) · ' + found + ' strategies · ' + threads + ' threads' +
                 (wasStop ? ' · stopped early' : '') + '</div>');
             RT.notify();
         }
+        // V403 — RT-anchored Stop (see _labFinalize): resolves the LIVE job from
+        //   the window registry, so Stop works from ANY modal instance (including
+        //   one opened after the run was started elsewhere) — the old closure
+        //   check `!pjob` silently swallowed the click after a re-open.
         function stopParallelLab() {
-            if (!pjob || pjob.finished) return;
-            pjob.stopReq = true;
+            const job = RT.job || pjob;
+            if (!job || job.finished) return;
+            job.stopReq = true;
             try { q('#dsl-lab-stop').disabled = true; } catch (_) {}
             // graceful: the shards wrap up early and deliver real leaderboards
-            try { pjob.pool.broadcast({ type: 'lab_stop' }); } catch (_) {}
+            try { job.pool.broadcast({ type: 'lab_stop' }); } catch (_) {}
             // watchdog — a shard stuck in a long backtest gets ~4s to answer,
             // then the pool is killed and the board is finalized from the
             // LIVE snapshots
-            pjob._stopT = setTimeout(() => {
-                if (!pjob || pjob.finished) return;
+            if (job._stopT) clearTimeout(job._stopT);
+            job._stopT = setTimeout(() => {
+                if (!job || job.finished) return;
                 try { _labKillPool(); } catch (_) {}
-                _labFinalize(true);
+                _labFinalize(job, true);
             }, 4000);
         }
         // V391: closing the modal must NOT kill the run anymore
@@ -154519,6 +154575,7 @@ window.addEventListener('pagehide', () => {
         board: Array.isArray(ck.board) ? ck.board : [],
         seen: Array.isArray(ck.seen) ? ck.seen : [],
         symbol: ck.symbol || '', tf: ck.tf || '', savedAt: ck.savedAt || 0,
+        t0: ck.t0 || 0,   // V403 — original run start: elapsed/finish line keep the whole session
     };
     const tryBoot = (tries) => {
         try {
