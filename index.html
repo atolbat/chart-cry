@@ -45,6 +45,7 @@
     <!-- V378 DSL EDITOR FIXES (юзер: «Текстбокс с кодом — подложка с текстом порой не совпадает в линию с раскрашенным текстом. Нужна кнопка очистить. При вставке код не размечивается цветом. Ошибка закрывает весь код или уменьшает текстбокс до мин, ошибку не закрыть. Нужно компактнее»): ① КОЛЛАПС РЕДАКТОРА: детерминированный флекс-сквиш — #tab-editor (min-height:0) и .ind-dsl-editor (overflow:hidden → min-height:auto=0) сжимались, когда результаты/ошибка делали контент выше тела модалки (замер: editorH=2px при 250px textarea!) — все дети .ind-dsl-scroll и таб-страниц теперь flex-shrink:0, скроллится контейнер, редактор держит высоту. ② КОМПАКТНЫЕ ЗАКРЫВАЕМЫЕ ОШИБКИ: каждый .ind-dsl-errbox = одна строка-сводка (ellipsis) + «▾» details (полный текст, max 150px, скролл) + «✕» закрыть (делегированный клик по #dsl-out); применено к parse/runtime/range/nodata/warnings/диагностике/ok — ошибка больше не накрывает код и закрывается. ③ ВЫРАВНИВАНИЕ — НАСТОЯЩАЯ ПРИЧИНА «не совпадает в линию»: авто-высота гуттера (N×18px номеров) растягивала всю флекс-строку .ind-dsl-editor до ПОЛНОЙ высоты кода → абсолютная подложка #dsl-hl (inset:0) тоже (hlCH=1456 при 80 строках) и вообще не скроллилась, пока скроллилась textarea (до v378 это маскировалось тем же сквишем, который прижимал редактор). Номера строк вынесены в абсолютный .ind-dsl-glnwrap (#dsl-gutter-nums, overflow:hidden, scrollTop-синк), высоту строки редактора задаёт только textarea; плюс целочисленный line-height 18px (был 1.55×11.5=17.825px — накопление округлений), ре-синк hl.scrollTop/scrollLeft + gutter после КАЖДОГО рендера (innerHTML сбрасывает scrollTop), overflow-anchor:none у pre, ResizeObserver на ресайз текстарии. ④ ВСТАВКА: явный fast-path на 'paste' (рендер на следующем кадре без дебаунса) + мини regex-подсветка фолбэком, когда Lexer движка фатально падает (незакрытая строка и т.п.) — раньше весь код молча становился серым (замер: 0 спанов). ⑤ КНОПКА ОЧИСТКИ: 🗑 Clear в тулбаре редактора — стирает драфт, персистит, фокусирует. ⑥ PARSE-ОШИБКА: parseStrategy в двигателе теперь возвращает err.line/.column/.formatted (раньше терялись → красная строка гуттера не работала никогда), а _showFail('parse') не прогоняет formatParseError по уже-отформатированному сообщению (было задвоение «(line 3, col 15) … (line 1, col 1)» и каретка у первой строки); синхронно пропатчен dsl_engine_v376.js. РЕГРЕСС: diag_v378/diag_v378b/diag_v378c (сквиш воспроизведён: editorH=2px → устранён; hlCH 1456→250), repro_v378 — 25/25 PASS (редактор 252px после рана и после ошибки, компактная ошибка 32px с ✕ и ▾details, dismiss, paste-раскраска обычная и lexer-fatal, clear, скролл-синк hl/gutter/горизонталь, line-N match), repro_v377 — ALL PASS (марки/режимы/даты), mobile 390px OK, 0 pageerror. -->
     <!-- V379 RANGE PNL TOOL (юзер: «сделай новый инструмент, который выбирает рэндж на графике, и добавляет новую временную панель с пнл. Эту панель можно удалить вручную, но тогда тулз тоже деактивируется/удаляется с графика. На самом тулзе когда выбран рэндж появляется такое всплывающее меню как на линии с кнопками, где можно открыть модалку с настройками стратегий и другими фичами»): ① ИНСТРУМЕНТ Range PnL (mode stratrange, кнопка в группе Shapes рядом с Grid bot): два тапа ставят границы временного диапазона на главной панели → создаётся объект RangePnlObject (вертикальная полоса на всю высоту панели, пунктирные края, тикер-нескопирован — виден на всех монетах, как date-range тест) + СРАЗУ линкуется панель stratpnl: кирпич Strategy PnL (range) (panelMode separate, скрыт из пикера через META.hideFromPicker → listByCategory) со СВОЕЙ панелью под графиком: внутри [x1..x2] гоняется ТЕКУЩИЙ драфт Strategy Lab (ce_dsl_draft_v1 + ce_dsl_opts_v1, снапшот в кирпиче) через StrategyRunner, панель рисует equity стратегию + hold (% от баланса, уровень 100), мем-кэш по (rev|codeHash|x1|x2|count|lastX) — живой тик не перепускает движок, новый бар/рев/смена кода — да. ② ЖИЗНЕННЫЙ ЦИКЛ СВЯЗКИ в обе стороны: удаление панели (✕ шапки панели / карточка менеджера) → ChartAPI.removePanel/removeIndicator находят бэнд по pnlPanelId/pnlIndId и снимают его с графика (флаг _pnlLinkBusy против рекурсии); удаление бэнду (🗑 экшн-панели/дровер) → OverlayManager.onObjectRemoved → removePanel; рестор бакета/undo → OverlayManager.onObjectAdded → __stratRangeReconcile перелинковывает (кирпич есть — тихий ре-сет диапазона; кирпича нет — пересоздание с новым id, если и объект свежий; ручное удаление панели → кирпича нет, id есть → бэнд снимается — «панель удалена вручную, тулз ушёл с графика»). ③ ВСПЛЫВАЮЩЕЕ МЕНЮ НА БЭНДЕ — та же ToolActionPanel, что у нарисованных линий: [🗑 delete][🔒 lock][▶ run][⚡ strat]; ▶ — перепуск с ТЕКУЩИМ драфтом+опциями (refreshFromDraft + setRange + invalidate), ⚡ — открывает модалку Strategy Lab с пресетом From/To из дат диапазона (_renderStrategyLab 4-й арг rangePreset, persist в ce_dsl_opts_v1) — «модалка с настройками стратегий»; диспетчеры мыши и тача (resolveActionPanelButton + PointerController) проведены. ④ ДРАГИ: бэнд селектится тапом, края (hitTestEndpoint p1/p2, OVERLAY_OBJECT_REGISTRY hasEndpoint) тянутся — startDrag/updateDrag/_updateDrag_rangePnl двигают x1/x2, endDrag синкает кирпич и перепускает бэктест; body-drag переносит весь диапазон. ⑤ ПИЛЮЛЯ РЕЗУЛЬТАТА на бэнде: ⚡ +PnL% · Nt · WR (или ⚠ причина пустоты) — читает _pnlStats кирпича последнего прогона. ⑥ СЕРИАЛИЗАЦИЯ: pnlRange/pnlCode/pnlOpts едут в StatePersistence.serialize + PresetManager._captureSnapshot (рестарт/пресеты переживают), бэнд — в overlay-бакеты как обычный объект (toConfig/fromConfig + case rangepnl в addObject + классификация в жестах). ⑦ ЛАБА: ран/закрытие модалки дергают __stratPnlRefreshFromDraft — панели подхватывают правленный код (только если драфт реально менялся). РЕГРЕСС: node --check всех блоков, e2e (инструмент в тулбаре, 2 тапа → бэнд + панель + попап, ▶/⚡, удаление в обе стороны, рестарт страницы). -->
     <!-- V380 MARKS: PERSISTENT + SINGLE-STRATEGY + ON-CHART REMOVE; LAB SETTINGS STRIP (юзер: «Сделай марки персистент обновлению страницы. Марки только одной стратегии могут быть на графике. И можно их там удалить. Все еще часть с настройками и запуском в модалке выглядит плохо»): ① ОДНА СТРАТЕГИЯ — setResult (ce-dsl-marks-v376) больше не копит per-stamp кэш на 6 датасетов: единая запись state.active {sym, tf, name, barMs, marks[], times[]} ПЕРЕЗАПИСЫВАЕТСЯ каждым прогоном — новый ран вытесняет старые марки с графика. Видимость по symbol+TF через api.getSourceInfo() (кэш инвалидируется по дата-стампу DataStore): смена монеты/TF прячет марки и чип, возврат восстанавливает. ② ПЕРСИСТЕНТНОСТЬ F5 — запись сериализуется в ce_dsl_marks_data_v1 {v:1, sym, tf, name, barMs, savedStamp, marks:[[tMs,lo,hi,side,rule,lev,special]…] cap 3000, savedAt} при каждом setResult; на первом кадре рендера с загруженными данными ленивая регидратация (_ensureActive, once-per-session): color/dir пере-выводятся из side/special (styleOf), сетка времён баров times[] перестраивается из api.exportAllCandles() для точной ширины подписей (v377-гейт barPx≥14). clear() / чип-✕ удаляют запись и из localStorage. ③ ЧИП НА ГРАФИКЕ — пилюля .dsl-marks-chip в левом нижнем углу главной панели (панельные координаты ls.panels.main; fallback position:fixed, если контейнер канваса static): «⚡ имя · Режим ✕»; клик по телу циклит режим off→plain→lev→labels (setMode → onChange → синхронизация тумблера настроек и markrow в модалке), ✕ — снимает марки (clear + markAllDirtyAndRender). Хук в _overlayStage_renderObjects разгицеван: renderOverlay вызывается КАЖДЫЙ кадр и сам синхронизирует чип (скрыт при off / несовпадении sym+tf / пустой записи / незагруженных данных). Позиция ниже легенды не пересекает OHLC-шапку. ④ НАСТРОЙКИ+ЗАПУСК В МОДАЛКЕ — строка опций .ind-dsl-opts переделана в settings-strip .ind-dsl-setrow: грид 6 колонок + Range, стек «мини-лейбл (uppercase 8.5px) над инпутом», единая высота 24px/ширина 100%, кнопка «All data» в колонке Range, media≤720px → 3 колонки; убран продублированный пустой span #dsl-srcinfo после ▶ Run (мусорный узел в тулбаре); runEditorBacktest передаёт setResult {sym, tf, name:_stratName(code)} — имя стратегии = первый //-комментарий драфта (как в Save custom), чип показывает его вместо безликого «strategy». РЕГРЕСС: check_blocks (vm.Script), e2e_v380: экспоз→чип с именем, замена одной записи другим прогоном, чип-✕ → график+LS чистые, F5 → марки восстановились без рана, чужой sym в LS → чип скрыт, скрины модалки 1280/390, 0 pageerror. -->
+    <!-- V404 APPLY-REGEX + SWEEP + STOP-PERSIST ROUND (юзер: «когда оптимизированную стратегию применяешь, пишется ошибка типа SyntaxError: Invalid regular expression: /(@params+f2_ps*=s*)([-w.]+)(s*[)/m: Unterminated character class. И не применяется. / Еще в ортимайзере надо писать с каких значений все меняется, параметры должны идти в инфе по порядку как объявлены, рядом с параметрами пиши в каких функциях они применяются. / Сделай, чтобы можно было оптимизировать подряд по каждой монете на всей истории: оптимизируешь бтс, затем эфир и далее по пикеру, каждый раз запоминаешь лучшие значения параметров. Появляется таблица монеты и лучших параметров, а также добавь в монету другую стат инфу как в окошке статистики: волатильность, стдев (среднее), промежуток времени исследования, пнл, дропдаун и тд. Для каждого возможно применить параметры в эдитор. Кнопка остановить исследование и экспортировать таблицу как csv. / Когда идет инвент, я нажимаю стоп — останавливается, ок. Перезагружаю страницу — и он продолжает инвентить сразу, даже если было остановлено вручную»): ① ПРИМЕНЕНИЕ ОПТИМИЗИРОВАННЫХ ПАРАМЕТРОВ ПОЧИНЕНО — КОРЕНЬ: new RegExp строился из СТРОКОВОГО литерала, где '\s'/'\w'/'\[' — НЕИЗВЕСТНЫЕ string-эскейпы: JS тихо роняет бэкслеш ('\\s' → 's', '\\[' → '['), и регекс собирался как /(@params+NAMEs*=s*)([-w.]+)(s*[)/m — НЕЗАКРЫТЫЙ символьный класс → SyntaxError на КАЖДОМ «✓ Apply to editor» (падал applyBestParams замыкания модалки; тот же паттерн-стринг на автономной странице честный — там он в regex-литерале). Фикс: все бэкслеши в строке удвоены ('\\\\s', '\\\\w', '\\\\['), имя параметра ДОПОЛНИТЕЛЬНО экранируется как regex-литерал (k.replace(/[.*+?^${}()|[\\]\\\\]/g, '\\\\$&') — прежний replace(/[$]/g,'\\\\$') был no-op: '\\\\$' в строке = '$', т.е. '$' заменялся на '$'). ② ИНФО ПО ПАРАМЕТРАМ В ОПТИМАЙЗЕРЕ: чипы «Best»-карточки теперь (а) в ПОРЯДКЕ ОБЪЯВЛЕНИЯ @param (скан драфта; чужие ключи — в конце), (б) несут ДИАПАЗОН поиска «[min…max ·step]» — «с каких значений все меняется», берётся из extractParameterSpace текущего драфта (та же логика, что у рана), (в) несут ГДЕ ПАРАМЕТР ПРИМЕНЯЕТСЯ: стек-сканер строк драфта сопоставляет каждый @param с ближайшей обрамляющей функцией (mfi(f1_p) → mfi) и правилом (entry/exit/exitFlip) → «mfi (entry)»; длинные списки сжимаются «+N». Сенситивити-строки не тронуты. ③ МУЛЬТИКОИН СВИП (Optimize-таб, под основной строкой): строка Coins (текст, «BTCUSDT, ETHUSDT, …»), Picker top N, Max bars (глубина истории, пагинация по 1000), «From picker» (ЗАПОЛНЯЕТ Coins из списка пикера: window._cpCachedCoins + те же cp.filters/cp.sort + display-market — компактный порт фильтр-цепочки _cycleSymbol; favorites/tags-фильтры применяются ТОЛЬКО когда сервисы доступны на window — _coinFavorites/_paprikaService там есть; ratio-деноминар скипается), ▶ Sweep / ■ Stop / ⬇ CSV. СВИП = для каждой монеты БИТ-В-БИТ тот же парс драфта + StrategyOptimizer (method/iterations/metric/population/topN — общие с одиночным раном), данные — ПРЯМОЙ REST-фetch Binance klines СВОБОДНЫМИ эндпоинтами (spot api.binance.com → perp fapi.binance.com фолбэк, пагинация назад до Max bars/40 запросов; TF = текущий графика; 2w агрегируется из 1w как в адаптере), «на всей истории» = все доступные бары до Max bars. НА МОНЕТУ СЧИТАЕТСЯ: bars, период from→to (UTC-даты), ГОДОВАЯ ВОЛАТИЛЬНОСТЬ (σ лог-доходностей × √(баров/год) × 100), СТДЕВ/СРЕДНЕЕ на бар (σ и mean лог-доходностей × 100) — та же стата-семантика, что у окошка статистики, + bestScore/PnL/WR/DD/trades оптимизатора. ТАБЛИЦА: # · монета · бары · период · vol ann · σ/bar · avg/bar · параметры (в порядке объявления) · PnL · WR · DD · trades · «→ Editor» (applyBestParams ЛУЧШИХ ПАРАМЕТРОВ ЭТОЙ МОНЕТЫ в драфт). Каждая монета пишется в ce_dsl_sweep_v1 СРАЗУ (перезагрузка страницы НЕ теряет таблицу — рестор + баннер), Stop работает и между монетами, и ВНУТРИ оптимизации монеты (job.cancelled → частичный результат тоже сохраняется, если успел найтись), CSV экспорт (BOM + CRLF, все колонки). Кнопки не пересекаются с одиночным раном: во время свипа ▶ Optimize тихо тостит, и наоборот. ④ СТОП ИНВЕНТА ПЕРЕЖИВАЕТ ПЕРЕЗАГРУЗКУ — КОРЕНЬ: Stop ставил только job.stopReq; чекпоинт на диске оставался 'running' ещё 4с (до watchdog-финализации), а pagehide-flush в этом окне писал 'running' СНОВА — перезагрузка в этом окне поднимала ран заново (auto-resume пускает только status==='running'). Фикс: клик Stop СРАЗУ флашит чекпоинт со статусом 'stopped' (force, мимо 3с-гейта) + RT.stopReq; _ckptObj коэрсит 'running'→'stopped' пока RT.stopReq (прогресс-тики и pagehide-flush больше не воскрешают ран), флаг сбрасывается на старте нового рана (parallel+single). ⑤ версия v404 (марки-модуль debug/exports). РЕГРЕСС: check_blocks 13/13; node-тест applyBestParams-регекса (ошибка воспроизводилась на старой строке — «Unterminated character class» — и не воспроизводится на новой; подстановка значения в @param f2_p = … [ …] точная), свип-фейки (fetch-мок): таблица/CSV/apply/stop/рестор, стоп-чекпоинт: клик Stop → localStorage немедленно 'stopped' → авто-resume на буте не срабатывает, далее verify_v403/402/401/400. -->
     <!-- V403 INVENT RESUME-PROGRESS + RT-ANCHORED STOP ROUND (юзер: «При восстановлении инвента показывается прогресс снова с нуля. При этом прошлые стратегии остаются. / И еще, стоп в инвенте не работает. Или почти не работает.»): ① ПРОГРЕСС С НУЛЯ ПРИ ВОССТАНОВЛЕНИИ — корень: авто-resume стартует движок с ОСТАВШИМСЯ бюджетом (maxEvals − сделано), движок честно шлёт evals/total/percent ВНУТРИ этого остатка → полоса, пилюля и текст «N / M evals» обнулялись, хотя борд держал прошлые находки (resumed-строки). Фикс — КУМУЛЯТИВНАЯ публикация: чекпоинт-офсеты (evals+found сделанного до краша) прибавляются к каждому тику; parallel — офсет в _labAggregate (_doneBefore/_resume.found уже лежали в job), single — офсет в onProgress-обёртке startSingleLab; percent считается от кумулятивных чисел; при НЕ-resume ранах офсеты 0 — поведение бит-в-бит прежнее. ② СЧЁТЧИК FOUND ПОСЛЕ RESUME НЕ ДУБЛИРУЕТСЯ — каждый шард восстанавливал ЧЕКПОИНТ-борд (до 24 строк) в свой лидерборд и слал found=leaderboard.length → агрегат Σ шардов завышал found в threads раз (8 шардов × 24 строки = до 192 «найдено»). Движок теперь шлёт resumed=число восстановленных строк (this._restoredCount, поле в progress-пейлоаде), агрегат и single-путь считают found = офсет-чекпоинта + Σ(max(0, found−resumed)) — прошлые стратегии считаются ровно один раз. ③ ELAPSED ТОЖЕ НЕ С НУЛЯ — чекпоинт теперь несёт t0 исходного рана (ck.t0 уже сохранялся, но resume-пейлоад его терял): RT.t0/pjob.t0 восстанавливаются из RS.t0 и в parallel, и в single → «elapsed 5m» и финальное «Lab finished in Xs» показывают время всей сессии. Финальная строка статуса — тоже кумулятивные evals (офсет + сумма шардов/движка). ④ СТОП НЕ РАБОТАЛ — КОРЕНЬ НАЙДЕН: состояние рана с V391 живёт на window.__dslLabRunV391 и ПЕРЕЖИВАЕТ переоткрытие модалки (RT.job — объект СТАРОГО замыкания), но stopParallelLab/_labFinalize работали с замыкание-локальным pjob: в ПЕРЕОТКРЫТОЙ модалке pjob===null при живом RT.job → «if (!pjob) return» молчаливо глотал клик Stop (первая сессия стоп работала — «почти не работает»). Фикс — RT-АНКЕР: _labFinalize(job0, stopped) резолвит job = job0 || RT.job || pjob, stopParallelLab резолвит job = RT.job || pjob; watchdog-таймаут и _labMaybeFinalize передают job явно; после стопа из переоткрытой модалки graceful-broadcast lab_stop + 4с-вотчдог + финализация с live-снапшотов шардов работают как в родной сессии; single-путь и так был RT-анкерный (RT.jobSingle.requestStop). ⑤ версия v403 (марки-модуль debug/exports). РЕГРЕСС: check_blocks 13/13; verify_v403 (кумулятивный прогресс-офсет parallel/single, found без дублей resumed, t0-восстановление, стоп из переоткрытого инстанса — broadcast+финализация при чужом pjob=null), далее verify_v402/401/400. -->
     <!-- V402 INVENT DATA-LOCK ROUND (юзер: «когда инвент идет, то при смене тикера или тф в инвенте тоже они меняются. По крайней мере сверху это пишет»): ① ЗАМОРОЗКА ШАПКИ — строка данных #dsl-srcinfo в шапке модалки читала ЖИВОЙ график на каждом открытии (boot-сайт + сайт после editor-рана), поэтому смена тикера/ТФ посреди рана выглядела как «инвент тоже перешёл на новый тикер». Реальность: оба пути рана держат СВОЙ снапшот (воркеры — structured clone при postMessage, single — приватные plain-объекты из getData()), поиск продолжает те же свечи — врала только шапка. Теперь шапку пишет __dslLabSyncSrcV402: ран жив → «SYM · TF · N bars · run» (символ/ТФ/бары заморожены в RT.symbol/RT.tf/RT.bars НА СТАРТЕ рана, title объясняет, что смена графика не влияет), ран кончился/idle → живой график как раньше; сайты: boot-модалки, после editor-рана (ранее писал поверх — теперь гард при живом ране), _syncFromRT (каждый тик прогресса — кэш-гвард на textContent/title, скрытая вкладка пропускается верхним hidden-guard). ② БОРД ИМЕНУЕТ СВОИ ДАННЫЕ: tblhead лайв-борда/лидерборда дописан «· SYM TF» — после смены тикера видно, к каким свечам относятся найденные стратегии (строка nowrap+ellipsis с V383 — лэйаут не прыгает). ③ RESUME-ГАРД ОТ СМЕШЕНИЯ ИНСТРУМЕНТОВ: в стартере рана, если снапшот ce_dsl_run_data_v1 недоступен (не записан/квота), раньше остаток бюджета+resumeBoard+seen накатывались на ЖИВОЙ график БЕЗ проверки ТФ — смена TF давала досмотр на ДРУГИХ свечах («свечи поменяли сами вольно», кросс-ТФ борд). Фолбэк на живые данные теперь только при совпадении И тикера, И ТФ чекпоинта (символ-чек был, ТФ-чека не было); иначе чекпоинт дропается (window.__dslLabResumeV399 = null) и стартует обычный полный ран — тихое смешение результатов разных инструментов/ТФ исключено. Снапшот-путь не тронут (resume на ТЕХ ЖЕ свечах при живом снапшоте работает независимо от текущего графика). ④ версия v402 (марки-модуль debug/exports). РЕГРЕСС: check_blocks 13/13; verify_v402 (пилюля/шапка: ран → шапка = данные рана + «· run», смена тикера не меняет шапку живого рана, done → живой график; tblhead содержит SYM TF; RT.bars заморожен; resume-drop при ТФ-мисматче без снапшота), далее verify_v400/401. -->
     <!-- V401 INVENT ×3.3 + BACKGROUND/RESUME ROUND (юзер: «Инвент очень медленный. Ускорь в 10 раз. Это возможно, оригинальная имплементация была примерно такой. / На другой вкладке инвент останавливается почти полностью. / Когда после отрыва инвент возобновляется, количество свечей может поменяться самовольно»): ① СКОРОСТЬ ПОИСКА — замер фиксированной траектории (seed 424242, budget 3000, 8 chains, 4000 bars; исходный rev31-движок и порт дают БИТ-В-БИТ одинаковую траекторию: 4846 evals / 6173 backtests / одинаковый борд — бенч отпечаток): оригинал 127.6s → v401 38.7s = ×3.3 на поток; на 8+ ядрах воркеры умножают это на hw−1. Что дало ускорение (ВСЕ правки бит-в-бит,-board-parity подтверждена): (а) NS_CACHE бюджет 24MB/1200 → 48MB/3000 — замер показал 22k puts → 21k EVICTIONS (95% выбрасывалось, hit rate 34%): breadth-свип заливал кэш каталогом, depth-фаза перестраивала те же поддеревья снова и снова — ×1.6; (б) RULE-PLAN COMPILATION: каждое условие правила компилируется раз в (rule, runner) в план {series | && / || flattened parts | state-leaf | classic}, state-листья (pos.side == "flat") специализируются в прямые чтения this.position и ХОЙСТЯТСЯ в начало цепочки (чистые части без сайд-эффектов → (A && x) ≡ (x && A)), generic 'x'-листья сохраняют порядок; инлайн &&-цикла в traceRuleCondition — пер-барная цена условия упала с ~2µs до ~0.1µs; (в) векторизованные kernels с EXACT-семантикой: divergence (monotonic deque, tie = старейший экстремум — как скалярный обратный проход), rollingExtremes (stoch/stoch_rsi/stc, deque + prefix-NaN-guard), donchian (deque), chop (TR-массив на слайс), linreg/slope (dense-src суммы, тот же порядок аккумуляции), zscore/sum/avg/stdev/median/highest/lowest (dense raw source через resolveSeriesValue + точный NaN-fallback extractNumber(evaluateNode(...))), willr (RL_CACHE rolling extremum); calculateEquity пропускается на плоской позиции (equity == balance — два числа-компаратора вместо 15M вызовов); modifier-free правила не зовут shouldEvaluateRule; (г) CHAINS/THREADS CAP 8 → 16 — на 12+ ядрах воркеров теперь хватает на все чейны. ПАРИТИ: 30 handcrafted-стратегий на каждый оптимизированный kernel + полный прогон — трейды/статы/борд бит-в-бит с rev31 (scripts/kernel_parity_v401.js, scripts/parity_v401.js). ② ФОНОВАЯ ВКЛАДКА — ANTI-FREEZE WEB LOCK: Chrome Tab Freezing/Memory Saver замораживает скрытую вкладку через ~5 мин И ВОРКЕРЫ ТОЖЕ (frozen renderer) — MessageChannel- yield и потоки воркеров бессильны против frozen-процесса; документированный opt-out — УДЕРЖАНИЕ WEB LOCK (lock manager обязан уметь будить waiters → event loop жив). Пока ран жив, держится shared-lock «ce-lab-run-keepalive» (navigator.locks, ref-counted: parallel→single fallback держит до конца последнего рана; ран кончился — lock отпущен, вкладка снова freezable). ③ RESUME НА ТЕХ ЖЕ СВЕЧАХ: датасет рана снапшотится в ce_dsl_run_data_v1 ОДИН раз на старте (последние 4000 баров = maxDataBars-слайс, плоский [t,o,h,l,c,v]-массив, ~300KB, symbol/tf-валидация) — авто-resume после краша/выгрузки БЕРЁТ СНАПШОТ вместо свежезагруженных свечей: «количество свечей поменялось самовольно» больше не воспроизводится; на 'done' снапшот чистится, при новом ране — перезаписывается. ④ версия v401. РЕГРЕСС: check_blocks 13/13; kernel-parity 30/30 бит-в-бит; board-parity (полный прогон seed 424242) — IDENTICAL; bench_fixed 38.7s vs 127.6s; verify_v397/398/400 далее. -->
@@ -913,6 +914,20 @@
         .ind-dsl-sens-bar { flex: 1; height: 7px; background: rgba(255,255,255,.06); border-radius: 4px; overflow: hidden; }
         .ind-dsl-sens-bar span { display: block; height: 100%; }
         .ind-dsl-sens-lvl { width: 46px; text-align: right; color: #8b949e; flex-shrink: 0; }
+
+        /* V404: optimizer param chips — search range + usage annotations */
+        .ind-dsl-pchip .pr { color: #8b949e; font-style: normal; font-size: 9px; }
+        .ind-dsl-pchip .pf { color: #58a6ff; font-style: normal; font-size: 9px; }
+
+        /* V404: multi-coin sweep table */
+        .ind-dsl-tr .sw-coin { color: #e6edf3; font-weight: 700; width: 76px; flex-shrink: 0; overflow: hidden; text-overflow: ellipsis; }
+        .ind-dsl-tr .sw-num { width: 46px; text-align: right; color: #adbac7; flex-shrink: 0; }
+        /* .sw-num lands after the generic .pos/.neg rules — re-arm the colors explicitly */
+        .ind-dsl-tr .sw-num.pos { color: #3fb950; }
+        .ind-dsl-tr .sw-num.neg { color: #f85149; }
+        .ind-dsl-tr .sw-period { width: 118px; text-align: right; color: #8b949e; flex-shrink: 0; }
+        .ind-dsl-tr .sw-err { color: #f85149; }
+        .ind-dsl-tr .sw-btn { width: 74px; flex-shrink: 0; text-align: right; }
 
         /* Monte Carlo visual */
         .ind-dsl-mcvis { display: flex; flex-direction: column; gap: 5px; padding: 6px 8px; background: rgba(255,255,255,.03); border: 1px solid rgba(255,255,255,.07); border-radius: 6px; }
@@ -152789,7 +152804,7 @@ window.__dslMarksV375 = (function () {
         const cur = curSymTf();
         const a = state.active;
         return {
-            version: 'v403',
+            version: 'v404',
             mode: state.mode,
             cfg: state.cfg,
             stamp: cur.stamp,
@@ -152811,7 +152826,7 @@ window.__dslMarksV375 = (function () {
     }
 
     return {
-        version: 'v403',
+        version: 'v404',
         setResult, clear, removeMarks: clear, clearIfOwnedBy, getActive,
         hasResult, isEnabled, setEnabled, getMode, setMode, renderOverlay,
         getConfig, setConfig,                   // V397: rich appearance settings
@@ -152842,6 +152857,8 @@ window.__dslTabsV376 = (function () {
         wf: 'ce_dsl_wfcfg_v1',
         mc: 'ce_dsl_mccfg_v1',
         lab: 'ce_dsl_labcfg_v1',
+        sweep: 'ce_dsl_sweepcfg_v1',   // V404: multi-coin sweep settings
+        sweepRes: 'ce_dsl_sweep_v1',   // V404: multi-coin sweep results table (survives reload)
     };
     // V392: OFFLINE-PERSISTENT tab settings — «настройки инвента, как и
     // других табов там, должны сохраняться в офлайне, чтобы мне их не
@@ -152928,6 +152945,8 @@ window.__dslTabsV376 = (function () {
     function renderOptimize(ctx) {
         const { ENG, root, getDraft, getData, getOpts, getParamOverrides, applyBestParams, escH, fmtPct, fmtN2, toast } = ctx;
         const cfg = _ls(LS.opt, { method: 'walk', iterations: 120, metric: 'pnl', population: 24, topN: 12 });
+        // V404: multi-coin sweep settings (separate from the single-run cfg)
+        const swCfg = _ls(LS.sweep, { coins: '', pickerTop: 10, maxBars: 5000 });
         const page = root.querySelector('#tab-optimize');
 
         page.innerHTML =
@@ -152940,11 +152959,26 @@ window.__dslTabsV376 = (function () {
                 '<button class="ind-dsl-btn run" id="dsl-opt-run">▶ Optimize</button>' +
                 '<button class="ind-dsl-btn stop" id="dsl-opt-stop" style="display:none">■ Stop</button>' +
             '</div>' +
+            // V404: MULTI-COIN SWEEP — the same draft optimized per coin over its full history
+            '<div class="ind-dsl-cfgrow" style="margin-top:2px">' +
+                field('Coins', '<input type="text" id="dsl-sweep-coins" style="width:190px" placeholder="BTCUSDT, ETHUSDT, …" value="' + escH(swCfg.coins) + '" />', 'Multi-coin sweep: optimizes the same draft on each coin, one after another — full history, best params per coin') +
+                field('Picker top', num('dsl-sweep-top', swCfg.pickerTop, 1, 100, 1), '"From picker" fills this many top coins (same list as the ticker picker)') +
+                field('Max bars', num('dsl-sweep-bars', swCfg.maxBars, 200, 30000, 500), 'history depth per coin (paginated 1000-bar requests; the chart TF is used)') +
+                '<button class="ind-dsl-btn" id="dsl-sweep-fill" title="Fill the coins field with the ticker picker list (same filters + sort)">From picker</button>' +
+                '<button class="ind-dsl-btn run" id="dsl-sweep-run">▶ Sweep</button>' +
+                '<button class="ind-dsl-btn stop" id="dsl-sweep-stop" style="display:none">■ Stop</button>' +
+                '<button class="ind-dsl-btn" id="dsl-sweep-csv" style="display:none" title="Export the sweep table as CSV">⬇ CSV</button>' +
+            '</div>' +
             '<div class="ind-dsl-progwrap" id="dsl-opt-progwrap" style="display:none">' +
                 '<div class="ind-dsl-progbar"><span id="dsl-opt-progfill"></span></div>' +
                 '<div class="ind-dsl-progtext" id="dsl-opt-progtext"></div>' +
             '</div>' +
-            '<div class="ind-dsl-out" id="dsl-opt-out"><div class="ind-dsl-hint">Tunes the @param values of the current editor draft on this chart\'s data (≥1 @param with [min, max, step] required).</div></div>';
+            '<div class="ind-dsl-progwrap" id="dsl-sweep-progwrap" style="display:none">' +
+                '<div class="ind-dsl-progbar"><span id="dsl-sweep-progfill"></span></div>' +
+                '<div class="ind-dsl-progtext" id="dsl-sweep-progtext"></div>' +
+            '</div>' +
+            '<div class="ind-dsl-out" id="dsl-opt-out"><div class="ind-dsl-hint">Tunes the @param values of the current editor draft on this chart\'s data (≥1 @param with [min, max, step] required).</div></div>' +
+            '<div id="dsl-sweep-out"></div>';
 
         const q = (s) => page.querySelector(s);
         const out = q('#dsl-opt-out');
@@ -152957,19 +152991,92 @@ window.__dslTabsV376 = (function () {
             cfg.population = Math.max(6, Number(q('#dsl-opt-pop').value) || 24);
             cfg.topN = Math.max(3, Number(q('#dsl-opt-top').value) || 12);
             _lsSave(LS.opt, cfg);
+            // V404: sweep settings ride the same autosave
+            try {
+                swCfg.coins = String(q('#dsl-sweep-coins').value || '');
+                swCfg.pickerTop = Math.max(1, Math.min(100, Number(q('#dsl-sweep-top').value) || 10));
+                swCfg.maxBars = Math.max(200, Math.min(30000, Number(q('#dsl-sweep-bars').value) || 5000));
+                _lsSave(LS.sweep, swCfg);
+            } catch (_) {}
         };
         _wireCfgAutosave(page, saveCfg);   // V392: settings persist offline on any change
+
+        // ── V404: param info helpers — declaration order / search range / usage ──
+        // «параметры должны идти в инфе по порядку как объявлены» + «с каких
+        // значений все меняется» + «в каких функциях применяются».
+        function _paramDeclOrder(code) {
+            const out2 = [];
+            const re = /@param\s+([A-Za-z_$][\w$]*)\s*=/g;
+            let m;
+            while ((m = re.exec(String(code || '')))) { if (!out2.includes(m[1])) out2.push(m[1]); }
+            return out2;
+        }
+        // param → nearest enclosing function + the rule (entry/exit/…) it feeds.
+        // Stack scan: 'mfi(f1_p) < 55' → f1_p sits inside mfi(...).
+        function _paramUsageMap(code, names) {
+            const set = new Set(names);
+            const map = {};
+            names.forEach((n) => { map[n] = { fns: [], rules: [] }; });
+            let rule = '';
+            for (const raw of String(code || '').split('\n')) {
+                if (/^\s*@/.test(raw) || /^\s*\/\//.test(raw)) continue;
+                const rm = raw.match(/^\s*([A-Za-z_][\w]*)\s*:/);
+                if (rm) rule = rm[1];
+                if (!raw.trim() || !set.size) continue;
+                const reTok = /([A-Za-z_$][\w$]*)\s*\(|([A-Za-z_$][\w$]*)|(\()|(\))/g;
+                const stack = [];
+                let m;
+                while ((m = reTok.exec(raw))) {
+                    if (m[1]) { stack.push(m[1]); continue; }   // call open
+                    if (m[3]) { stack.push(''); continue; }     // bare paren group
+                    if (m[4]) { stack.pop(); continue; }        // close
+                    const name = m[2];
+                    if (!set.has(name)) continue;
+                    const rec = map[name];
+                    const fn = stack.length ? stack[stack.length - 1] : '';
+                    if (fn && fn !== name && rec.fns.length < 6 && !rec.fns.includes(fn)) rec.fns.push(fn);
+                    if (rule && rec.rules.length < 4 && !rec.rules.includes(rule)) rec.rules.push(rule);
+                }
+            }
+            return map;
+        }
+        function _usageStr(rec) {
+            if (!rec || (!rec.fns.length && !rec.rules.length)) return '';
+            const fns = rec.fns.slice(0, 3).join(', ') + (rec.fns.length > 3 ? ' +' + (rec.fns.length - 3) : '');
+            const rules = rec.rules.length ? '(' + rec.rules.slice(0, 3).join(', ') + (rec.rules.length > 3 ? '…' : '') + ')' : '';
+            return (fns && rules) ? (fns + ' ' + rules) : (fns || rules);
+        }
+        const _fmtNum = (v) => (isFinite(v) ? String(Math.round(v * 1e6) / 1e6) : '');
 
         function renderResults(res) {
             const bp = res.bestParams || {};
             const st = res.bestResult && res.bestResult.stats ? res.bestResult.stats : null;
+            // V404: chips in DECLARATION order + search range + usage functions
+            let space = null, usage = null, order = null;
+            try {
+                const code = getDraft();
+                const ast2 = ENG.parseStrategy(code);
+                space = ENG.extractParameterSpace(ast2);
+                order = _paramDeclOrder(code);
+                usage = _paramUsageMap(code, order);
+            } catch (_) {}
+            const keys = [];
+            (order || []).forEach((k) => { if (k in bp && !keys.includes(k)) keys.push(k); });
+            Object.keys(bp).forEach((k) => { if (!keys.includes(k)) keys.push(k); });
             let h = '';
             h += '<div class="ind-dsl-bestcard">' +
                 '<div class="ind-dsl-besthead"><b>Best ' + escH(res.method) + ' · ' + escH(res.metric) + '</b>' +
                     '<span class="ind-dsl-pill">score ' + fmtN2(res.bestScore) + '</span>' + pills(st) +
                     '<button class="ind-dsl-btn tiny" id="dsl-opt-apply">✓ Apply to editor</button></div>' +
                 '<div class="ind-dsl-bestparams">' +
-                    Object.keys(bp).map((k) => '<span class="ind-dsl-pchip">' + escH(k) + ' = <b>' + escH(bp[k]) + '</b></span>').join(' ') +
+                    keys.map((k) => {
+                        const spec = space && space[k];
+                        let chip = escH(k) + ' = <b>' + escH(bp[k]) + '</b>';
+                        if (spec) chip += ' <span class="pr" title="search range: ' + escH(_fmtNum(spec.min)) + ' … ' + escH(_fmtNum(spec.max)) + ' step ' + escH(_fmtNum(spec.step)) + '">[' + escH(_fmtNum(spec.min)) + '…' + escH(_fmtNum(spec.max)) + ' ·' + escH(_fmtNum(spec.step)) + ']</span>';
+                        const us = usage ? _usageStr(usage[k]) : '';
+                        if (us) chip += ' <span class="pf">' + escH(us) + '</span>';
+                        return '<span class="ind-dsl-pchip">' + chip + '</span>';
+                    }).join(' ') +
                 '</div></div>';
             // top table
             const top = res.topResults || [];
@@ -153009,6 +153116,8 @@ window.__dslTabsV376 = (function () {
 
         q('#dsl-opt-run').onclick = async () => {
             if (job) return;
+            // V404: don't fight the multi-coin sweep for the main thread
+            if (swRunning) { toast('multi-coin sweep is running — stop it first'); return; }
             saveCfg();
             _jobCkptSave('opt', 'running', cfg);   // V399-resume
             const data = getData();
@@ -153062,6 +153171,425 @@ window.__dslTabsV376 = (function () {
             }
         };
         q('#dsl-opt-stop').onclick = () => { if (job) { try { job.cancelled = true; } catch (_) {} } };
+
+        // ═══ V404: MULTI-COIN SWEEP — the same draft optimized per coin ═══
+        // «оптимизируешь бтс, затем эфир и далее по пикеру… появляется таблица
+        // монеты и лучших параметров» — full history per coin is fetched
+        // straight from Binance REST (spot → perp fallback, paginated 1000-bar
+        // requests), the SAME StrategyOptimizer runs per coin (method/
+        // iterations/metric/population/topN are shared with the single run),
+        // best params + per-coin dataset stats (bars / period / annualized
+        // volatility / σ & avg per bar) land in a table with per-row
+        // «→ Editor». Every finished coin is persisted immediately
+        // (ce_dsl_sweep_v1) — a reload never loses the table; Stop works
+        // between coins AND inside the optimizer (job.cancelled → the partial
+        // result is still recorded if the budget had enough evals).
+        let swJob = null, swRunning = false, swStop = false, swRows = [], swOrder = [];
+        const swQ = (s) => page.querySelector(s);
+
+        function _swLsGet(key, def) { try { const v = localStorage.getItem(key); return v ? JSON.parse(v) : def; } catch (_) { return def; } }
+        function _swPersist(status) {
+            try {
+                const rec = { v: 404, status, savedAt: Date.now(),
+                    cfg: { coins: String(swQ('#dsl-sweep-coins').value || ''), maxBars: Number(swQ('#dsl-sweep-bars').value) || 5000 },
+                    order: swOrder, rows: swRows.slice(0, 60) };
+                const s = JSON.stringify(rec);
+                if (s.length > 900000) return;   // stay far below the quota
+                const ss = window._safeStorage;
+                if (ss) { try { ss.setItem(LS.sweepRes, s); return; } catch (_) {} }
+                try { localStorage.setItem(LS.sweepRes, s); } catch (_) {}
+            } catch (_) {}
+        }
+        function _swLoadPersisted() {
+            try {
+                let raw = null;
+                try { const ss = window._safeStorage; raw = ss ? ss.getItem(LS.sweepRes) : null; } catch (_) {}
+                if (!raw) { try { raw = localStorage.getItem(LS.sweepRes); } catch (_) {} }
+                if (!raw) return null;
+                const rec = JSON.parse(raw);
+                if (!rec || !Array.isArray(rec.rows) || !rec.rows.length) return null;
+                return rec;
+            } catch (_) { return null; }
+        }
+
+        // picker list — compact port of SourceUIController._cycleSymbol's
+        // filter+sort chain (same cached coins via window._cpCachedCoins, same
+        // cp.filters/cp.sort keys, same display-market pick). Favorites/tags
+        // need the picker's in-memory services (_coinFavorites/_paprikaService
+        // — both exported on window by chart-engine-adapters); when a service
+        // is unreachable its filter step is skipped rather than emptying the
+        // list. Only the sweep reads this — the picker/swipe path is untouched.
+        function _swPickerList(exchange) {
+            const cached = window._cpCachedCoins;
+            if (!Array.isArray(cached) || !cached.length) return [];
+            const filters = _swLsGet('cp.filters', { kind: 'all', onlyFavs: false, excludeStables: false, excludeDead: true, quotes: [], favTypes: [], listingAge: 'any', favRecency: 'any', tags: [], dexes: [], tokenized: 'any' });
+            const sort = _swLsGet('cp.sort', { key: 'vol', dir: 'desc' });
+            const ex = String(exchange || 'binance').toLowerCase();
+            const now = Date.now();
+            const ageMs = { any: Infinity, '1w': 6048e5, '1m': 2592e6, '3m': 7776e6, '6m': 15552e6, '1y': 31536e6 };
+            const favRecencyMs = { any: Infinity, '1d': 864e5, '1w': 6048e5, '1m': 2592e6, '1y': 31536e6 };
+            const favs = window._coinFavorites || null;
+            const pap = window._paprikaService || null;
+            const coins = cached.filter((c) => {
+                if (!c.markets || !c.markets.some((m) => (m.exchange || ex).toLowerCase() === ex)) return false;
+                if (filters.kind === 'spot' && !c.hasSpot) return false;
+                if (filters.kind === 'perp' && !c.hasPerp) return false;
+                if (Array.isArray(filters.quotes) && filters.quotes.length && !filters.quotes.includes(c.quote)) return false;
+                if (filters.excludeStables) { try { if (window._isStable && window._isStable(c.base)) return false; } catch (_) {} }
+                if (filters.excludeDead) {
+                    if (!c.markets.some((m) => m.price > 0) || !(c.totalVolume > 0)) return false;
+                }
+                if (filters.listingAge && filters.listingAge !== 'any') {
+                    const maxAge = ageMs[filters.listingAge] || Infinity;
+                    if (!c.launchTime || now - c.launchTime > maxAge) return false;
+                }
+                if (filters.onlyFavs || (filters.favTypes && filters.favTypes.length) || (filters.favRecency && filters.favRecency !== 'any')) {
+                    if (!favs || typeof favs.get !== 'function') return false;   // service unreachable — skip fav filtering
+                    const rec = favs.get(c.base + ':' + c.quote) || null;
+                    if (filters.onlyFavs && !rec) return false;
+                    if (filters.favTypes && filters.favTypes.length) {
+                        if (!rec) return false;
+                        if (!filters.favTypes.some((t) => rec[t])) return false;
+                    }
+                    if (filters.favRecency && filters.favRecency !== 'any') {
+                        if (!rec) return false;
+                        const w = favRecencyMs[filters.favRecency] || Infinity;
+                        const latest = Math.max(0, ...Object.values(rec));
+                        if (!latest || now - latest > w) return false;
+                    }
+                }
+                if (filters.tags && filters.tags.length) {
+                    if (!pap || typeof pap.heuristicTags !== 'function') return false;
+                    let tags = [];
+                    try { tags = pap.heuristicTags(c.base, null, null) || []; } catch (_) {}
+                    if (!filters.tags.some((t) => tags.includes(t))) return false;
+                }
+                if (filters.tokenized === 'only' || filters.tokenized === 'hide') {
+                    const tz = (typeof window._ceTokenizedAsset === 'function') ? window._ceTokenizedAsset(c.base) : null;
+                    const tzRow = (tz && tz.k === 'coin') ? null : tz;
+                    if (filters.tokenized === 'only' && !tzRow) return false;
+                    if (filters.tokenized === 'hide' && tzRow) return false;
+                }
+                if (filters.dexes && filters.dexes.length) {
+                    const m0 = c.markets[0];
+                    if (m0 && m0.hlDex !== undefined && !filters.dexes.includes(m0.hlDex || '')) return false;
+                }
+                return true;
+            });
+            const kindFilter = filters.kind || 'all';
+            const flat = [];
+            for (const coin of coins) {
+                const exMarkets = coin.markets.filter((m) => (m.exchange || ex).toLowerCase() === ex);
+                const m = (kindFilter === 'perp') ? (exMarkets.find((x) => x.isPerp) || exMarkets[0]) : (exMarkets.find((x) => !x.isPerp) || exMarkets[0]);
+                if (!m) continue;
+                flat.push({ symbol: m.symbol, name: coin.name, totalVolume: coin.totalVolume || 0, volumeUSD: m.volumeUSD || m.volume || 0, price: m.price || coin.price || 0, change24h: m.change24h ?? coin.change24h ?? 0, launchTime: coin.launchTime || 0 });
+            }
+            const mul = sort.dir === 'desc' ? -1 : 1;
+            const safe = (v, f) => { const n = Number(v); return isFinite(n) ? n : f; };
+            const tv = (x) => safe(x.totalVolume) || safe(x.volumeUSD);
+            return flat.sort((a, b) => {
+                if (sort.key === 'name') return mul * (a.name || '').localeCompare(b.name || '');
+                let va, vb;
+                switch (sort.key) {
+                    case 'change': va = safe(a.change24h); vb = safe(b.change24h); break;
+                    case 'listing': va = safe(a.launchTime); vb = safe(b.launchTime); break;
+                    case 'price': va = safe(a.price); vb = safe(b.price); break;
+                    default: va = tv(a); vb = tv(b);
+                }
+                const p = mul * (va - vb);
+                if (p !== 0) return p;
+                return tv(b) - tv(a);
+            });
+        }
+
+        // ── full-history klines fetch — free Binance endpoints, paginated ──
+        const _SW_BINANCE_TFS = ['1m', '3m', '5m', '15m', '30m', '1h', '2h', '4h', '6h', '8h', '12h', '1d', '3d', '1w', '1M'];
+        function _swAggregate(bars, factor) {
+            const out2 = [];
+            for (let i = 0; i + factor <= bars.length; i += factor) {
+                const chunk = bars.slice(i, i + factor);
+                out2.push({
+                    time: chunk[0].time,
+                    open: chunk[0].open,
+                    high: Math.max.apply(null, chunk.map((c) => c.high)),
+                    low: Math.min.apply(null, chunk.map((c) => c.low)),
+                    close: chunk[chunk.length - 1].close,
+                    volume: chunk.reduce((s, c) => s + (c.volume || 0), 0),
+                });
+            }
+            return out2;
+        }
+        async function _swFetchKlines(symbol, interval, maxBars, isStopped) {
+            // 2w is not a native Binance interval — fetch 1w and pair it up
+            // (the same _nativeTfFor approach the chart adapter uses)
+            let native = interval, factor = 1;
+            if (interval === '2w') { native = '1w'; factor = 2; }
+            if (!_SW_BINANCE_TFS.includes(native)) throw new Error('unsupported timeframe "' + interval + '"');
+            const eps = [
+                { base: 'https://api.binance.com', path: '/api/v3/klines' },
+                { base: 'https://fapi.binance.com', path: '/fapi/v1/klines' },
+            ];
+            let lastErr = null;
+            for (const ep of eps) {
+                try {
+                    const raw = [];
+                    let endTime = null, guard = 0;
+                    const need = maxBars * factor;
+                    while (raw.length < need && guard++ < 40) {
+                        if (isStopped && isStopped()) return null;
+                        const url = ep.base + ep.path + '?symbol=' + encodeURIComponent(symbol) + '&interval=' + encodeURIComponent(native) + '&limit=1000' + (endTime ? '&endTime=' + endTime : '');
+                        const r = await fetch(url);
+                        if (!r.ok) throw new Error('HTTP ' + r.status);
+                        const arr = await r.json();
+                        if (!Array.isArray(arr) || !arr.length) break;
+                        for (const k of arr) raw.push({ time: Math.floor(k[0] / 1000), open: +k[1], high: +k[2], low: +k[3], close: +k[4], volume: +k[5] });
+                        if (arr.length < 1000) break;
+                        endTime = arr[0][0] - 1;
+                    }
+                    if (raw.length < 60) throw new Error('only ' + raw.length + ' bars');
+                    // Binance klines arrive NEWEST-FIRST — the engine and the
+                    // stats want oldest-first (the chart adapter unshifts for
+                    // the same reason)
+                    raw.reverse();
+                    let bars = raw;
+                    if (factor > 1) bars = _swAggregate(raw, factor);
+                    if (bars.length > maxBars) bars = bars.slice(bars.length - maxBars);
+                    return bars;
+                } catch (e) { lastErr = e; }
+            }
+            throw lastErr || new Error('no data');
+        }
+
+        // ── per-coin dataset stats — «как в окошке статистики»: период
+        //    исследования, волатильность, стдев/среднее на бар ──
+        function _swDstr(sec) {
+            try {
+                const d = new Date(sec * 1000);
+                return d.getUTCFullYear() + '-' + String(d.getUTCMonth() + 1).padStart(2, '0') + '-' + String(d.getUTCDate()).padStart(2, '0');
+            } catch (_) { return '?'; }
+        }
+        function _swDataStats(cv) {
+            const n = cv.length;
+            const steps = [];
+            for (let i = 1; i < Math.min(n, 60); i++) steps.push((cv[i].time - cv[i - 1].time) * 1000);
+            steps.sort((a, b) => a - b);
+            const tfMs = steps.length ? steps[Math.floor(steps.length / 2)] : 0;
+            let volAnn = null, stdev = null, avg = null;
+            if (n > 30 && tfMs > 0) {
+                const rets = [];
+                for (let i = 1; i < n; i++) { const a = cv[i - 1].close, b = cv[i].close; if (a > 0 && b > 0 && isFinite(a) && isFinite(b)) rets.push(Math.log(b / a)); }
+                if (rets.length > 20) {
+                    const mean = rets.reduce((s, v) => s + v, 0) / rets.length;
+                    const sd = Math.sqrt(rets.reduce((s, v) => s + (v - mean) * (v - mean), 0) / Math.max(1, rets.length - 1));
+                    const barsPerYear = (365 * 24 * 3600 * 1000) / tfMs;
+                    volAnn = sd * Math.sqrt(barsPerYear) * 100;
+                    stdev = sd * 100; avg = mean * 100;
+                }
+            }
+            return { bars: n, from: _swDstr(cv[0].time), to: _swDstr(cv[n - 1].time), volAnn, stdev, avg };
+        }
+
+        function _swProgress(i, total, text, p) {
+            try {
+                swQ('#dsl-sweep-progwrap').style.display = '';
+                swQ('#dsl-sweep-progfill').style.width = (total ? Math.max(2, Math.min(100, (i / total) * 100)) : 2) + '%';
+                const pTxt = p ? (' · ' + (p.current | 0) + '/' + (p.total | 0) + ' evals · best ' + fmtN2(p.bestScore)) : '';
+                swQ('#dsl-sweep-progtext').textContent = 'Sweep ' + (i + 1) + '/' + total + ' · ' + text + pTxt;
+            } catch (_) {}
+        }
+        function _swSetButtons(running) {
+            try {
+                swQ('#dsl-sweep-run').style.display = running ? 'none' : '';
+                swQ('#dsl-sweep-stop').style.display = running ? '' : 'none';
+            } catch (_) {}
+        }
+        function _swRenderTable() {
+            const out2 = swQ('#dsl-sweep-out');
+            if (!swRows.length) { out2.innerHTML = ''; try { swQ('#dsl-sweep-csv').style.display = 'none'; } catch (_) {} return; }
+            try { swQ('#dsl-sweep-csv').style.display = ''; } catch (_) {}
+            // null-safe: a missing stat renders «—», never a fake 0.0 (isFinite(null) === true!)
+            const num3 = (v) => (v != null && isFinite(v) ? (Math.round(v * 10) / 10).toFixed(1) : '—');
+            let h = '<div class="ind-dsl-tblhead" style="margin-top:6px">Multi-coin sweep — ' + swRows.length + ' coins · best params per coin</div>' +
+                '<div class="ind-dsl-table">' +
+                '<div class="ind-dsl-tr th"><span>#</span><span class="sw-coin">coin</span><span class="sw-num">bars</span><span class="sw-period">period</span><span class="sw-num">vol ann</span><span class="sw-num">σ/bar</span><span class="sw-num">avg/bar</span><span>params</span><span class="sw-num">pnl</span><span class="sw-num">wr</span><span class="sw-num">dd</span><span class="sw-num">tr</span><span class="sw-btn"></span></div>';
+            swRows.forEach((r, i) => {
+                const ps = r.bestParams ? swOrder.filter((k) => k in r.bestParams).map((k) => k + '=' + r.bestParams[k]).join(' ') : '';
+                const stt = r.stats || {};
+                h += '<div class="ind-dsl-tr"><span>' + (i + 1) + '</span>' +
+                    '<span class="sw-coin" title="' + escH(r.name || r.symbol) + '">' + escH(r.symbol) + '</span>' +
+                    '<span class="sw-num">' + (r.bars || '—') + '</span>' +
+                    '<span class="sw-period">' + escH(r.from || '') + (r.to ? '→' + escH(r.to) : '') + '</span>' +
+                    '<span class="sw-num">' + num3(r.volAnn) + '%</span>' +
+                    '<span class="sw-num">' + num3(r.stdev) + '%</span>' +
+                    '<span class="sw-num">' + num3(r.avg) + '%</span>' +
+                    '<span class="mono" title="' + escH(ps || r.error || '') + '">' + escH(ps || (r.error ? '✕ ' + r.error : '—')) + '</span>' +
+                    '<span class="sw-num ' + ((stt.totalPnl || 0) >= 0 ? 'pos' : 'neg') + '">' + num3(stt.totalPnl) + '</span>' +
+                    '<span class="sw-num">' + num3(stt.winRate) + '</span>' +
+                    '<span class="sw-num neg">' + num3(stt.maxDrawdown) + '</span>' +
+                    '<span class="sw-num">' + (stt.totalTrades != null ? (stt.totalTrades | 0) : '—') + '</span>' +
+                    '<span class="sw-btn">' + (r.bestParams ? '<button class="ind-dsl-btn tiny" data-sw-apply="' + i + '" title="Write THIS coin\'s best params into the editor draft">→ Editor</button>' : '') + '</span>' +
+                '</div>';
+            });
+            h += '</div>';
+            out2.innerHTML = h;
+        }
+        swQ('#dsl-sweep-out').addEventListener('click', (ev) => {
+            const btn = ev.target.closest('button[data-sw-apply]');
+            if (!btn) return;
+            const row = swRows[Number(btn.dataset.swApply)];
+            if (!row || !row.bestParams) return;
+            applyBestParams(row.bestParams);
+            toast(row.symbol + ' best params written to the editor draft');
+        });
+
+        function _swExportCsv() {
+            if (!swRows.length) { toast('no sweep rows yet'); return; }
+            const cell = (v) => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
+            const n3 = (v) => (v != null && isFinite(v) ? Math.round(v * 100) / 100 : '');
+            const stv = (r, k) => (r.stats && r.stats[k] != null ? r.stats[k] : '');
+            const lines = [['symbol', 'name', 'bars', 'from', 'to', 'volatility_ann_pct', 'stdev_bar_pct', 'avg_bar_pct', 'metric', 'best_score', 'pnl_pct', 'winrate_pct', 'max_dd_pct', 'trades', 'evals', 'params_in_decl_order', 'error'].join(',')];
+            for (const r of swRows) {
+                const params = r.bestParams ? swOrder.filter((k) => k in r.bestParams).map((k) => k + '=' + r.bestParams[k]).join('; ') : '';
+                lines.push([r.symbol, r.name || '', r.bars || '', r.from || '', r.to || '',
+                    n3(r.volAnn), n3(r.stdev), n3(r.avg),
+                    r.metric || '', n3(r.bestScore),
+                    n3(stv(r, 'totalPnl')), n3(stv(r, 'winRate')), n3(stv(r, 'maxDrawdown')), stv(r, 'totalTrades'),
+                    r.evals || '', params, r.error || ''].map(cell).join(','));
+            }
+            try {
+                const blob = new Blob(['\ufeff' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
+                const a = document.createElement('a');
+                a.href = URL.createObjectURL(blob);
+                a.download = 'optimize-sweep-' + new Date().toISOString().slice(0, 10) + '.csv';
+                document.body.appendChild(a); a.click(); a.remove();
+                setTimeout(() => { try { URL.revokeObjectURL(a.href); } catch (_) {} }, 4000);
+                toast('CSV exported — ' + swRows.length + ' rows');
+            } catch (e) { toast('csv failed: ' + String((e && e.message) || e).slice(0, 40)); }
+        }
+
+        swQ('#dsl-sweep-fill').onclick = () => {
+            const cap = Math.max(1, Math.min(100, Number(swQ('#dsl-sweep-top').value) || 10));
+            let list = [];
+            try {
+                let exchange = 'binance';
+                try {
+                    const ex = String((window._chart && window._chart.api && window._chart.api.getSourceInfo && window._chart.api.getSourceInfo().exchange) || '').toLowerCase();
+                    if (ex && ex !== 'ratio') exchange = ex;
+                } catch (_) {}
+                list = _swPickerList(exchange);
+                // ratio mode: skip the quote denominator (same as _cycleSymbol)
+                try {
+                    const orch = window._chart && window._chart.orchestrator;
+                    if (orch && orch.srcMode === 'ratio') {
+                        const denom = (orch._ratioConfig && orch._ratioConfig.denominator) || 'USDT';
+                        list = list.filter((m) => m.symbol !== denom);
+                    }
+                } catch (_) {}
+            } catch (_) {}
+            if (!list.length) { toast('picker list not loaded yet — open the coin picker once, then try again'); return; }
+            swQ('#dsl-sweep-coins').value = list.slice(0, cap).map((m) => m.symbol).join(', ');
+            toast('filled ' + Math.min(cap, list.length) + ' coins from the picker list');
+            saveCfg();
+        };
+
+        swQ('#dsl-sweep-run').onclick = () => { runSweep(); };
+        swQ('#dsl-sweep-stop').onclick = () => {
+            swStop = true;
+            if (swJob) { try { swJob.cancelled = true; } catch (_) {} }
+            try { swQ('#dsl-sweep-stop').disabled = true; } catch (_) {}
+        };
+        swQ('#dsl-sweep-csv').onclick = () => { _swExportCsv(); };
+
+        async function runSweep() {
+            if (swRunning) { toast('sweep already running'); return; }
+            if (job) { toast('single optimize is running — stop it first'); return; }
+            saveCfg();
+            const syms = String(swQ('#dsl-sweep-coins').value || '').toUpperCase().split(/[,;\s]+/).map((s) => s.trim()).filter(Boolean)
+                .filter((s, i, a) => a.indexOf(s) === i).slice(0, 60);
+            if (!syms.length) { out.innerHTML = '<div class="ind-dsl-errbox warn">no coins — fill the Coins field (or press From picker)</div>'; return; }
+            let ast;
+            try { ast = ENG.parseStrategy(getDraft()); }
+            catch (e) {
+                let msg = 'parse error';
+                try { msg = ENG.formatParseError(getDraft(), e); } catch (_) { msg = String((e && e.message) || e); }
+                out.innerHTML = '<div class="ind-dsl-errbox">' + escH(msg) + '</div>';
+                return;
+            }
+            let space;
+            try { space = ENG.extractParameterSpace(ast); } catch (_) { space = {}; }
+            if (!space || !Object.keys(space).length) {
+                out.innerHTML = '<div class="ind-dsl-errbox warn">No parameters to optimize — add @param lines with [min, max, step], e.g.\n@param p = 21 [5, 60, 2]</div>';
+                return;
+            }
+            const data0 = getData();
+            const tf = String((data0 && data0.tf) || '4h');
+            const maxBars = Math.max(200, Math.min(30000, Number(swQ('#dsl-sweep-bars').value) || 5000));
+            swOrder = _paramDeclOrder(getDraft());
+            swRows = []; swStop = false; swRunning = true;
+            _swSetButtons(true);
+            try { swQ('#dsl-sweep-stop').disabled = false; } catch (_) {}
+            _swRenderTable();
+            const t0 = Date.now();
+            for (let i = 0; i < syms.length; i++) {
+                if (swStop) break;
+                const sym = syms[i];
+                const row = { symbol: sym, name: '', error: '', bars: 0, from: '', to: '', volAnn: null, stdev: null, avg: null, bestParams: null, bestScore: null, stats: null, evals: 0, metric: cfg.metric };
+                _swProgress(i, syms.length, 'fetching ' + sym + ' (' + tf + ')…', null);
+                let candles = null, err = '';
+                try { candles = await _swFetchKlines(sym, tf, maxBars, () => swStop); }
+                catch (e) { err = String((e && e.message) || e).slice(0, 60); }
+                if (swStop) break;
+                if (!candles || candles.length < 60) {
+                    row.error = candles ? ('too few bars (' + candles.length + ')') : (err || 'no data');
+                    swRows.push(row); _swRenderTable(); _swPersist('running');
+                    continue;
+                }
+                Object.assign(row, _swDataStats(candles));
+                _swProgress(i, syms.length, 'optimizing ' + sym + ' (' + row.bars + ' bars · ' + row.from + '→' + row.to + ')…', null);
+                try {
+                    const job2 = new ENG.StrategyOptimizer(ast, candles, {
+                        method: cfg.method, iterations: cfg.iterations, metric: cfg.metric,
+                        population: cfg.population, topN: cfg.topN,
+                        runnerOptions: Object.assign({}, getOpts(), { params: getParamOverrides() }),
+                        onProgress: (p) => { if (p && !swStop) _swProgress(i, syms.length, 'optimizing ' + sym + '…', p); },
+                    });
+                    swJob = job2;
+                    const res = await job2.optimize();
+                    swJob = null;
+                    if (res && res.bestParams) {
+                        row.bestParams = res.bestParams; row.bestScore = res.bestScore;
+                        row.stats = (res.bestResult && res.bestResult.stats) || null;
+                        row.evals = res.iterations || 0;
+                    } else row.error = row.error || 'no result';
+                } catch (e) { swJob = null; row.error = String((e && e.message) || e).slice(0, 60); }
+                swRows.push(row);
+                _swRenderTable();
+                _swPersist('running');
+                await new Promise((res) => setTimeout(res, 150));   // gentle to the REST endpoint
+            }
+            swJob = null; swRunning = false;
+            _swSetButtons(false);
+            const okN = swRows.filter((r) => r.bestParams).length;
+            try {
+                swQ('#dsl-sweep-progwrap').style.display = '';
+                swQ('#dsl-sweep-progfill').style.width = '100%';
+                swQ('#dsl-sweep-progtext').textContent = (swStop ? 'Sweep stopped' : 'Sweep done') + ' · ' + okN + '/' + swRows.length + ' coins optimized · ' + ((Date.now() - t0) / 1000).toFixed(0) + 's · ' + tf + ' · ≤' + maxBars + ' bars';
+            } catch (_) {}
+            _swPersist(swStop ? 'stopped' : 'done');
+        }
+
+        // V404: restore a previous sweep table (each coin was persisted as it
+        //   finished — a reload never loses the results; apply buttons work
+        //   because applyBestParams writes into the live draft)
+        const _rcSw = _swLoadPersisted();
+        if (_rcSw) {
+            try {
+                swOrder = Array.isArray(_rcSw.order) ? _rcSw.order : [];
+                swRows = _rcSw.rows.filter((r) => r && r.symbol);
+                _swRenderTable();
+                _jobCkptBanner(swQ('#dsl-sweep-out'), 'Recovered sweep table from the previous session (' + new Date(_rcSw.savedAt).toLocaleString() + (_rcSw.status === 'stopped' ? ' · stopped' : '') + ')');
+            } catch (_) {}
+        }
 
         // V399-resume: restore the finished optimization after a tab reload / offer
         //   a one-click re-run when the previous run was interrupted.
@@ -153476,12 +154004,17 @@ window.__dslTabsV376 = (function () {
         //   auto-resume on the next boot consumes it (resumeBoard +
         //   resumeSeen + remaining budget).
         function _ckptObj(status, boardOverride) {
+            // V404: a MANUALLY stopped run must never resurrect via auto-resume:
+            // while RT.stopReq is set, any 'running' snapshot (progress ticks,
+            // the pagehide flush racing the 4s finalize watchdog) is coerced
+            // to 'stopped' — the boot resume only restarts status==='running'.
+            const effStatus = (status === 'running' && RT.stopReq) ? 'stopped' : status;
             const rows = (boardOverride || lastBoard || RT.board || [])
                 .filter((e) => e && e.code && !e.seedRow && !e.reference)
                 .slice(0, 24)
                 .map((e) => ({ code: e.code, fitness: e.fitness, train: e.train, test: e.test, desc: e.desc, origin: e.origin, stats: e.stats || null }));
             return {
-                kind: 'invent', status,
+                kind: 'invent', status: effStatus,
                 t0: RT.t0 || 0, symbol: RT.symbol || '', tf: RT.tf || '',
                 evals: (RT.agg && (RT.agg.evals | 0)) || 0,
                 found: (RT.agg && (RT.agg.found | 0)) || rows.length,
@@ -153861,6 +154394,7 @@ window.__dslTabsV376 = (function () {
             RT.jobSingle = jobLocal;
             RT.mode = 'single';
             RT.status = 'running';
+            RT.stopReq = false;   // V404 — a NEW run clears the manual-stop latch
             RT.threads = 0;   // V403 — a single run must not inherit the previous parallel pool's thread count
             // V403 — a resumed run keeps the ORIGINAL start time: elapsed in
             //   the progress text and the finish line reports the whole
@@ -153945,6 +154479,7 @@ window.__dslTabsV376 = (function () {
             window.__dslLabResumeV399 = null;
             RT.mode = 'parallel';
             RT.status = 'running';
+            RT.stopReq = false;   // V404 — a NEW run clears the manual-stop latch
             RT.threads = threads;
             // V403 — a resumed run keeps the ORIGINAL start time from the
             //   checkpoint: elapsed shows the whole session, not «с нуля».
@@ -154273,6 +154808,13 @@ window.__dslTabsV376 = (function () {
             startSingleLab(seedNum, data);
         };
         q('#dsl-lab-stop').onclick = () => {
+            // V404: mark the run MANUALLY STOPPED first — the checkpoint on
+            // disk must stop saying 'running' THE MOMENT the user clicks
+            // (the finalize/watchdog path may take up to ~4s; a reload in
+            // that window used to see 'running' and auto-resume a run the
+            // user explicitly stopped).
+            try { RT.stopReq = true; } catch (_) {}
+            try { _ckptSave('stopped', null, true); } catch (_) {}
             if (RT.job) { stopParallelLab(); return; }
             if (RT.jobSingle) { try { RT.jobSingle.requestStop(); } catch (_) {} }
         };
@@ -155028,9 +155570,18 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
     function applyBestParams(bp) {
         // rewrite @param defaults in the draft (as on the standalone page:
         // applied values become the new editor defaults, then it re-runs)
+        // V404 FIX — «Invalid regular expression: /(@params+f2_ps*=s*)
+        // ([-w.]+)(s*[)/m: Unterminated character class»: the pattern was
+        // built from a STRING literal where '\s'/'\w'/'\[' are UNKNOWN
+        // escapes — JS drops the backslash ('s', 'w', '['), so the RegExp
+        // got (s*[ — an unterminated character class → SyntaxError on EVERY
+        // «✓ Apply to editor». Every regex backslash must be DOUBLED inside
+        // the string, and the param name must be escaped as a regex literal
+        // (the old k.replace(/[$]/g,'\$') was a no-op: '\$' === '$').
         let txt = codeEl.value;
         for (const [k, v] of Object.entries(bp || {})) {
-            const re = new RegExp('(@param\s+' + k.replace(/[$]/g, '\$') + '\s*=\s*)([-\w.]+)(\s*\[)', 'm');
+            const name = String(k).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+            const re = new RegExp('(@param\\s+' + name + '\\s*=\\s*)([-\\w.]+)(\\s*\\[)', 'm');
             txt = txt.replace(re, (m0, a, _b, c) => a + v + c);
         }
         codeEl.value = txt;
