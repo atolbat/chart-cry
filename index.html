@@ -45,6 +45,11 @@
     <!-- V378 DSL EDITOR FIXES (юзер: «Текстбокс с кодом — подложка с текстом порой не совпадает в линию с раскрашенным текстом. Нужна кнопка очистить. При вставке код не размечивается цветом. Ошибка закрывает весь код или уменьшает текстбокс до мин, ошибку не закрыть. Нужно компактнее»): ① КОЛЛАПС РЕДАКТОРА: детерминированный флекс-сквиш — #tab-editor (min-height:0) и .ind-dsl-editor (overflow:hidden → min-height:auto=0) сжимались, когда результаты/ошибка делали контент выше тела модалки (замер: editorH=2px при 250px textarea!) — все дети .ind-dsl-scroll и таб-страниц теперь flex-shrink:0, скроллится контейнер, редактор держит высоту. ② КОМПАКТНЫЕ ЗАКРЫВАЕМЫЕ ОШИБКИ: каждый .ind-dsl-errbox = одна строка-сводка (ellipsis) + «▾» details (полный текст, max 150px, скролл) + «✕» закрыть (делегированный клик по #dsl-out); применено к parse/runtime/range/nodata/warnings/диагностике/ok — ошибка больше не накрывает код и закрывается. ③ ВЫРАВНИВАНИЕ — НАСТОЯЩАЯ ПРИЧИНА «не совпадает в линию»: авто-высота гуттера (N×18px номеров) растягивала всю флекс-строку .ind-dsl-editor до ПОЛНОЙ высоты кода → абсолютная подложка #dsl-hl (inset:0) тоже (hlCH=1456 при 80 строках) и вообще не скроллилась, пока скроллилась textarea (до v378 это маскировалось тем же сквишем, который прижимал редактор). Номера строк вынесены в абсолютный .ind-dsl-glnwrap (#dsl-gutter-nums, overflow:hidden, scrollTop-синк), высоту строки редактора задаёт только textarea; плюс целочисленный line-height 18px (был 1.55×11.5=17.825px — накопление округлений), ре-синк hl.scrollTop/scrollLeft + gutter после КАЖДОГО рендера (innerHTML сбрасывает scrollTop), overflow-anchor:none у pre, ResizeObserver на ресайз текстарии. ④ ВСТАВКА: явный fast-path на 'paste' (рендер на следующем кадре без дебаунса) + мини regex-подсветка фолбэком, когда Lexer движка фатально падает (незакрытая строка и т.п.) — раньше весь код молча становился серым (замер: 0 спанов). ⑤ КНОПКА ОЧИСТКИ: 🗑 Clear в тулбаре редактора — стирает драфт, персистит, фокусирует. ⑥ PARSE-ОШИБКА: parseStrategy в двигателе теперь возвращает err.line/.column/.formatted (раньше терялись → красная строка гуттера не работала никогда), а _showFail('parse') не прогоняет formatParseError по уже-отформатированному сообщению (было задвоение «(line 3, col 15) … (line 1, col 1)» и каретка у первой строки); синхронно пропатчен dsl_engine_v376.js. РЕГРЕСС: diag_v378/diag_v378b/diag_v378c (сквиш воспроизведён: editorH=2px → устранён; hlCH 1456→250), repro_v378 — 25/25 PASS (редактор 252px после рана и после ошибки, компактная ошибка 32px с ✕ и ▾details, dismiss, paste-раскраска обычная и lexer-fatal, clear, скролл-синк hl/gutter/горизонталь, line-N match), repro_v377 — ALL PASS (марки/режимы/даты), mobile 390px OK, 0 pageerror. -->
     <!-- V379 RANGE PNL TOOL (юзер: «сделай новый инструмент, который выбирает рэндж на графике, и добавляет новую временную панель с пнл. Эту панель можно удалить вручную, но тогда тулз тоже деактивируется/удаляется с графика. На самом тулзе когда выбран рэндж появляется такое всплывающее меню как на линии с кнопками, где можно открыть модалку с настройками стратегий и другими фичами»): ① ИНСТРУМЕНТ Range PnL (mode stratrange, кнопка в группе Shapes рядом с Grid bot): два тапа ставят границы временного диапазона на главной панели → создаётся объект RangePnlObject (вертикальная полоса на всю высоту панели, пунктирные края, тикер-нескопирован — виден на всех монетах, как date-range тест) + СРАЗУ линкуется панель stratpnl: кирпич Strategy PnL (range) (panelMode separate, скрыт из пикера через META.hideFromPicker → listByCategory) со СВОЕЙ панелью под графиком: внутри [x1..x2] гоняется ТЕКУЩИЙ драфт Strategy Lab (ce_dsl_draft_v1 + ce_dsl_opts_v1, снапшот в кирпиче) через StrategyRunner, панель рисует equity стратегию + hold (% от баланса, уровень 100), мем-кэш по (rev|codeHash|x1|x2|count|lastX) — живой тик не перепускает движок, новый бар/рев/смена кода — да. ② ЖИЗНЕННЫЙ ЦИКЛ СВЯЗКИ в обе стороны: удаление панели (✕ шапки панели / карточка менеджера) → ChartAPI.removePanel/removeIndicator находят бэнд по pnlPanelId/pnlIndId и снимают его с графика (флаг _pnlLinkBusy против рекурсии); удаление бэнду (🗑 экшн-панели/дровер) → OverlayManager.onObjectRemoved → removePanel; рестор бакета/undo → OverlayManager.onObjectAdded → __stratRangeReconcile перелинковывает (кирпич есть — тихий ре-сет диапазона; кирпича нет — пересоздание с новым id, если и объект свежий; ручное удаление панели → кирпича нет, id есть → бэнд снимается — «панель удалена вручную, тулз ушёл с графика»). ③ ВСПЛЫВАЮЩЕЕ МЕНЮ НА БЭНДЕ — та же ToolActionPanel, что у нарисованных линий: [🗑 delete][🔒 lock][▶ run][⚡ strat]; ▶ — перепуск с ТЕКУЩИМ драфтом+опциями (refreshFromDraft + setRange + invalidate), ⚡ — открывает модалку Strategy Lab с пресетом From/To из дат диапазона (_renderStrategyLab 4-й арг rangePreset, persist в ce_dsl_opts_v1) — «модалка с настройками стратегий»; диспетчеры мыши и тача (resolveActionPanelButton + PointerController) проведены. ④ ДРАГИ: бэнд селектится тапом, края (hitTestEndpoint p1/p2, OVERLAY_OBJECT_REGISTRY hasEndpoint) тянутся — startDrag/updateDrag/_updateDrag_rangePnl двигают x1/x2, endDrag синкает кирпич и перепускает бэктест; body-drag переносит весь диапазон. ⑤ ПИЛЮЛЯ РЕЗУЛЬТАТА на бэнде: ⚡ +PnL% · Nt · WR (или ⚠ причина пустоты) — читает _pnlStats кирпича последнего прогона. ⑥ СЕРИАЛИЗАЦИЯ: pnlRange/pnlCode/pnlOpts едут в StatePersistence.serialize + PresetManager._captureSnapshot (рестарт/пресеты переживают), бэнд — в overlay-бакеты как обычный объект (toConfig/fromConfig + case rangepnl в addObject + классификация в жестах). ⑦ ЛАБА: ран/закрытие модалки дергают __stratPnlRefreshFromDraft — панели подхватывают правленный код (только если драфт реально менялся). РЕГРЕСС: node --check всех блоков, e2e (инструмент в тулбаре, 2 тапа → бэнд + панель + попап, ▶/⚡, удаление в обе стороны, рестарт страницы). -->
     <!-- V380 MARKS: PERSISTENT + SINGLE-STRATEGY + ON-CHART REMOVE; LAB SETTINGS STRIP (юзер: «Сделай марки персистент обновлению страницы. Марки только одной стратегии могут быть на графике. И можно их там удалить. Все еще часть с настройками и запуском в модалке выглядит плохо»): ① ОДНА СТРАТЕГИЯ — setResult (ce-dsl-marks-v376) больше не копит per-stamp кэш на 6 датасетов: единая запись state.active {sym, tf, name, barMs, marks[], times[]} ПЕРЕЗАПИСЫВАЕТСЯ каждым прогоном — новый ран вытесняет старые марки с графика. Видимость по symbol+TF через api.getSourceInfo() (кэш инвалидируется по дата-стампу DataStore): смена монеты/TF прячет марки и чип, возврат восстанавливает. ② ПЕРСИСТЕНТНОСТЬ F5 — запись сериализуется в ce_dsl_marks_data_v1 {v:1, sym, tf, name, barMs, savedStamp, marks:[[tMs,lo,hi,side,rule,lev,special]…] cap 3000, savedAt} при каждом setResult; на первом кадре рендера с загруженными данными ленивая регидратация (_ensureActive, once-per-session): color/dir пере-выводятся из side/special (styleOf), сетка времён баров times[] перестраивается из api.exportAllCandles() для точной ширины подписей (v377-гейт barPx≥14). clear() / чип-✕ удаляют запись и из localStorage. ③ ЧИП НА ГРАФИКЕ — пилюля .dsl-marks-chip в левом нижнем углу главной панели (панельные координаты ls.panels.main; fallback position:fixed, если контейнер канваса static): «⚡ имя · Режим ✕»; клик по телу циклит режим off→plain→lev→labels (setMode → onChange → синхронизация тумблера настроек и markrow в модалке), ✕ — снимает марки (clear + markAllDirtyAndRender). Хук в _overlayStage_renderObjects разгицеван: renderOverlay вызывается КАЖДЫЙ кадр и сам синхронизирует чип (скрыт при off / несовпадении sym+tf / пустой записи / незагруженных данных). Позиция ниже легенды не пересекает OHLC-шапку. ④ НАСТРОЙКИ+ЗАПУСК В МОДАЛКЕ — строка опций .ind-dsl-opts переделана в settings-strip .ind-dsl-setrow: грид 6 колонок + Range, стек «мини-лейбл (uppercase 8.5px) над инпутом», единая высота 24px/ширина 100%, кнопка «All data» в колонке Range, media≤720px → 3 колонки; убран продублированный пустой span #dsl-srcinfo после ▶ Run (мусорный узел в тулбаре); runEditorBacktest передаёт setResult {sym, tf, name:_stratName(code)} — имя стратегии = первый //-комментарий драфта (как в Save custom), чип показывает его вместо безликого «strategy». РЕГРЕСС: check_blocks (vm.Script), e2e_v380: экспоз→чип с именем, замена одной записи другим прогоном, чип-✕ → график+LS чистые, F5 → марки восстановились без рана, чужой sym в LS → чип скрыт, скрины модалки 1280/390, 0 pageerror. -->
+    <!-- V405 COIN-SCOPED SAVE + OPTIMIZER PARAM TRAIL ROUND (юзер: «Добавь возможность сохранять стратегию для текущей монеты только. / И ещё, когда оптимайз идет, нужно писать с каких параметров до каких апрооетимтзированл. От есть прошлые задания значение кроме текущих»): ① СОХРАНЕНИЕ СТРАТЕГИИ ТОЛЬКО ДЛЯ ТЕКУЩЕЙ МОНЕТЫ — в диалог «Save strategy» (V385) добавлен чекбокс «Only for <SYM> (hidden on other symbols)» (SYM = текущий символ getData(); чекбокс скрыт, когда данных графика нет): галочка пишет в custom-запись ce_dsl_custom_v1 новое поле coin (глобальные записи БЕЗ coin живут как раньше — полная обратная совместимость); матч «обновить существующий» стал СКОУП-АВЕРНЫМ (имя без учёта регистра + совпадение coin-тега) — глобальная «My strat» и монетная «My strat» сосуществуют без дублей-конфликтов; тост честно пишет «saved to Custom examples (BTCUSDT only): …». В Examples-меню монетная запись видна ТОЛЬКО на своём символе (фильтр в buildExamplesMenu по текущему getData().symbol) и несёт ЖЁЛТЫЙ бейдж с тикером (title «saved only for …»); на других монетах группа Custom просто не показывает её. ПОПУТНЫЙ ФИКС ЛАТЕНТНОГО БАГА ИНДЕКСОВ: раньше data-custom/data-del/data-ren несли индекс В ОТСЕЧЁННОМ списке (поиск-фильтр), а обработчики адресовали ПОЛНЫЙ custom[] — с активным поиском ✕/✎/клик попадали в ЧУЖУЮ запись; теперь cl хранит {c, idx} с индексом полного массива — фильтры не сдвигают адресацию. ② ЖИВАЯ ТРАЕКТОРИЯ ПАРАМЕТРОВ ОПТИМАЙЗЕРА («когда оптимайз идет, писать с каких параметров до каких оптимизировано; прошлые значения кроме текущих»): на Optimize-табе под прогресс-баром появился dashed-блок «params · start → best · score N» — на старте рана замораживаются СТАРТОВЫЕ значения (@param-дефолты драфта, extractParameterSpace .default, порядок объявления _paramDeclOrder), каждый throttled-тик onProgress (p.bestParams/p.bestScore движка уже нёс их) перерисовывает чипы «k = старт → лучший-на-данный-момент» (стрелка появляется только когда лучшее значение уже отличается от стартового; до первого улучшения — просто стартовые значения); блок живёт до конца рана — при успешном финише скрывается (Best-карточка несёт то же), при СТОПЕ/ошибке ОСТАЁТСЯ с последним «start → best» («до каких оптимизировано» видно даже у прерванного рана). Чипы финальной Best-карточки теперь тоже несут старт: «f2_p = <старт→>best [min…max ·step] mfi (entry)» — прошлые значения рядом с текущими, диапазон и функция-применение из V404 на месте; сенситивити-строки не тронуты. ③ МУЛЬТИКОИН СВИП в ту же сторону: start-значения замораживаются на старте свипа (swStartVals), колонка params таблицы показывает «k:старт→лучший» для КАЖДОЙ монеты против ОДНОЙ и той же базы (k=v, когда лучшее == стартовое), CSV получил отдельную колонку params_start_vals (params_in_decl_order остался k=v — машиночитаемо), startVals едут в чекпоинт ce_dsl_sweep_v1 — рестор таблицы после перезагрузки показывает ту же траекторию (для пре-V405 записей — фолбэк в дефолты текущего драфта). ④ версия v405 (марки-модуль debug/exports, sweep-rec v405). РЕГРЕСС: check_blocks 13/13; e2e verify_v405: save-dialog с чекбоксом → монетная запись с бейджем видна на своём символе и скрыта на другом (глобальная — видна везде), тост со скоупом; оптимизация → живой трейл «start → best» появляется во время рана, Best-чипы несут «старт → лучш», apply работает; свип-фейк: params-колонка «k:старт→лучший», CSV-колонка params_start_vals; 0 pageerror. -->
+    <!-- V409 RENDER ERROR «Indicators.atr is not a function» — ПОЧИНЕНО (юзер: «Render error: Indicators.atr is not a function at Object.seriesJsMultiSpec (26990:46). И свечные паттерны тоже вроде не видны»): ① КОРЕНЬ — у ATR-спеки в MA_SPECS (ещё с V44) объявлен реактивный быстрый путь seriesJsMultiSpec: (n) => Indicators.atr(n), а САМОЙ ФУНКЦИИ Indicators.atr в реестре Indicators НИКОГДА НЕ СУЩЕСТВОВАЛО (ATR всё это время считался только классическим батч-путём maFn по OHLC; в series2-реестре были sma/ema/wma/alma/gaussian/kalman/cumsum/momentum/roc/stochastic/macd/bollinger/rsi + mfi из V49n — atr пропустили). Пока ATR добавлялся через пикер — ошибка оставалась незамеченной; V406-V408 темплейты стали СОЗДАВАТЬ ATR-кирпич из стратегии (пресет грузится через менеджерный путь) → первый же кадр рендера: GeneratedMABrick._computeRaw → spec.seriesJsMultiSpec(n, params) → TypeError «Indicators.atr is not a function» → исключение вылетало в EngineRendering._frame → РЕНДЕР ВСЕГО ГРАФА ПРЕРЫВАЛСЯ («Render error» тост, dirty-флаги сброшены) → свежезагруженный темплейт целиком оставался невидимым: юзер видел и «нет ATR», и «свечные паттерны не видны» (кирпичи candlepatterns были созданы и даже посчитаны — их маркеры просто не рисовались, потому что кадр умирал раньше). ② ФИКС 1: Indicators.atr РЕАЛИЗОВАНА (блоком рядом с Indicators.mfi, паттерн тот же): Wilder ATR для derive-машины — state {prevC, atr, sum, cnt}; step получает arr = [high, low, close] (ровно то, что GeneratedMABrick кладёт в derive(closeSeq, [highSeq, lowSeq, closeSeq], spec)); TR = max(h−l, |h−prevC|, |l−prevC|), прогрев = SMA(TR[1..p]) с появлением значения на баре p (побитово как maFn: tr[0]=NaN, line[p]=mean(TR[1..p])), дальше Wilder atr += (tr−atr)/p; нечисловые входы не портят состояние (return NaN). ПАРИТЕТ с эталонным maFn ПРОВЕРЕН на живых свечах BTCUSDT 4h: периоды 1/14/50 — значения идентичны (maxRel < 1e-12), индекс первого значения совпадает (p). ③ ФИКС 2 (броня): ВСЕ 4 реактивных JS-пути (seriesJsMultiSpec и seriesJsSpec × GeneratedMABrick и GeneratedOscBrick) обёрнуты в try/catch: бросок спеки больше НЕ МОЖЕТ убить рендер всего графа — один console.warn на спеку (spec.__jsSpecFailedOnce-троттл), _derivedSeq/_derivedKey сбрасываются, кирпич честно уходит в классический батч maFn-путь (для ATR — тот же Wilder по OHLC). Негативный тест: delete Indicators.atr + сброс кэшей кирпича и менеджера → warn ровно ОДИН раз, линия посчитана батч-путём, 0 pageerror, 0 «Render error». ④ Свечные паттерны: отдельных правок НЕ ТРЕБУЮТ — кирпичи candlepatterns (V388: 17 is_*-паттернов + агрегаты) работали всегда, их «невидимость» была следствием падения рендера из-за ATR; после фикса темплейт «ATR + паттерны» (atr + is_morning_star + is_evening_star + is_inside_bar + zigzag) грузится и рисуется ПОЛНОСТЬЮ: ATR-панель с линией и осью, зигзаг на главном графике, маркеры паттернов под/над барами («IB»-лейблы is_inside_bar — 212 срабатываний на 1000 баров; morning/evening star на этом датасете не стреляли — паттерны редкие по природе). ⑤ версия v409 (марки-модуль debug/exports + алиас window.__dslTempLayoutV409 = window.__dslTempLayoutV408 — маппер не менялся). РЕГРЕСС: check_blocks 13/13; node test_v406_mapper (обновлён устаревший кейс3: bb-норма V408 кладёт mult:2 — движковый дефолт; на V408-билде кейс падал ИДЕНТИЧНО — устаревшее ожидание, не регресс), test_v406_presetmgr, test_v407_locks — ALL PASS; verify_v408 на v409-файле — ALL PASS кроме устаревшей проверки строки версии (та же конвенция, что verify_v407/verify_v405); новый verify_v409 — 29/29: паритет Indicators.atr с maFn на 3 периодах, прогон стратегии atr+паттерны → темп-пресет → Load → 0 «Render error»/0 pageerror, живой ATR (реактивный путь) == батч-референс (rel<1e-9), candlepatterns-маркеры рисуются, гвард-негативный тест (спека брошена → 1 warn → батч-фолбэк рисует); скриншоты темп-лейаута и гвард-фолбэка. -->
+    <!-- V408 TEMP LAYOUT — FULL DSL COVERAGE + OSCILLATOR LEVEL LINES (юзер: «zig_dir(p) и marubozu не показывает в индикаторах. То же is_morning_star() и прочие стар индикаторы. Проверь, чтобы все было. И да, если всякие осцилляторы должны быть больше или меньше какого то значения в стратегии, то отмечай эти уровни там горизонтальной линии»): ① МАППЕР ТЕМП-ЛЭЙАУТА РАСШИРЕН С ~40 ДО ~100 ВЫЗОВОВ ДВИЖКА — «проверь, чтобы все было»: zig_dir/zig_pct → кирпич zigzag в percent-режиме (deviation = p — ОДИН И ТОТ ЖЕ СМЫСЛ: в движке p это % порог разворота getZigPair, свинги, которыми торгует стратегия, видны на главном графике); ВСЕ 18 is_*-паттернов → кирпич candlepatterns (pattern-селект), причём и БЕЗ СКОБОК — голые идентификаторы is_hammer/uptrend/squeeze… тоже ловятся; is_doji(thr)/is_marubozu(thr) → dojiThr/maruThr; new_high/new_low → structure (фиксы флагов: только NH/NL), higher_high/lower_low → structure (только HH/LL), breakout/breakdown → breakout (одна сторона), pivot_high/pivot_low(left,right) → pivots, uptrend/downtrend/sideways(period,pctRange) и rising/falling(src,n) → trendstate (mode trend/slope), bullish/bearish_divergence(osc,lookback) → divergence (osc-селект из 10 поддерживаемых: rsi/mfi/tsi/stoch/wavetrend→wt/sqzmom/roc/cci/willr/coppock, oscPeriod = 1-й числовой арг осциллятора); uo(p1,p2,p3) → UO, coppock(rl,rs,wp) → coppock (roc2=rl, roc1=rs, wmaLen=wp — движковый порядок), mom(p)/change(src,n)/pct_change(src,n) → mom (abs/pct), fisher, tsi(long,short), ppo, kvo, stochf, wavetrend, force_index, eom, bop, mass_index, nvi, pvi, sqzmom, squeeze, entropy, hurst, atr_pct, bbw, slope(src,p), range_pos(n), zscore(src,p)→zscore(mode classic), correlation(a,b,p)→correlation (srcA/srcB — голые OHLCV-селекты), kama(c,p,fast,slow), zlema, median, vwlr/vwls, bars_since_high/low → bars_since, avwap("w"|"m"|"y") → avwap (СТРОКА-аргумент — это anchor, больше не скип; прочие строковые аргументы = MTF, скип как было). НОВОЕ ПОЛЕ spec.norm — ДЕФОЛТЫ ДВИЖКА для пропущенных аргументов заливаются в cfg: паритет значений по построению (er() в стратегии значит er(20) — движковый дефолт, а НЕ дефолт кирпича 10; zig_dir() значит deviation 2) + СТАБИЛЬНЫЕ КЛЮЧИ ДЕДУПА (zig_dir(2)+zig_pct(2) → ОДИН кирпич zigzag; rsi() и rsi(14) → один кирпич). ЧЕСТНЫЙ СКИП: tr/gap_up/gap_down/is_volatile/is_quiet/bars_since(условие) считаются skipped и попадают в тост (кирпича нет). ② УРОВНИ ОСЦИЛЛЯТОРОВ — ГОРИЗОНТАЛЬНЫЕ ЛИНИИ (вторая половина запроса): каждое сравнение в стратегии osc > v / osc < v / osc >= v / osc <= v (в любом порядке операндов, «30 < rsi(rp)» тоже ловится), cross_up/crossed_up(osc, v), cross_down/crossed_down(osc, v), cross/crossed(osc, v), between(osc, lo, hi) и RangeCheck «osc in lo…hi» → customLevel {value, color, dash, width, visible} на cfg СООТВЕТСТВУЮЩЕГО кирпича через механизм customLevels V372 (конструктор адоптит, _drawLevels рисует после META-уровней, getAutoFitRange расширяет Y-диапазон панели — линия видна даже вне данных, пресеты/снапшоты сериализуют): ЗЕЛЁНАЯ #3fb950 = зона НИЖЕ значения («rsi < 30» — классический зелёный oversold-уровень 30), КРАСНАЯ #f85149 = зона ВЫШЕ («rsi > 70» — классический красный overbought-уровень 70; перевёрнутые операнды «40 < rsi» инвертируют оператор), ЯНТАРНАЯ #d29922 = кросс без направления; cross_up(osc, v) — ЗЕЛЁНЫЙ бычий триггер (классический cross_up(rsi,30)), cross_down — КРАСНЫЙ медвежий; between / «osc in [lo, hi]» — пара зелёный низ + красный верх; кап 6 уровней на кирпич, дедуп по значению 1e-9; уровни ТОЛЬКО на панельных кирпичах (brickRegistry.get(type).META.panelMode === 'separate' — на оверлеях «30» на ценовой шкале бессмысленна); константа = Number/Percent/@param-дефолт/UnaryOp±; сравнение осциллятора с ДРУГИМ индикатором уровней не даёт. ДЕДУП-КЛЮЧ БЕЗ customLevels: rsi(rp)<30 && rsi(rp)>70 дают ОДИН кирпич rsi с двумя уровнями, а не два кирпича. ③ DEBUG-EXPORT window.__dslTempLayoutV408 {build, publish} — маппер без прогона бэктеста (для verify_v408). ④ ГАРД «уже опубликовано» ПЕРЕЖИВАЕТ ПЕРЕОТКРЫТИЕ ЛАБЫ: переоткрытие модалки создаёт НОВЫЙ инстанс модуля (старый disposed, V395), замыкание теряло код и первый же повторный ран заменял temp-слот идентичным пресетом (новый id, дёрганье списка) — гард теперь зеркалится в window.__dslTempLayoutLastCode (умирает вместе со страницей: после перезагрузки temp-пресета и так нет, первый ран публикует как раньше). ⑤ версия v408 (марки-модуль debug/exports). РЕГРЕСС: check_blocks 13/13; verify_v408: геном-паттерн юзера (zig_dir(zp)+is_morning_star+is_evening_star) → zigzag{mode:percent, deviation:2, showFibs:no} + 2 candlepatterns; rsi-стратегия → ОДИН rsi{period:14} с customLevels [30 зелёный пол, 70 красный потолок]; kitchen-sink (mom/uo()/cross_up(rsi,40)/between(cci,±100)/alligator/is_marubozu(0.8)/squeeze()/entropy(30)>0.9/coppock<0/zig_pct) → все 10 кирпичей с уровнями uo=50, rsi=40, cci=-100/+100, entropy=0.9, coppock=0; Load кладёт кирпичи на график, инстанс rsi несёт customLevels 30/70; rerun того же кода — слот один; v407-фикс Locks-API не тронут; 0 pageerror. -->
+    <!-- V407 TEMP LAYOUT AUTO-ON-RUN + LOCKS-API-DENY FIX (юзер: «Ну и где? Я врубил basic rsi стратегию, и никакого лэйаута не появилось. А после ивента, я запустил стратегию и получил === Chart Engine error report === … SecurityError: Failed to execute 'request' on 'LockManager': Access to the Locks API is denied in this context. at Object.acquire / at runParallelLab / at q.onclick»): ① ГЛАВНОЕ: ВРЕМЕННЫЙ ЛЭЙАУТ ТЕПЕРЬ ПОЯВЛЯЕТСЯ САМ — V406 требовал нажать кнопку 📐, юзер же ждал «в списке появляется лэйаут текущей стратегии запущенной»: КАЖДЫЙ УСПЕШНЫЙ ▶ Run редактора автоматически публикует temp-пресет из индикаторов СТРАТЕГИИ КОТОРАЯ ЗАПУЩЕНА (тот же buildTempLayoutFromStrategy: AST → кирпичи с @param-дефолтами, дедуп, MTF-скип; PresetManager.upsertTemp — единственный temp-слот, янтарный бейдж «temp» в Indicators › Presets, живёт до перезагрузки; имя = имя сохранения при точном совпадении кода ce_dsl_custom_v1, иначе первый //-комментарий, иначе «strategy»). Публикация ТОЛЬКО на успешном ране (после _saveLastRun), авто-путь молчит при parse-ошибке/ноль узнанных кирпичей/недоступном PresetManager (ран уже отчитался сам — авто-путь не нойзит), повторный ран ТОГО ЖЕ кода — no-op (никакого чурна списка и тост-шума: гард _tmpAutoLastCode — слот обновляется когда драфт/дефолты @param изменились); явная 📐 осталась как была (ручной ребилд с тостом) и синхронизирует гард. Тост авто-пути: «temp layout "Basic RSI": N indicators added (from run)». ② ОШИБКА LOCKMANAGER НА КАЖДОМ СТАРТЕ РАНА ПОЧИНЕНА — КОРЕНЬ: в V401-keepalive (anti-freeze Web Lock) acquire() оборачивал navigator.locks.request в try/catch, но контекст БЕЗ права на Locks API (сандбокс-iframe about:srcdoc — превью файла в чате; Permissions-Policy deny) НЕ БРОСАЕТ исключение синхронно — он РЕДЖЕКТИТ промис АСИНХРОННО: try/catch его не видит, необработанный rejection прилетал в глобальный error-report на КАЖДОМ ▶ Invent/Run («Access to the Locks API is denied in this context»). Фикс: к промису запроса прицеплен .catch (silent-глотает + чистит _release, чтобы release() не пытался отпускать несуществующий лок); синхронный throw тоже пойман отдельным try/catch внутри acquire. Keepalive — best-effort анти-фриз оптимизация: в denying-контекстах ран просто течёт без лока (анти-фриз там и не применим), сам ран НЕ БЛОКИРУЕТСЯ и отчётов об ошибках больше не порождает. ③ версия v407 (марки-модуль debug/exports). РЕГРЕСС: check_blocks 13/13; node-тесты маппера v406 не тронуты (те же 5 кирпичей на геном-стратегии); e2e verify_v407: ▶ Run «Basic RSI» → temp-пресет появился в списке сам (янтарный бейдж, имя из //-комментария), повторный ран — слот один и тот же (без дублей), смена кода → слот обновился, Load кладёт rsi на график, reload → temp исчез; locks.request-реджект (фейк-навигатор с denying-локами) глотается тихо — 0 unhandledrejection, ран стартует; 0 pageerror. -->
+    <!-- V406 TEMP LAYOUT FROM STRATEGY INDICATORS (юзер: «Сделай чтобы при дсл стратегии можно бвло не просто запустить, но и создать временный лэйаут из индикаторов, что используются в стратегии с тем параметрами. То есть в списке появляется лэйаут текущей стратегии запущенной, только пометь, что он временный. И назави его именем стратегии (а если она сохранена, то именем сохранения»): ① КНОПКА 📐 В ТУЛБАРЕ РЕДАКТОРА (после 🗑, до spacer/▶ Run) — парсит ТЕКУЩИЙ драфт движком (ENG.parseStrategy), гуляет по AST (type 'Call'), резолвит аргументы (Number / @param-дефолт из ast.params.defaultValue с раскруткой Identifier→параметр, UnaryOp±) и МАПИТ узнанные вызовы на кирпичи графика: MA-семейство sma/ema/wma/dema/tema/hma/vwma/linreg(+srcArg c/o/h/l/v/hl2/hlc3/ohlc4 → inputs.source, отличные от close), t3(period+vfactor), kalman(q,r→processNoise/measurementNoise), rsi/mfi/atr/adx/cci/roc/willr(dpo/chop/er/cmf/trix/rvi/aroon/vi→vortex)/rvol/donchian(length)/stc(cycle,fast,slow) → одноимённые/указанные кирпичи с period-параметрами, macd(fast,slow,signal), bb→bollinger(bandType:'stdev',bandPeriod,mult), kc→bollinger(bandType:'atr',…), stoch→stochastic(kPeriod,dPeriod,smooth), stoch_rsi→stochrsi(rsiPeriod,stochPeriod,kSmooth,dSmooth), supertrend(period,mult), chandelier(length,mult), psar(af,maxAf→afStart/afMax), без-аргументные obv/ao/ad→accumdist/pvt/vwap. НЕ узнанное (cross_*, паттерны, MTF-вызовы со строковым TF, uo/coppock/entropy…) считается skipped и честно считается в тосте. ② ВРЕМЕННЫЙ ПРЕСЕТ: PresetManager.upsertTemp(name, snapshot) — ОДИН temp-слот (создание заменяет предыдущий temp-пресет, активный индекс корректно сдвигается), снапшот {chv:2, panels:[], indicators:[cfg…]} — panelMode НЕ пишется (кирпичи разъезжаются по META-дефолтам: MA/банды/супертренд/дончайн/псар/vwap на главный, осцилляторы — отдельными панелями), panelOrder/panelRatios/overlays/mainCandles OMITТИТСЯ → лоад не трогает порядок панелей, ratios, рисунки и Main Candles (missing-key семантика _applySnapshot). Temp-пресет ЖИВЁТ ТОЛЬКО В ПАМЯТИ: _save() сериализует presets.filter(!temp) (никогда не попадает в localStorage chartEngine_presets_*), _load() стрипает temp-флаги defensively, exportToFile экспортирует живой график (не задет), reload = temp исчез — «временный» честно. ③ СПИСОК ПРЕСЕТОВ (Indicators-модалка): temp-строка несёт ЯНТАРНЫЙ бейдж «temp» перед именем + мету «N ind», кнопки ТОЛЬКО Load/Delete (Update/Rename сломали бы семантику «сгенерирован из стратегии»; обычные пресеты не задеты). ④ ИМЯ: сначала ТОЧНОЕ совпадение кода драфта с кодом записи ce_dsl_custom_v1 (global или coin-scoped) → имя сохранения; иначе первый //-комментарий (_stratName, как чип марок/Save-префилл); иначе «strategy». Тост: «temp layout "Имя": N indicators added[, M skipped]». ⑤ версия v406 (марки-модуль debug/exports). РЕГРЕСС: check_blocks 13/13; node-тест маппера на геном-стратегии юзера (vwma(c,43)+mfi(77)+mfi(18)+linreg(c,68)+bb(38,2.67) → ровно 5 кирпичей vwma{period:43,source:'close'}/mfi{period:77}/mfi{period:18}/linreg{period:68,source:'close'}/bollinger{bandType:'stdev',bandPeriod:38,mult:2.67}), дедуп повторов, MTF-скип, сохранить-имя-по-коду; e2e verify_v406: кнопка в тулбаре → Back в индикаторы → temp-пресет с бейджем в списке → Load → индикаторы на графике → reload → temp исчез, обычные пресеты живы; 0 pageerror. -->
     <!-- V404 APPLY-REGEX + SWEEP + STOP-PERSIST ROUND (юзер: «когда оптимизированную стратегию применяешь, пишется ошибка типа SyntaxError: Invalid regular expression: /(@params+f2_ps*=s*)([-w.]+)(s*[)/m: Unterminated character class. И не применяется. / Еще в ортимайзере надо писать с каких значений все меняется, параметры должны идти в инфе по порядку как объявлены, рядом с параметрами пиши в каких функциях они применяются. / Сделай, чтобы можно было оптимизировать подряд по каждой монете на всей истории: оптимизируешь бтс, затем эфир и далее по пикеру, каждый раз запоминаешь лучшие значения параметров. Появляется таблица монеты и лучших параметров, а также добавь в монету другую стат инфу как в окошке статистики: волатильность, стдев (среднее), промежуток времени исследования, пнл, дропдаун и тд. Для каждого возможно применить параметры в эдитор. Кнопка остановить исследование и экспортировать таблицу как csv. / Когда идет инвент, я нажимаю стоп — останавливается, ок. Перезагружаю страницу — и он продолжает инвентить сразу, даже если было остановлено вручную»): ① ПРИМЕНЕНИЕ ОПТИМИЗИРОВАННЫХ ПАРАМЕТРОВ ПОЧИНЕНО — КОРЕНЬ: new RegExp строился из СТРОКОВОГО литерала, где '\s'/'\w'/'\[' — НЕИЗВЕСТНЫЕ string-эскейпы: JS тихо роняет бэкслеш ('\\s' → 's', '\\[' → '['), и регекс собирался как /(@params+NAMEs*=s*)([-w.]+)(s*[)/m — НЕЗАКРЫТЫЙ символьный класс → SyntaxError на КАЖДОМ «✓ Apply to editor» (падал applyBestParams замыкания модалки; тот же паттерн-стринг на автономной странице честный — там он в regex-литерале). Фикс: все бэкслеши в строке удвоены ('\\\\s', '\\\\w', '\\\\['), имя параметра ДОПОЛНИТЕЛЬНО экранируется как regex-литерал (k.replace(/[.*+?^${}()|[\\]\\\\]/g, '\\\\$&') — прежний replace(/[$]/g,'\\\\$') был no-op: '\\\\$' в строке = '$', т.е. '$' заменялся на '$'). ② ИНФО ПО ПАРАМЕТРАМ В ОПТИМАЙЗЕРЕ: чипы «Best»-карточки теперь (а) в ПОРЯДКЕ ОБЪЯВЛЕНИЯ @param (скан драфта; чужие ключи — в конце), (б) несут ДИАПАЗОН поиска «[min…max ·step]» — «с каких значений все меняется», берётся из extractParameterSpace текущего драфта (та же логика, что у рана), (в) несут ГДЕ ПАРАМЕТР ПРИМЕНЯЕТСЯ: стек-сканер строк драфта сопоставляет каждый @param с ближайшей обрамляющей функцией (mfi(f1_p) → mfi) и правилом (entry/exit/exitFlip) → «mfi (entry)»; длинные списки сжимаются «+N». Сенситивити-строки не тронуты. ③ МУЛЬТИКОИН СВИП (Optimize-таб, под основной строкой): строка Coins (текст, «BTCUSDT, ETHUSDT, …»), Picker top N, Max bars (глубина истории, пагинация по 1000), «From picker» (ЗАПОЛНЯЕТ Coins из списка пикера: window._cpCachedCoins + те же cp.filters/cp.sort + display-market — компактный порт фильтр-цепочки _cycleSymbol; favorites/tags-фильтры применяются ТОЛЬКО когда сервисы доступны на window — _coinFavorites/_paprikaService там есть; ratio-деноминар скипается), ▶ Sweep / ■ Stop / ⬇ CSV. СВИП = для каждой монеты БИТ-В-БИТ тот же парс драфта + StrategyOptimizer (method/iterations/metric/population/topN — общие с одиночным раном), данные — ПРЯМОЙ REST-фetch Binance klines СВОБОДНЫМИ эндпоинтами (spot api.binance.com → perp fapi.binance.com фолбэк, пагинация назад до Max bars/40 запросов; TF = текущий графика; 2w агрегируется из 1w как в адаптере), «на всей истории» = все доступные бары до Max bars. НА МОНЕТУ СЧИТАЕТСЯ: bars, период from→to (UTC-даты), ГОДОВАЯ ВОЛАТИЛЬНОСТЬ (σ лог-доходностей × √(баров/год) × 100), СТДЕВ/СРЕДНЕЕ на бар (σ и mean лог-доходностей × 100) — та же стата-семантика, что у окошка статистики, + bestScore/PnL/WR/DD/trades оптимизатора. ТАБЛИЦА: # · монета · бары · период · vol ann · σ/bar · avg/bar · параметры (в порядке объявления) · PnL · WR · DD · trades · «→ Editor» (applyBestParams ЛУЧШИХ ПАРАМЕТРОВ ЭТОЙ МОНЕТЫ в драфт). Каждая монета пишется в ce_dsl_sweep_v1 СРАЗУ (перезагрузка страницы НЕ теряет таблицу — рестор + баннер), Stop работает и между монетами, и ВНУТРИ оптимизации монеты (job.cancelled → частичный результат тоже сохраняется, если успел найтись), CSV экспорт (BOM + CRLF, все колонки). Кнопки не пересекаются с одиночным раном: во время свипа ▶ Optimize тихо тостит, и наоборот. ④ СТОП ИНВЕНТА ПЕРЕЖИВАЕТ ПЕРЕЗАГРУЗКУ — КОРЕНЬ: Stop ставил только job.stopReq; чекпоинт на диске оставался 'running' ещё 4с (до watchdog-финализации), а pagehide-flush в этом окне писал 'running' СНОВА — перезагрузка в этом окне поднимала ран заново (auto-resume пускает только status==='running'). Фикс: клик Stop СРАЗУ флашит чекпоинт со статусом 'stopped' (force, мимо 3с-гейта) + RT.stopReq; _ckptObj коэрсит 'running'→'stopped' пока RT.stopReq (прогресс-тики и pagehide-flush больше не воскрешают ран), флаг сбрасывается на старте нового рана (parallel+single). ⑤ версия v404 (марки-модуль debug/exports). РЕГРЕСС: check_blocks 13/13; node-тест applyBestParams-регекса (ошибка воспроизводилась на старой строке — «Unterminated character class» — и не воспроизводится на новой; подстановка значения в @param f2_p = … [ …] точная), свип-фейки (fetch-мок): таблица/CSV/apply/stop/рестор, стоп-чекпоинт: клик Stop → localStorage немедленно 'stopped' → авто-resume на буте не срабатывает, далее verify_v403/402/401/400. -->
     <!-- V403 INVENT RESUME-PROGRESS + RT-ANCHORED STOP ROUND (юзер: «При восстановлении инвента показывается прогресс снова с нуля. При этом прошлые стратегии остаются. / И еще, стоп в инвенте не работает. Или почти не работает.»): ① ПРОГРЕСС С НУЛЯ ПРИ ВОССТАНОВЛЕНИИ — корень: авто-resume стартует движок с ОСТАВШИМСЯ бюджетом (maxEvals − сделано), движок честно шлёт evals/total/percent ВНУТРИ этого остатка → полоса, пилюля и текст «N / M evals» обнулялись, хотя борд держал прошлые находки (resumed-строки). Фикс — КУМУЛЯТИВНАЯ публикация: чекпоинт-офсеты (evals+found сделанного до краша) прибавляются к каждому тику; parallel — офсет в _labAggregate (_doneBefore/_resume.found уже лежали в job), single — офсет в onProgress-обёртке startSingleLab; percent считается от кумулятивных чисел; при НЕ-resume ранах офсеты 0 — поведение бит-в-бит прежнее. ② СЧЁТЧИК FOUND ПОСЛЕ RESUME НЕ ДУБЛИРУЕТСЯ — каждый шард восстанавливал ЧЕКПОИНТ-борд (до 24 строк) в свой лидерборд и слал found=leaderboard.length → агрегат Σ шардов завышал found в threads раз (8 шардов × 24 строки = до 192 «найдено»). Движок теперь шлёт resumed=число восстановленных строк (this._restoredCount, поле в progress-пейлоаде), агрегат и single-путь считают found = офсет-чекпоинта + Σ(max(0, found−resumed)) — прошлые стратегии считаются ровно один раз. ③ ELAPSED ТОЖЕ НЕ С НУЛЯ — чекпоинт теперь несёт t0 исходного рана (ck.t0 уже сохранялся, но resume-пейлоад его терял): RT.t0/pjob.t0 восстанавливаются из RS.t0 и в parallel, и в single → «elapsed 5m» и финальное «Lab finished in Xs» показывают время всей сессии. Финальная строка статуса — тоже кумулятивные evals (офсет + сумма шардов/движка). ④ СТОП НЕ РАБОТАЛ — КОРЕНЬ НАЙДЕН: состояние рана с V391 живёт на window.__dslLabRunV391 и ПЕРЕЖИВАЕТ переоткрытие модалки (RT.job — объект СТАРОГО замыкания), но stopParallelLab/_labFinalize работали с замыкание-локальным pjob: в ПЕРЕОТКРЫТОЙ модалке pjob===null при живом RT.job → «if (!pjob) return» молчаливо глотал клик Stop (первая сессия стоп работала — «почти не работает»). Фикс — RT-АНКЕР: _labFinalize(job0, stopped) резолвит job = job0 || RT.job || pjob, stopParallelLab резолвит job = RT.job || pjob; watchdog-таймаут и _labMaybeFinalize передают job явно; после стопа из переоткрытой модалки graceful-broadcast lab_stop + 4с-вотчдог + финализация с live-снапшотов шардов работают как в родной сессии; single-путь и так был RT-анкерный (RT.jobSingle.requestStop). ⑤ версия v403 (марки-модуль debug/exports). РЕГРЕСС: check_blocks 13/13; verify_v403 (кумулятивный прогресс-офсет parallel/single, found без дублей resumed, t0-восстановление, стоп из переоткрытого инстанса — broadcast+финализация при чужом pjob=null), далее verify_v402/401/400. -->
     <!-- V402 INVENT DATA-LOCK ROUND (юзер: «когда инвент идет, то при смене тикера или тф в инвенте тоже они меняются. По крайней мере сверху это пишет»): ① ЗАМОРОЗКА ШАПКИ — строка данных #dsl-srcinfo в шапке модалки читала ЖИВОЙ график на каждом открытии (boot-сайт + сайт после editor-рана), поэтому смена тикера/ТФ посреди рана выглядела как «инвент тоже перешёл на новый тикер». Реальность: оба пути рана держат СВОЙ снапшот (воркеры — structured clone при postMessage, single — приватные plain-объекты из getData()), поиск продолжает те же свечи — врала только шапка. Теперь шапку пишет __dslLabSyncSrcV402: ран жив → «SYM · TF · N bars · run» (символ/ТФ/бары заморожены в RT.symbol/RT.tf/RT.bars НА СТАРТЕ рана, title объясняет, что смена графика не влияет), ран кончился/idle → живой график как раньше; сайты: boot-модалки, после editor-рана (ранее писал поверх — теперь гард при живом ране), _syncFromRT (каждый тик прогресса — кэш-гвард на textContent/title, скрытая вкладка пропускается верхним hidden-guard). ② БОРД ИМЕНУЕТ СВОИ ДАННЫЕ: tblhead лайв-борда/лидерборда дописан «· SYM TF» — после смены тикера видно, к каким свечам относятся найденные стратегии (строка nowrap+ellipsis с V383 — лэйаут не прыгает). ③ RESUME-ГАРД ОТ СМЕШЕНИЯ ИНСТРУМЕНТОВ: в стартере рана, если снапшот ce_dsl_run_data_v1 недоступен (не записан/квота), раньше остаток бюджета+resumeBoard+seen накатывались на ЖИВОЙ график БЕЗ проверки ТФ — смена TF давала досмотр на ДРУГИХ свечах («свечи поменяли сами вольно», кросс-ТФ борд). Фолбэк на живые данные теперь только при совпадении И тикера, И ТФ чекпоинта (символ-чек был, ТФ-чека не было); иначе чекпоинт дропается (window.__dslLabResumeV399 = null) и стартует обычный полный ран — тихое смешение результатов разных инструментов/ТФ исключено. Снапшот-путь не тронут (resume на ТЕХ ЖЕ свечах при живом снапшоте работает независимо от текущего графика). ④ версия v402 (марки-модуль debug/exports). РЕГРЕСС: check_blocks 13/13; verify_v402 (пилюля/шапка: ран → шапка = данные рана + «· run», смена тикера не меняет шапку живого рана, done → живой график; tblhead содержит SYM TF; RT.bars заморожен; resume-drop при ТФ-мисматче без снапшота), далее verify_v400/401. -->
@@ -919,6 +924,11 @@
         .ind-dsl-pchip .pr { color: #8b949e; font-style: normal; font-size: 9px; }
         .ind-dsl-pchip .pf { color: #58a6ff; font-style: normal; font-size: 9px; }
 
+        /* V405: optimizer param trail — «с каких значений до каких оптимизировано» */
+        .ind-dsl-pchip .po { color: #8b949e; }
+        .ind-dsl-trail { margin-top: 5px; padding: 5px 8px 6px; background: rgba(88,166,255,.05); border: 1px dashed rgba(88,166,255,.3); border-radius: 6px; }
+        .ind-dsl-trailhead { font-size: 9px; color: #8b949e; text-transform: uppercase; letter-spacing: .4px; margin-bottom: 4px; }
+
         /* V404: multi-coin sweep table */
         .ind-dsl-tr .sw-coin { color: #e6edf3; font-weight: 700; width: 76px; flex-shrink: 0; overflow: hidden; text-overflow: ellipsis; }
         .ind-dsl-tr .sw-num { width: 46px; text-align: right; color: #adbac7; flex-shrink: 0; }
@@ -984,6 +994,8 @@
         .ind-dsl-exdel:hover { color: #f85149; background: rgba(248,81,73,.1); }
         .ind-dsl-exren { background: transparent; border: none; color: #8b949e; cursor: pointer; font-size: 10px; padding: 1px 4px; border-radius: 3px; flex-shrink: 0; }
         .ind-dsl-exren:hover { color: #58a6ff; background: rgba(88,166,255,.12); }
+        /* V405: coin badge on a strategy saved for the current symbol only */
+        .ind-dsl-excoin { flex-shrink: 0; font-size: 8.5px; font-weight: 700; color: #d29922; background: rgba(210,153,34,.14); border: 1px solid rgba(210,153,34,.45); border-radius: 3px; padding: 0 4px; line-height: 14px; font-family: ui-monospace, Menlo, monospace; }
         /* V385 save/rename dialog — a strategy name is now CHOSEN, not derived */
         .ind-dsl-namedlg { position: fixed; inset: 0; z-index: 100050; display: flex; align-items: center; justify-content: center; background: rgba(0,0,0,.55); }
         .ind-dsl-namedlg-box { background: #161b22; border: 1px solid #30363d; border-radius: 8px; padding: 14px 16px; width: 320px; max-width: 86vw; box-shadow: 0 16px 48px rgba(0,0,0,.6); }
@@ -992,6 +1004,11 @@
         .ind-dsl-namedlg-input { width: 100%; box-sizing: border-box; background: #0d1117; border: 1px solid #30363d; border-radius: 5px; color: #e6edf3; font-size: 12.5px; padding: 7px 9px; outline: none; margin: 10px 0 12px; }
         .ind-dsl-namedlg-input:focus { border-color: #58a6ff; }
         .ind-dsl-namedlg-input.bad { border-color: #f85149; }
+        /* V405: «сохранять стратегию для текущей монеты только» — scope checkbox */
+        .ind-dsl-namedlg-check { display: flex; align-items: center; gap: 7px; font-size: 11px; color: #adbac7; margin: -3px 0 12px; cursor: pointer; user-select: none; -webkit-user-select: none; }
+        .ind-dsl-namedlg-check input { accent-color: #58a6ff; margin: 0; flex-shrink: 0; }
+        .ind-dsl-namedlg-check .sym { color: #58a6ff; font-weight: 700; font-family: ui-monospace, Menlo, monospace; }
+        .ind-dsl-namedlg-check .hint { color: #6e7681; font-size: 9.5px; }
         .ind-dsl-namedlg-row { display: flex; justify-content: flex-end; gap: 8px; }
 
         /* hint */
@@ -1742,6 +1759,8 @@
         .ind-preset-item { display: flex; align-items: center; gap: 5px; padding: 3px 5px; border-radius: 4px; background: rgba(255,255,255,0.03); border: 1px solid transparent; }
         .ind-preset-item.active { background: rgba(76,130,255,0.14); border: 1px solid rgba(76,130,255,0.3); }
         .ind-preset-name { flex: 1; min-width: 0; font-size: 10.5px; color: #e6edf3; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        /* V406: amber "temp" tag on DSL-strategy-derived temp presets */
+        .ind-preset-temp-tag { display: inline-block; flex-shrink: 0; font-size: 8px; line-height: 1.6; padding: 0 4px; margin-right: 4px; border-radius: 3px; background: rgba(227,179,65,0.14); color: #e3b341; border: 1px solid rgba(227,179,65,0.35); text-transform: uppercase; letter-spacing: .4px; font-weight: 700; vertical-align: 1px; }
         .ind-preset-meta { font-size: 8.5px; color: #6e7681; flex-shrink: 0; }
         .ind-preset-actions { display: flex; gap: 2px; flex-shrink: 0; }
         .ind-preset-btn { background: rgba(255,255,255,0.05); border: none; color: #9da7b3; padding: 2px 6px; border-radius: 3px; cursor: pointer; font-size: 9.5px; font-family: inherit; line-height: 1.5; }
@@ -5615,6 +5634,44 @@ if (!Indicators.mfi) {
         if (!s.filled) return NaN;
         if (s.negMF === 0) return 100;
         return 100 - 100 / (1 + s.posMF / s.negMF);
+      },
+    };
+  };
+}
+
+// FIX V409-atr: Indicators.atr — the ATR spec in MA_SPECS (V44) declares
+//   seriesJsMultiSpec: (n) => Indicators.atr(n), but the function was NEVER
+//   defined → the first ATR render through GeneratedMABrick's reactive
+//   Derived path threw «Indicators.atr is not a function», the exception
+//   escaped to EngineRendering._frame, the WHOLE chart render aborted
+//   («Render error» toast, dirty flags cleared) and the freshly loaded
+//   temp layout (ATR + candle patterns + everything else) stayed invisible.
+//   The classic batch path (maFn) always worked — only the reactive path
+//   was broken, which is why the crash surfaced with presets/temp layouts
+//   (V406-V408) that create indicators through the manager-driven path.
+// Implementation: Wilder ATR for the derive() machinery. GeneratedMABrick
+//   calls derive(closeSeq, [highSeq, lowSeq, closeSeq], spec) → step
+//   receives arr = [high, low, close] per bar. Warmup parity with the
+//   maFn fallback: TR[0] is undefined (no previous close), line[p] =
+//   mean(TR[1..p]) appears at bar index p, Wilder smoothing after.
+if (!Indicators.atr) {
+  Indicators.atr = function(period) {
+    const p = Math.max(1, period | 0);
+    return {
+      init: () => ({ prevC: NaN, atr: NaN, sum: 0, cnt: 0 }),
+      step: (s, arr) => {
+        const h = arr[0], l = arr[1], c = arr[2];
+        if (!isFinite(h) || !isFinite(l) || !isFinite(c)) return s.atr;
+        // first bar: no previous close → no TR (matches maFn's tr[0]=NaN)
+        if (isNaN(s.prevC)) { s.prevC = c; return NaN; }
+        const pc = s.prevC;
+        const tr = Math.max(h - l, Math.abs(h - pc), Math.abs(l - pc));
+        s.prevC = c;
+        s.cnt++;
+        if (s.cnt < p) { s.sum += tr; return NaN; }
+        if (s.cnt === p) { s.sum += tr; s.atr = s.sum / p; return s.atr; }
+        s.atr += (tr - s.atr) / p;
+        return s.atr;
       },
     };
   };
@@ -27251,11 +27308,25 @@ function createMABrick(spec) {
                 this._derivedDataVersion = dataVersion;
 
                 if (!this._derivedSeq || this._derivedKey !== paramKey) {
-                    const indSpec = spec.seriesJsMultiSpec(n, this.params);
-                    if (indSpec) {
-                        const parents = volSeq ? [highSeq, lowSeq, closeSeq, volSeq] : [highSeq, lowSeq, closeSeq];
-                        this._derivedSeq = derive(closeSeq, parents, indSpec);
-                        this._derivedKey = paramKey;
+                    // V409-guard: a throwing seriesJs* spec (V408 shipped the
+                    //   case: ATR's spec called Indicators.atr which did not
+                    //   exist) must never escape into the render frame —
+                    //   EngineRendering._frame would abort the WHOLE chart
+                    //   render («Render error» toast, dirty flags cleared,
+                    //   freshly loaded layout invisible). Warn once per spec,
+                    //   drop the derived seq and let the classic batch maFn
+                    //   path below produce the line instead.
+                    try {
+                        const indSpec = spec.seriesJsMultiSpec(n, this.params);
+                        if (indSpec) {
+                            const parents = volSeq ? [highSeq, lowSeq, closeSeq, volSeq] : [highSeq, lowSeq, closeSeq];
+                            this._derivedSeq = derive(closeSeq, parents, indSpec);
+                            this._derivedKey = paramKey;
+                        }
+                    } catch (e) {
+                        if (!spec.__jsSpecFailedOnce) { spec.__jsSpecFailedOnce = true; try { console.warn('[GeneratedMABrick] ' + spec.type + ' seriesJsMultiSpec threw once — batch maFn fallback', e && e.message); } catch (_) {} }
+                        this._derivedSeq = null;
+                        this._derivedKey = null;
                     }
                 }
                 if (this._derivedSeq && this._derivedSeq.length >= count) {
@@ -27300,10 +27371,17 @@ function createMABrick(spec) {
 
                 // Create or reconfigure derive() Sequence
                 if (!this._derivedSeq || this._derivedKey !== paramKey) {
-                    const indSpec = spec.seriesJsSpec(n, this.params);
-                    if (indSpec) {
-                        this._derivedSeq = derive(closeSeq, [closeSeq], indSpec);
-                        this._derivedKey = paramKey;
+                    // V409-guard: same rationale as the multi-spec guard above.
+                    try {
+                        const indSpec = spec.seriesJsSpec(n, this.params);
+                        if (indSpec) {
+                            this._derivedSeq = derive(closeSeq, [closeSeq], indSpec);
+                            this._derivedKey = paramKey;
+                        }
+                    } catch (e) {
+                        if (!spec.__jsSpecFailedOnce) { spec.__jsSpecFailedOnce = true; try { console.warn('[GeneratedMABrick] ' + spec.type + ' seriesJsSpec threw once — batch maFn fallback', e && e.message); } catch (_) {} }
+                        this._derivedSeq = null;
+                        this._derivedKey = null;
                     }
                 }
 
@@ -28827,11 +28905,20 @@ function createOscillatorBrick(spec) {
                 this._derivedDataVersion = dataVersion;
 
                 if (!this._derivedSeq || this._derivedKey !== paramKey) {
-                    const indSpec = spec.seriesJsMultiSpec(this.params);
-                    if (indSpec) {
-                        const parents = volSeq ? [highSeq, lowSeq, closeSeq, volSeq] : [highSeq, lowSeq, closeSeq];
-                        this._derivedSeq = derive(closeSeq, parents, indSpec);
-                        this._derivedKey = paramKey;
+                    // V409-guard: a throwing seriesJs* spec must never kill the
+                    //   whole chart render — warn once, fall back to the batch
+                    //   compute path below (see GeneratedMABrick twin guard).
+                    try {
+                        const indSpec = spec.seriesJsMultiSpec(this.params);
+                        if (indSpec) {
+                            const parents = volSeq ? [highSeq, lowSeq, closeSeq, volSeq] : [highSeq, lowSeq, closeSeq];
+                            this._derivedSeq = derive(closeSeq, parents, indSpec);
+                            this._derivedKey = paramKey;
+                        }
+                    } catch (e) {
+                        if (!spec.__jsSpecFailedOnce) { spec.__jsSpecFailedOnce = true; try { console.warn('[GeneratedOscBrick] ' + spec.type + ' seriesJsMultiSpec threw once — batch fallback', e && e.message); } catch (_) {} }
+                        this._derivedSeq = null;
+                        this._derivedKey = null;
                     }
                 }
                 if (this._derivedSeq && this._derivedSeq.length >= count) {
@@ -28867,10 +28954,17 @@ function createOscillatorBrick(spec) {
                 this._derivedDataVersion = dataVersion;
 
                 if (!this._derivedSeq || this._derivedKey !== paramKey) {
-                    const indSpec = spec.seriesJsSpec(this.params);
-                    if (indSpec) {
-                        this._derivedSeq = derive(closeSeq, [closeSeq], indSpec);
-                        this._derivedKey = paramKey;
+                    // V409-guard: same rationale as the multi-spec guard above.
+                    try {
+                        const indSpec = spec.seriesJsSpec(this.params);
+                        if (indSpec) {
+                            this._derivedSeq = derive(closeSeq, [closeSeq], indSpec);
+                            this._derivedKey = paramKey;
+                        }
+                    } catch (e) {
+                        if (!spec.__jsSpecFailedOnce) { spec.__jsSpecFailedOnce = true; try { console.warn('[GeneratedOscBrick] ' + spec.type + ' seriesJsSpec threw once — batch fallback', e && e.message); } catch (_) {} }
+                        this._derivedSeq = null;
+                        this._derivedKey = null;
                     }
                 }
 
@@ -87452,7 +87546,9 @@ class PresetManager {
             if (!raw) return;
             const parsed = JSON.parse(raw);
             if (parsed && Array.isArray(parsed.presets)) {
-                this._presets = parsed.presets;
+                // V406: temp presets are memory-only by design — they must never
+                // come back from storage (defensive: old builds never wrote them).
+                this._presets = parsed.presets.filter(p => !p || !p.temp);
             }
             // Restore the swipe-enabled flag so it survives reloads
             if (parsed && typeof parsed.swipeEnabled === 'boolean') {
@@ -87471,7 +87567,9 @@ class PresetManager {
             // fallback) instead of raw localStorage.
             window._safeStorage.setItem(this._storageKey, JSON.stringify({
                 v: 1,
-                presets: this._presets,
+                // V406: temp presets (built from a DSL strategy) are session-only —
+                // they never hit localStorage; a reload drops them by design.
+                presets: this._presets.filter(p => !p || !p.temp),
                 swipeEnabled: this._swipeEnabled,
             }));
         } catch (e) {
@@ -87501,6 +87599,7 @@ class PresetManager {
             indicatorCount: p.snapshot?.indicators?.length || 0,
             panelCount: p.snapshot?.panels?.length || 0,
             isActive: idx === this._activeIdx,
+            temp: !!p.temp,   // V406: DSL-strategy-derived temp preset
         }));
     }
 
@@ -87532,6 +87631,44 @@ class PresetManager {
         this._activeIdx = this._presets.length - 1;
         this._save();
         if (this._onPresetChange) this._onPresetChange(preset, this._activeIdx);
+        return preset;
+    }
+
+    /**
+     * V406: create or replace THE single temporary preset — a chart layout
+     * derived from a DSL strategy's indicators («временный лэйаут стратегии»).
+     *
+     * Temp presets live in MEMORY only:
+     *   - _save() filters them out, so they never hit localStorage;
+     *   - a page reload simply drops them ("temporary" is honest);
+     *   - creating a new temp preset replaces the previous one — the slot
+     *     always reflects the LAST strategy a layout was built from.
+     * The chart itself is NOT touched here — the user applies the layout
+     * via the regular Load button in the indicators modal.
+     *
+     * @param {string} name — display name (strategy / save name)
+     * @param {object} snapshot — minimal preset snapshot ({chv:2, panels:[], indicators:[…]})…
+     * @returns {object} the created preset
+     */
+    upsertTemp(name, snapshot) {
+        // single temp slot: drop every previous temp entry, fixing up _activeIdx
+        for (let i = this._presets.length - 1; i >= 0; i--) {
+            if (this._presets[i].temp) {
+                this._presets.splice(i, 1);
+                if (this._activeIdx === i) this._activeIdx = -1;
+                else if (this._activeIdx > i) this._activeIdx--;
+            }
+        }
+        const preset = {
+            id: `preset-temp-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+            name: name || 'strategy',
+            createdAt: Date.now(),
+            temp: true,
+            snapshot,
+        };
+        this._presets.push(preset);
+        // deliberately NO _save() — temp presets are memory-only (V406)
+        if (this._onPresetChange) this._onPresetChange(preset, this._presets.length - 1);
         return preset;
     }
 
@@ -91275,14 +91412,27 @@ class ChartFactory {
                     itemsHtml = '<div class="ind-preset-empty">No presets yet. Configure indicators and click "Save".</div>';
                 } else {
                     for (const p of presets) {
+                        // V406: temp presets (built from a DSL strategy via the
+                        // Lab's 📐 button) carry an amber "temp" tag and only
+                        // Load/Delete actions — Update/Rename would break the
+                        // "generated from strategy" semantics. Regular presets
+                        // are untouched.
+                        const isTemp = !!p.temp;
+                        const nameHtml = isTemp
+                            ? '<span class="ind-preset-temp-tag" title="Temporary layout — built from the DSL strategy\'s indicators; lives until page reload">temp</span>' + esc(p.name)
+                            : esc(p.name);
+                        const metaHtml = isTemp
+                            ? (p.indicatorCount + ' ind')
+                            : (p.indicatorCount + ' ind · ' + p.panelCount + ' pnl');
                         itemsHtml +=
                             '<div class="ind-preset-item' + (p.isActive ? ' active' : '') + '" data-id="' + p.id + '">' +
-                                '<div class="ind-preset-name">' + esc(p.name) + '</div>' +
-                                '<div class="ind-preset-meta">' + p.indicatorCount + ' ind · ' + p.panelCount + ' pnl</div>' +
+                                '<div class="ind-preset-name">' + nameHtml + '</div>' +
+                                '<div class="ind-preset-meta">' + metaHtml + '</div>' +
                                 '<div class="ind-preset-actions">' +
                                     '<button class="ind-preset-btn preset-load" data-id="' + p.id + '">Load</button>' +
-                                    '<button class="ind-preset-btn preset-update" data-id="' + p.id + '">Update</button>' +
-                                    '<button class="ind-preset-btn preset-rename" data-id="' + p.id + '">Rename</button>' +
+                                    (isTemp ? '' :
+                                        '<button class="ind-preset-btn preset-update" data-id="' + p.id + '">Update</button>' +
+                                        '<button class="ind-preset-btn preset-rename" data-id="' + p.id + '">Rename</button>') +
                                     '<button class="ind-preset-btn danger preset-delete" data-id="' + p.id + '">Delete</button>' +
                                 '</div>' +
                             '</div>';
@@ -152804,7 +152954,7 @@ window.__dslMarksV375 = (function () {
         const cur = curSymTf();
         const a = state.active;
         return {
-            version: 'v404',
+            version: 'v409',
             mode: state.mode,
             cfg: state.cfg,
             stamp: cur.stamp,
@@ -152826,7 +152976,7 @@ window.__dslMarksV375 = (function () {
     }
 
     return {
-        version: 'v404',
+        version: 'v409',
         setResult, clear, removeMarks: clear, clearIfOwnedBy, getActive,
         hasResult, isEnabled, setEnabled, getMode, setMode, renderOverlay,
         getConfig, setConfig,                   // V397: rich appearance settings
@@ -152973,6 +153123,9 @@ window.__dslTabsV376 = (function () {
                 '<div class="ind-dsl-progbar"><span id="dsl-opt-progfill"></span></div>' +
                 '<div class="ind-dsl-progtext" id="dsl-opt-progtext"></div>' +
             '</div>' +
+            // V405: live param trail — «когда оптимайз идет, писать с каких
+            // параметров до каких оптимизировано» (start value → best so far)
+            '<div class="ind-dsl-trail" id="dsl-opt-trail" style="display:none"></div>' +
             '<div class="ind-dsl-progwrap" id="dsl-sweep-progwrap" style="display:none">' +
                 '<div class="ind-dsl-progbar"><span id="dsl-sweep-progfill"></span></div>' +
                 '<div class="ind-dsl-progtext" id="dsl-sweep-progtext"></div>' +
@@ -153071,7 +153224,13 @@ window.__dslTabsV376 = (function () {
                 '<div class="ind-dsl-bestparams">' +
                     keys.map((k) => {
                         const spec = space && space[k];
-                        let chip = escH(k) + ' = <b>' + escH(bp[k]) + '</b>';
+                        // V405: the START value rides the chip — «прошлые
+                        // значения кроме текущих» (start = the @param
+                        // default the run began from; hidden when equal).
+                        const d0 = spec ? spec.default : undefined;
+                        let chip = escH(k) + ' = ';
+                        if (d0 !== undefined && String(d0) !== String(bp[k])) chip += '<span class="po" title="start value">' + escH(_fmtNum(d0)) + '</span> → ';
+                        chip += '<b>' + escH(bp[k]) + '</b>';
                         if (spec) chip += ' <span class="pr" title="search range: ' + escH(_fmtNum(spec.min)) + ' … ' + escH(_fmtNum(spec.max)) + ' step ' + escH(_fmtNum(spec.step)) + '">[' + escH(_fmtNum(spec.min)) + '…' + escH(_fmtNum(spec.max)) + ' ·' + escH(_fmtNum(spec.step)) + ']</span>';
                         const us = usage ? _usageStr(usage[k]) : '';
                         if (us) chip += ' <span class="pf">' + escH(us) + '</span>';
@@ -153137,6 +153296,33 @@ window.__dslTabsV376 = (function () {
                 return;
             }
             const ohlcv = data.ohlcv;
+            // V405: «с каких параметров до каких оптимизировано» — freeze the
+            // START values (the @param defaults in the editor) and render
+            // them live next to the current best while the optimizer runs.
+            const _declOrder = _paramDeclOrder(ctx.getDraft());
+            const startVals = {};
+            _declOrder.forEach((k) => { if (space[k] && isFinite(space[k].default)) startVals[k] = space[k].default; });
+            Object.keys(space).forEach((k) => { if (!(k in startVals) && isFinite(space[k].default)) startVals[k] = space[k].default; });
+            const trailEl = q('#dsl-opt-trail');
+            const renderTrail = (bestParams, bestScore) => {
+                const keys = Object.keys(startVals);
+                Object.keys(bestParams || {}).forEach((k) => { if (!(k in startVals)) keys.push(k); });
+                let h = '<div class="ind-dsl-trailhead">params · start → best' + (isFinite(bestScore) ? ' · score ' + fmtN2(bestScore) : '') + '</div>' +
+                    '<div class="ind-dsl-bestparams">';
+                h += keys.map((k) => {
+                    const has0 = k in startVals;
+                    const s0 = startVals[k];
+                    const b0 = (bestParams && bestParams[k] !== undefined) ? bestParams[k] : undefined;
+                    let inner;
+                    if (b0 === undefined || !has0 || String(b0) === String(s0)) inner = '<b>' + escH(_fmtNum(b0 !== undefined ? b0 : s0)) + '</b>';
+                    else inner = '<span class="po" title="start value">' + escH(_fmtNum(s0)) + '</span> → <b title="best so far">' + escH(_fmtNum(b0)) + '</b>';
+                    return '<span class="ind-dsl-pchip">' + escH(k) + ' = ' + inner + '</span>';
+                }).join(' ');
+                h += '</div>';
+                trailEl.innerHTML = h;
+                trailEl.style.display = '';
+            };
+            renderTrail(null, NaN);
             const runnerOpts = Object.assign({}, getOpts(), { params: getParamOverrides() });
             job = new ENG.StrategyOptimizer(ast, ohlcv, {
                 method: cfg.method, iterations: cfg.iterations, metric: cfg.metric,
@@ -153148,6 +153334,8 @@ window.__dslTabsV376 = (function () {
                     q('#dsl-opt-progfill').style.width = Math.max(2, Math.min(100, p.percent || 0)) + '%';
                     q('#dsl-opt-progtext').textContent =
                         (p.current | 0) + ' / ' + (p.total | 0) + ' evals · best ' + fmtN2(p.bestScore);
+                    // V405: live «start → best» param trail
+                    try { renderTrail(p.bestParams, p.bestScore); } catch (_) {}
                 },
             });
             q('#dsl-opt-run').style.display = 'none';
@@ -153159,6 +153347,7 @@ window.__dslTabsV376 = (function () {
                 const res = await job.optimize();
                 if (!res) throw new Error('optimizer stopped');
                 renderResults(res);
+                try { trailEl.style.display = 'none'; } catch (_) {}   // V405: the Best card now carries start → best
                 _jobCkptSave('opt', 'done', cfg, res);   // V399-resume
                 q('#dsl-opt-progtext').textContent = 'done in ' + ((Date.now() - t0) / 1000).toFixed(1) + 's · ' + res.iterations + ' evals' +
                     (res.gridInfo ? ' · lattice ' + res.gridInfo.total + (res.gridInfo.sampled ? ' (sampled ' + res.gridInfo.planned + ')' : '') : '');
@@ -153184,15 +153373,15 @@ window.__dslTabsV376 = (function () {
         // (ce_dsl_sweep_v1) — a reload never loses the table; Stop works
         // between coins AND inside the optimizer (job.cancelled → the partial
         // result is still recorded if the budget had enough evals).
-        let swJob = null, swRunning = false, swStop = false, swRows = [], swOrder = [];
+        let swJob = null, swRunning = false, swStop = false, swRows = [], swOrder = [], swStartVals = {};
         const swQ = (s) => page.querySelector(s);
 
         function _swLsGet(key, def) { try { const v = localStorage.getItem(key); return v ? JSON.parse(v) : def; } catch (_) { return def; } }
         function _swPersist(status) {
             try {
-                const rec = { v: 404, status, savedAt: Date.now(),
+                const rec = { v: 405, status, savedAt: Date.now(),
                     cfg: { coins: String(swQ('#dsl-sweep-coins').value || ''), maxBars: Number(swQ('#dsl-sweep-bars').value) || 5000 },
-                    order: swOrder, rows: swRows.slice(0, 60) };
+                    order: swOrder, startVals: swStartVals, rows: swRows.slice(0, 60) };
                 const s = JSON.stringify(rec);
                 if (s.length > 900000) return;   // stay far below the quota
                 const ss = window._safeStorage;
@@ -153412,8 +153601,14 @@ window.__dslTabsV376 = (function () {
             let h = '<div class="ind-dsl-tblhead" style="margin-top:6px">Multi-coin sweep — ' + swRows.length + ' coins · best params per coin</div>' +
                 '<div class="ind-dsl-table">' +
                 '<div class="ind-dsl-tr th"><span>#</span><span class="sw-coin">coin</span><span class="sw-num">bars</span><span class="sw-period">period</span><span class="sw-num">vol ann</span><span class="sw-num">σ/bar</span><span class="sw-num">avg/bar</span><span>params</span><span class="sw-num">pnl</span><span class="sw-num">wr</span><span class="sw-num">dd</span><span class="sw-num">tr</span><span class="sw-btn"></span></div>';
+            // V405: params show the START value → the coin's best
+            // («с каких параметров до каких оптимизировано» per coin)
+            const _pv = (k, best) => {
+                const s0 = (swStartVals && swStartVals[k] !== undefined) ? swStartVals[k] : null;
+                return (s0 !== null && String(s0) !== String(best)) ? (k + ':' + s0 + '→' + best) : (k + '=' + best);
+            };
             swRows.forEach((r, i) => {
-                const ps = r.bestParams ? swOrder.filter((k) => k in r.bestParams).map((k) => k + '=' + r.bestParams[k]).join(' ') : '';
+                const ps = r.bestParams ? swOrder.filter((k) => k in r.bestParams).map((k) => _pv(k, r.bestParams[k])).join(' ') : '';
                 const stt = r.stats || {};
                 h += '<div class="ind-dsl-tr"><span>' + (i + 1) + '</span>' +
                     '<span class="sw-coin" title="' + escH(r.name || r.symbol) + '">' + escH(r.symbol) + '</span>' +
@@ -153447,14 +153642,16 @@ window.__dslTabsV376 = (function () {
             const cell = (v) => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
             const n3 = (v) => (v != null && isFinite(v) ? Math.round(v * 100) / 100 : '');
             const stv = (r, k) => (r.stats && r.stats[k] != null ? r.stats[k] : '');
-            const lines = [['symbol', 'name', 'bars', 'from', 'to', 'volatility_ann_pct', 'stdev_bar_pct', 'avg_bar_pct', 'metric', 'best_score', 'pnl_pct', 'winrate_pct', 'max_dd_pct', 'trades', 'evals', 'params_in_decl_order', 'error'].join(',')];
+            const lines = [['symbol', 'name', 'bars', 'from', 'to', 'volatility_ann_pct', 'stdev_bar_pct', 'avg_bar_pct', 'metric', 'best_score', 'pnl_pct', 'winrate_pct', 'max_dd_pct', 'trades', 'evals', 'params_in_decl_order', 'params_start_vals', 'error'].join(',')];
             for (const r of swRows) {
                 const params = r.bestParams ? swOrder.filter((k) => k in r.bestParams).map((k) => k + '=' + r.bestParams[k]).join('; ') : '';
+                // V405: the start values the optimization began from (same draft for every coin)
+                const paramsStart = (r.bestParams && swStartVals) ? swOrder.filter((k) => k in r.bestParams && swStartVals[k] !== undefined).map((k) => k + '=' + swStartVals[k]).join('; ') : '';
                 lines.push([r.symbol, r.name || '', r.bars || '', r.from || '', r.to || '',
                     n3(r.volAnn), n3(r.stdev), n3(r.avg),
                     r.metric || '', n3(r.bestScore),
                     n3(stv(r, 'totalPnl')), n3(stv(r, 'winRate')), n3(stv(r, 'maxDrawdown')), stv(r, 'totalTrades'),
-                    r.evals || '', params, r.error || ''].map(cell).join(','));
+                    r.evals || '', params, paramsStart, r.error || ''].map(cell).join(','));
             }
             try {
                 const blob = new Blob(['\ufeff' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
@@ -153525,7 +153722,12 @@ window.__dslTabsV376 = (function () {
             const tf = String((data0 && data0.tf) || '4h');
             const maxBars = Math.max(200, Math.min(30000, Number(swQ('#dsl-sweep-bars').value) || 5000));
             swOrder = _paramDeclOrder(getDraft());
+            // V405: freeze the START values (the @param defaults) — every
+            // table row shows «start → best» against the same baseline
+            swStartVals = {};
+            swOrder.forEach((k) => { if (space[k] && isFinite(space[k].default)) swStartVals[k] = space[k].default; });
             swRows = []; swStop = false; swRunning = true;
+            try { swQ('#dsl-opt-trail').style.display = 'none'; } catch (_) {}   // V405: the trail belongs to the single run
             _swSetButtons(true);
             try { swQ('#dsl-sweep-stop').disabled = false; } catch (_) {}
             _swRenderTable();
@@ -153586,6 +153788,15 @@ window.__dslTabsV376 = (function () {
             try {
                 swOrder = Array.isArray(_rcSw.order) ? _rcSw.order : [];
                 swRows = _rcSw.rows.filter((r) => r && r.symbol);
+                // V405: start values ride the record; a pre-V405 record (or a
+                // missing field) falls back to the current draft's @param defaults
+                swStartVals = (_rcSw.startVals && typeof _rcSw.startVals === 'object' && Object.keys(_rcSw.startVals).length) ? _rcSw.startVals : {};
+                if (!Object.keys(swStartVals).length) {
+                    try {
+                        const sp2 = ENG.extractParameterSpace(ENG.parseStrategy(getDraft()));
+                        swOrder.forEach((k) => { if (sp2[k] && isFinite(sp2[k].default)) swStartVals[k] = sp2[k].default; });
+                    } catch (_) { swStartVals = {}; }
+                }
                 _swRenderTable();
                 _jobCkptBanner(swQ('#dsl-sweep-out'), 'Recovered sweep table from the previous session (' + new Date(_rcSw.savedAt).toLocaleString() + (_rcSw.status === 'stopped' ? ' · stopped' : '') + ')');
             } catch (_) {}
@@ -155021,7 +155232,23 @@ window.__dslLabKeepaliveV401 = {
             if (typeof navigator === 'undefined' || !navigator.locks || !navigator.locks.request) return;
             let rel = null;
             const held = new Promise((res) => { rel = res; });
-            navigator.locks.request('ce-lab-run-keepalive', { mode: 'shared' }, () => held);
+            let req = null;
+            try {
+                req = navigator.locks.request('ce-lab-run-keepalive', { mode: 'shared' }, () => held);
+            } catch (_) { return; }   // denied synchronously — no keepalive in this context
+            // V407: a context WITHOUT the Locks API permission (sandboxed
+            // iframe / about:srcdoc / Permissions-Policy deny) REJECTS the
+            // request promise ASYNCHRONOUSLY — the try/catch around the call
+            // never sees it, and the unhandled rejection popped the app's
+            // error report on every run start («Access to the Locks API is
+            // denied in this context»). Swallow it here: the keepalive is a
+            // best-effort anti-freeze optimization — the run itself must
+            // proceed normally without the lock.
+            if (req && typeof req.catch === 'function') {
+                req.catch(() => {
+                    try { if (this._release === rel) this._release = null; } catch (_) {}
+                });
+            }
             this._release = rel;
         } catch (_) {}
     },
@@ -155422,6 +155649,9 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
                             '<button class="ind-dsl-btn" type="button" id="dsl-validate" title="Parse + static validation (unknown functions / modifiers)">🔍</button>' +
                             '<button class="ind-dsl-btn" type="button" id="dsl-savecustom" title="Save the current draft to your Custom examples (you pick the name)">💾</button>' +
                             '<button class="ind-dsl-btn" type="button" id="dsl-clear" title="Clear the editor">🗑</button>' +
+                            /* V406: temp layout from the strategy's indicators — a
+                               preset in the Indicators › Presets list, marked as temp. */
+                            '<button class="ind-dsl-btn" type="button" id="dsl-tmplayout" title="Create a temporary chart layout (preset) from the indicators this strategy uses — with the same parameters. It appears in Indicators › Presets marked as temp and lives until page reload; press Load there to put it on the chart. A layout is also built automatically on every ▶ Run">📐</button>' +
                             '<span class="ind-dsl-spacer"></span>' +
                             '<button class="ind-dsl-btn run" type="button" id="dsl-run" title="Parse + backtest on the current chart data (Ctrl+Enter)">▶ Run</button>' +
                         '</div>' +
@@ -155606,14 +155836,25 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
         let h = '<input type="text" class="ind-dsl-exsearch" id="dsl-exsearch" placeholder="search…" value="' + escH(filter || '') + '" />';
         const f = (filter || '').trim().toLowerCase();
         const match = (s) => !f || String(s || '').toLowerCase().includes(f);
-        // custom group
-        const cl = customList().filter((c) => match(c.name) || match(c.code));
+        // V405: coin-scoped Custom entries are visible ONLY on their symbol
+        // («для текущей монеты только»); cl carries the FULL-list index so
+        // search/scope filtering never shifts what click/rename/delete
+        // address (previously a filter mismatched the indices).
+        let curSym = '';
+        try { const d0 = getData(); if (d0 && d0.symbol) curSym = String(d0.symbol).toUpperCase(); } catch (_) {}
+        const cl = [];
+        customList().forEach((c, idx) => {
+            if (c.coin && String(c.coin).toUpperCase() !== curSym) return;
+            if (!(match(c.name) || match(c.code))) return;
+            cl.push({ c, idx });
+        });
         if (cl.length) {
             h += '<div class="ind-dsl-exgroup">Custom (' + cl.length + ')</div>';
-            cl.forEach((c, i) => {
-                h += '<div class="ind-dsl-exitem" data-custom="' + i + '"><span class="ind-dsl-exname">' + escH(c.name) + '</span>' +
-                    '<button class="ind-dsl-exren" data-ren="' + i + '" title="rename">✎</button>' +
-                    '<button class="ind-dsl-exdel" data-del="' + i + '" title="delete">✕</button></div>';
+            cl.forEach(({ c, idx }) => {
+                h += '<div class="ind-dsl-exitem" data-custom="' + idx + '"><span class="ind-dsl-exname">' + escH(c.name) + '</span>' +
+                    (c.coin ? '<span class="ind-dsl-excoin" title="saved only for ' + escH(c.coin) + '">' + escH(c.coin) + '</span>' : '') +
+                    '<button class="ind-dsl-exren" data-ren="' + idx + '" title="rename">✎</button>' +
+                    '<button class="ind-dsl-exdel" data-del="' + idx + '" title="delete">✕</button></div>';
             });
         }
         if (ENG && ENG.getExampleGroups) {
@@ -155699,7 +155940,11 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
     // тост. window.prompt сознательно не используется (в части webview он
     // запрещён, и в него нельзя показать подсказку «will update existing»).
     let _closeNameDlg = null;
-    function openNameDialog(title, initial, hint, onOk) {
+    // V405: optional opts.check renders a «Only for <sym>» scope checkbox —
+    // «добавь возможность сохранять стратегию для текущей монеты только».
+    // onOk receives (finalName, checked); callers without opts keep the old
+    // two-argument onOk(name) contract (rename passes no opts).
+    function openNameDialog(title, initial, hint, onOk, opts) {
         if (typeof _closeNameDlg === 'function') { try { _closeNameDlg(); } catch (_) {} }
         const prev = backdrop.querySelector('.ind-dsl-namedlg');
         if (prev) prev.remove();
@@ -155710,6 +155955,7 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
                 '<div class="ind-dsl-namedlg-title">' + escH(title || 'Name') + '</div>' +
                 (hint ? '<div class="ind-dsl-namedlg-hint">' + escH(hint) + '</div>' : '') +
                 '<input type="text" class="ind-dsl-namedlg-input" maxlength="60" placeholder="strategy name" value="' + escH(initial || '') + '" />' +
+                (opts && opts.check ? '<label class="ind-dsl-namedlg-check"><input type="checkbox" class="ind-dsl-namedlg-ck" /> Only for <span class="sym">' + escH(opts.check.sym) + '</span>' + (opts.check.hint ? ' <span class="hint">' + escH(opts.check.hint) + '</span>' : '') + '</label>' : '') +
                 '<div class="ind-dsl-namedlg-row">' +
                     '<button type="button" class="ind-dsl-btn" data-act="cancel">Cancel</button>' +
                     '<button type="button" class="ind-dsl-btn run" data-act="ok">💾 Save</button>' +
@@ -155717,6 +155963,7 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
             '</div>';
         backdrop.appendChild(dlg);
         const input = dlg.querySelector('.ind-dsl-namedlg-input');
+        const ckEl = dlg.querySelector('.ind-dsl-namedlg-ck');
         let closed = false;
         const done = () => {
             if (closed) return;
@@ -155738,8 +155985,9 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
         const commit = () => {
             const name = String(input.value || '').trim();
             if (!name) { input.classList.add('bad'); try { input.focus(); } catch (_) {} return; }
+            const ck = ckEl ? !!ckEl.checked : false;
             done();
-            try { onOk(name); } catch (e) { toast('save failed: ' + ((e && e.message) || e)); }
+            try { onOk(name, ck); } catch (e) { toast('save failed: ' + ((e && e.message) || e)); }
         };
         dlg.querySelector('[data-act="ok"]').addEventListener('click', commit);
         dlg.querySelector('[data-act="cancel"]').addEventListener('click', done);
@@ -155757,20 +156005,30 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
         if (m) name = m[1].trim();
         name = name || ('custom ' + new Date().toISOString().slice(5, 16).replace('T', ' '));
         if (name.length > 60) name = name.slice(0, 60);
-        openNameDialog('Save strategy', name, '', (finalName) => {
+        // V405: «сохранять стратегию для текущей монеты только» — the dialog
+        // offers a per-symbol scope; a coin-scoped entry is stored with a
+        // coin tag and is shown in the Examples menu ONLY on that symbol.
+        let curSym = '';
+        try { const d0 = getData(); if (d0 && d0.symbol) curSym = String(d0.symbol).toUpperCase(); } catch (_) {}
+        openNameDialog('Save strategy', name, '', (finalName, coinOnly) => {
+            const coin = (coinOnly && curSym) ? curSym : '';
             const low = finalName.toLowerCase();
-            const existing = customList().find((c) => String(c.name || '').toLowerCase() === low);
+            // scope-aware match: a global and a coin-scoped entry may share a name
+            const existing = customList().find((c) => String(c.name || '').toLowerCase() === low && (c.coin || '') === coin);
             if (existing) {
                 existing.name = finalName;
                 existing.code = txt;
                 existing.at = Date.now();
+                if (coin) existing.coin = coin; else delete existing.coin;
             } else {
-                custom.unshift({ name: finalName, code: txt, at: Date.now() });
+                const rec = { name: finalName, code: txt, at: Date.now() };
+                if (coin) rec.coin = coin;
+                custom.unshift(rec);
             }
             const ok = saveCustomList();
-            toast((existing ? 'updated Custom example: ' : 'saved to Custom examples: ') + finalName +
+            toast((existing ? 'updated Custom example' : 'saved to Custom examples') + (coin ? ' (' + coin + ' only)' : '') + ': ' + finalName +
                 (ok ? '' : ' — STORAGE FULL, kept in this session only'));
-        });
+        }, curSym ? { check: { sym: curSym, hint: '(hidden on other symbols)' } } : null);
     };
     // V378: clear the editor (юзер: «нужна кнопка очистить этот текстбокс»)
     // V381: confirm first — an accidental tap wiped the whole strategy code.
@@ -155783,6 +156041,529 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
         codeEl.focus();
         toast('editor cleared');
     };
+
+    // ═══════════════ V406: TEMP LAYOUT FROM STRATEGY INDICATORS ═══════════════
+    // «не просто запустить, но и создать временный лэйаут из индикаторов, что
+    // используются в стратегии с тем параметрами» — parse the current draft,
+    // walk the AST for indicator calls, resolve @param defaults and map the
+    // recognized ones onto the chart's bricks; register the result as THE
+    // single temp preset (PresetManager.upsertTemp — memory-only, amber
+    // «temp» tag in the Indicators › Presets list). The chart itself is NOT
+    // touched here — the user applies the layout via the regular Load button.
+
+    // DSL source argument → chart brick inputs.source (only values ≠ 'close'
+    // are written into the cfg; the constructor defaults to close).
+    const _TMAP_SRC = {
+        c: 'close', close: 'close', o: 'open', open: 'open',
+        h: 'high', high: 'high', l: 'low', low: 'low',
+        v: 'volume', vol: 'volume', volume: 'volume',
+        hl2: 'hl2', hlc3: 'hlc3', ohlc4: 'ohlc4',
+    };
+    // V408: candlestick-pattern primitives — is_*() calls AND bare
+    // identifiers (is_hammer without parentheses is valid DSL) — all map to
+    // the candlepatterns brick's pattern select.
+    const _TMAP_PATTERNS = new Set([
+        'is_hammer', 'is_shooting_star', 'is_engulfing_bull', 'is_engulfing_bear',
+        'is_piercing', 'is_dark_cloud', 'is_morning_star', 'is_evening_star',
+        'is_three_white_soldiers', 'is_three_black_crows', 'is_bullish_harami',
+        'is_bearish_harami', 'is_tweezer_top', 'is_tweezer_bottom', 'is_doji',
+        'is_marubozu', 'is_inside_bar', 'is_outside_bar',
+    ]);
+    // bare identifiers that are signals without parens (patterns + trend +
+    // squeeze; vwap/obv are series aliases). gap_up/is_volatile/is_quiet are
+    // bare-able too but have no brick → counted as skipped.
+    const _TMAP_BARE = new Set([
+        ..._TMAP_PATTERNS,
+        'uptrend', 'downtrend', 'sideways', 'higher_high', 'lower_low', 'squeeze',
+        'vwap', 'obv',
+        'gap_up', 'gap_down', 'is_volatile', 'is_quiet',
+    ]);
+    // known engine primitives with NO chart brick — counted as skipped
+    // honestly (the toast lists them); pure logic helpers (cross_*, abs, if…)
+    // are NOT indicators and stay silent (their comparisons still yield levels).
+    const _TMAP_SKIP_NAMED = new Set([
+        'tr', 'gap_up', 'gap_down', 'is_volatile', 'is_quiet', 'bars_since',
+    ]);
+    // bullish/bearish_divergence(oscCall, lookback) — osc call → the
+    // divergence brick's osc select (its 10 supported oscillators)
+    const _TMAP_DIV_OSC = {
+        rsi: 'rsi', mfi: 'mfi', tsi: 'tsi', stoch: 'stoch', wavetrend: 'wt',
+        sqzmom: 'sqzmom', roc: 'roc', cci: 'cci', willr: 'willr', coppock: 'coppock',
+    };
+    // DSL call → chart brick mapping. srcArg = index of the source argument
+    // (MA family); args = { dslArgIndex: [brickParam, kind] } where kind
+    // 'p' = period-like (positive integer) and 'n' = number as-is; fix = hard
+    // cfg values; norm = ENGINE-default params filled in for omitted args —
+    // value parity by construction (er() in the strategy means er(20), the
+    // engine default — NOT the brick's own default 10) AND stable dedup keys
+    // so name-variants of one brick (rsi() vs rsi(14), zig_dir(2) vs
+    // zig_pct(2)) collapse into a single cfg. Signatures follow the engine's
+    // evaluateCallDispatch switch.
+    const _TMAP_BRICKS = {
+        // — MA family (overlay, source arg) —
+        sma:        { type: 'sma',        srcArg: 0, args: { 1: ['period', 'p'] }, norm: { period: 20 } },
+        ema:        { type: 'ema',        srcArg: 0, args: { 1: ['period', 'p'] }, norm: { period: 20 } },
+        wma:        { type: 'wma',        srcArg: 0, args: { 1: ['period', 'p'] }, norm: { period: 20 } },
+        dema:       { type: 'dema',       srcArg: 0, args: { 1: ['period', 'p'] }, norm: { period: 20 } },
+        tema:       { type: 'tema',       srcArg: 0, args: { 1: ['period', 'p'] }, norm: { period: 20 } },
+        hma:        { type: 'hma',        srcArg: 0, args: { 1: ['period', 'p'] }, norm: { period: 21 } },
+        vwma:       { type: 'vwma',       srcArg: 0, args: { 1: ['period', 'p'] }, norm: { period: 20 } },
+        linreg:     { type: 'linreg',     srcArg: 0, args: { 1: ['period', 'p'] }, norm: { period: 20 } },
+        alma:       { type: 'alma',       srcArg: 0, args: { 1: ['period', 'p'] }, norm: { period: 21 } },
+        t3:         { type: 't3',         srcArg: 0, args: { 1: ['period', 'p'], 2: ['vfactor', 'n'] }, norm: { period: 9 } },
+        kama:       { type: 'kama',       srcArg: 0, args: { 1: ['period', 'p'], 2: ['fast', 'p'], 3: ['slow', 'p'] }, norm: { period: 10, fast: 2, slow: 30 } },
+        zlema:      { type: 'zlema',      srcArg: 0, args: { 1: ['length', 'p'] }, norm: { length: 21 } },
+        median:     { type: 'median',     srcArg: 0, args: { 1: ['length', 'p'] }, norm: { length: 10 } },
+        vwlr:       { type: 'vwlr',       srcArg: 0, args: { 1: ['length', 'p'] }, norm: { length: 20 } },
+        vwls:       { type: 'vwlr',       srcArg: 0, args: { 1: ['length', 'p'] }, norm: { length: 20 } },
+        avwap:      { type: 'avwap',      strArg0: 'anchor', norm: { anchor: 'w' } },
+        kalman:     { type: 'kalman',     args: { 0: ['processNoise', 'n'], 1: ['measurementNoise', 'n'] } },
+        alligator:  { type: 'alligator',  args: { 0: ['lips', 'p'], 1: ['teeth', 'p'], 2: ['jaw', 'p'] }, norm: { lips: 5, teeth: 8, jaw: 13 } },
+        ichimoku:   { type: 'ichimoku',   args: { 0: ['conv', 'p'], 1: ['base', 'p'], 2: ['spanB', 'p'] }, norm: { conv: 9, base: 26, spanB: 52 } },
+        // — oscillators (separate panels; threshold levels may attach) —
+        rsi:        { type: 'rsi',        args: { 0: ['period', 'p'] }, norm: { period: 14 } },
+        mfi:        { type: 'mfi',        args: { 0: ['period', 'p'] }, norm: { period: 14 } },
+        atr:        { type: 'atr',        args: { 0: ['period', 'p'] }, norm: { period: 14 } },
+        adx:        { type: 'adx',        args: { 0: ['period', 'p'] }, norm: { period: 14 } },
+        cci:        { type: 'cci',        args: { 0: ['period', 'p'] }, norm: { period: 20 } },
+        roc:        { type: 'roc',        args: { 0: ['period', 'p'] }, norm: { period: 10 } },
+        willr:      { type: 'williamsr',  args: { 0: ['period', 'p'] }, norm: { period: 14 } },
+        dpo:        { type: 'dpo',        args: { 0: ['period', 'p'] }, norm: { period: 20 } },
+        chop:       { type: 'chop',       args: { 0: ['period', 'p'] }, norm: { period: 14 } },
+        er:         { type: 'er',         args: { 0: ['period', 'p'] }, norm: { period: 20 } },
+        cmf:        { type: 'cmf',        args: { 0: ['period', 'p'] }, norm: { period: 20 } },
+        trix:       { type: 'trix',       args: { 0: ['period', 'p'] }, norm: { period: 14 } },
+        rvi:        { type: 'rvi',        args: { 0: ['period', 'p'] }, norm: { period: 10 } },
+        aroon:      { type: 'aroon',      args: { 0: ['period', 'p'] }, norm: { period: 25 } },
+        vi:         { type: 'vortex',     args: { 0: ['period', 'p'] }, norm: { period: 14 } },
+        rvol:       { type: 'rvol',       args: { 0: ['length', 'p'] }, norm: { length: 20 } },
+        uo:         { type: 'uo',         args: { 0: ['p1', 'p'], 1: ['p2', 'p'], 2: ['p3', 'p'] }, norm: { p1: 7, p2: 14, p3: 28 } },
+        coppock:    { type: 'coppock',    args: { 0: ['roc2', 'p'], 1: ['roc1', 'p'], 2: ['wmaLen', 'p'] }, norm: { roc2: 14, roc1: 11, wmaLen: 10 } },
+        mom:        { type: 'mom',        args: { 0: ['period', 'p'] }, fix: { mode: 'abs' }, norm: { period: 10 } },
+        change:     { type: 'mom',        srcArg: 0, args: { 1: ['period', 'p'] }, fix: { mode: 'abs' }, norm: { period: 1 } },
+        pct_change: { type: 'mom',        srcArg: 0, args: { 1: ['period', 'p'] }, fix: { mode: 'pct' }, norm: { period: 1 } },
+        fisher:     { type: 'fisher',     args: { 0: ['length', 'p'] }, norm: { length: 9 } },
+        tsi:        { type: 'tsi',        args: { 0: ['long', 'p'], 1: ['short', 'p'] }, norm: { long: 25, short: 13 } },
+        ppo:        { type: 'ppo',        args: { 0: ['fast', 'p'], 1: ['slow', 'p'], 2: ['signal', 'p'] }, norm: { fast: 12, slow: 26, signal: 9 } },
+        kvo:        { type: 'kvo',        args: { 0: ['fast', 'p'], 1: ['slow', 'p'], 2: ['signal', 'p'] }, norm: { fast: 34, slow: 55, signal: 13 } },
+        stochf:     { type: 'stochf',     args: { 0: ['kPeriod', 'p'], 1: ['dPeriod', 'p'] }, norm: { kPeriod: 14, dPeriod: 3 } },
+        wavetrend:  { type: 'wavetrend',  args: { 0: ['chan', 'p'], 1: ['avg', 'p'], 2: ['smooth', 'p'] }, norm: { chan: 10, avg: 21, smooth: 4 } },
+        force_index: { type: 'force_index', args: { 0: ['period', 'p'] }, norm: { period: 13 } },
+        eom:        { type: 'eom',        args: { 0: ['period', 'p'] }, norm: { period: 14 } },
+        bop:        { type: 'bop',        args: { 0: ['period', 'p'] }, norm: { period: 14 } },
+        mass_index: { type: 'mass_index', args: { 0: ['period', 'p'] }, norm: { period: 9 } },
+        nvi:        { type: 'nvi' },
+        pvi:        { type: 'pvi' },
+        sqzmom:     { type: 'sqzmom',     args: { 0: ['len', 'p'] }, norm: { len: 20 } },
+        squeeze:    { type: 'squeeze',    norm: { len: 20 } },
+        entropy:    { type: 'entropy',    args: { 0: ['period', 'p'] }, norm: { period: 30 } },
+        hurst:      { type: 'hurst',      args: { 0: ['period', 'p'] }, norm: { period: 60 } },
+        atr_pct:    { type: 'atr_pct',    args: { 0: ['period', 'p'] }, norm: { period: 14 } },
+        bbw:        { type: 'bbw',        args: { 0: ['length', 'p'], 1: ['mult', 'n'] }, norm: { length: 20, mult: 2 } },
+        slope:      { type: 'slope',      srcArg: 0, args: { 1: ['period', 'p'] }, norm: { period: 20 } },
+        range_pos:  { type: 'range_pos',  args: { 0: ['period', 'p'] }, norm: { period: 20 } },
+        correlation: { type: 'correlation', srcArgs: { 0: 'srcA', 1: 'srcB' }, args: { 2: ['period', 'p'] }, norm: { period: 20 } },
+        zscore:     { type: 'zscore',     srcArg: 0, args: { 1: ['period', 'p'] }, fix: { mode: 'classic' }, norm: { period: 20 } },
+        stc:        { type: 'stc',        args: { 0: ['cycle', 'p'], 1: ['fast', 'p'], 2: ['slow', 'p'] }, norm: { cycle: 10, fast: 23, slow: 50 } },
+        macd:       { type: 'macd',       args: { 0: ['fast', 'p'], 1: ['slow', 'p'], 2: ['signal', 'p'] }, norm: { fast: 12, slow: 26, signal: 9 } },
+        // — bands / channels / stops (overlay) —
+        bb:         { type: 'bollinger',  args: { 0: ['bandPeriod', 'p'], 1: ['mult', 'n'] }, fix: { bandType: 'stdev' }, norm: { bandPeriod: 20, mult: 2 } },
+        kc:         { type: 'bollinger',  args: { 0: ['bandPeriod', 'p'], 1: ['mult', 'n'] }, fix: { bandType: 'atr' }, norm: { bandPeriod: 20, mult: 2 } },
+        stoch:      { type: 'stochastic', args: { 0: ['kPeriod', 'p'], 1: ['dPeriod', 'p'], 2: ['smooth', 'p'] }, norm: { kPeriod: 14, dPeriod: 3, smooth: 3 } },
+        stoch_rsi:  { type: 'stochrsi',   args: { 0: ['rsiPeriod', 'p'], 1: ['stochPeriod', 'p'], 2: ['kSmooth', 'p'], 3: ['dSmooth', 'p'] }, norm: { rsiPeriod: 14, stochPeriod: 14, kSmooth: 3, dSmooth: 3 } },
+        donchian:   { type: 'donchian',   args: { 0: ['length', 'p'] }, norm: { length: 20 } },
+        supertrend: { type: 'supertrend', args: { 0: ['period', 'p'], 1: ['mult', 'n'] }, norm: { period: 10, mult: 3 } },
+        chandelier: { type: 'chandelier', args: { 0: ['length', 'p'], 1: ['mult', 'n'] }, norm: { length: 22, mult: 3 } },
+        psar:       { type: 'psar',       args: { 0: ['afStart', 'n'], 1: ['afMax', 'n'] }, norm: { afStart: 0.02, afMax: 0.2 } },
+        obv:        { type: 'obv' },
+        ao:         { type: 'ao' },
+        ad:         { type: 'accumdist' },
+        pvt:        { type: 'pvt' },
+        vwap:       { type: 'vwap' },
+        // — V408: zigzag swing structure. The ENGINE's zig_dir/zig_pct use p
+        //   as the PERCENT reversal threshold (getZigPair: th = p/100 of
+        //   price) — the chart zigzag brick's percent-mode deviation is
+        //   exactly that knob, so the swings the strategy trades on appear
+        //   on the main chart with the same threshold.
+        zig_dir:    { type: 'zigzag',     args: { 0: ['deviation', 'n'] }, fix: { mode: 'percent', showFibs: 'no' }, norm: { deviation: 2 } },
+        zig_pct:    { type: 'zigzag',     args: { 0: ['deviation', 'n'] }, fix: { mode: 'percent', showFibs: 'no' }, norm: { deviation: 2 } },
+        // — V408: structure / pivot / trend / divergence markers —
+        new_high:    { type: 'structure', args: { 0: ['period', 'p'] }, fix: { showHH: false, showLL: false }, norm: { period: 20 } },
+        new_low:     { type: 'structure', args: { 0: ['period', 'p'] }, fix: { showHH: false, showLL: false }, norm: { period: 20 } },
+        higher_high: { type: 'structure', fix: { showNH: false, showNL: false }, norm: { period: 20 } },
+        lower_low:   { type: 'structure', fix: { showNH: false, showNL: false }, norm: { period: 20 } },
+        breakout:    { type: 'breakout',  args: { 0: ['period', 'p'] }, fix: { showBreakdown: false }, norm: { period: 20 } },
+        breakdown:   { type: 'breakout',  args: { 0: ['period', 'p'] }, fix: { showBreakout: false }, norm: { period: 20 } },
+        pivot_high:  { type: 'pivots',    args: { 0: ['left', 'p'], 1: ['right', 'p'] }, fix: { showLows: false }, norm: { left: 5, right: 5 } },
+        pivot_low:   { type: 'pivots',    args: { 0: ['left', 'p'], 1: ['right', 'p'] }, fix: { showHighs: false }, norm: { left: 5, right: 5 } },
+        uptrend:     { type: 'trendstate', args: { 0: ['period', 'p'] }, fix: { mode: 'trend' }, norm: { period: 20, pctRange: 2 } },
+        downtrend:   { type: 'trendstate', args: { 0: ['period', 'p'] }, fix: { mode: 'trend' }, norm: { period: 20, pctRange: 2 } },
+        sideways:    { type: 'trendstate', args: { 0: ['period', 'p'], 1: ['pctRange', 'n'] }, fix: { mode: 'trend' }, norm: { period: 20, pctRange: 2 } },
+        rising:      { type: 'trendstate', srcArg: 0, args: { 1: ['slopeBars', 'p'] }, fix: { mode: 'slope' }, norm: { slopeBars: 3 } },
+        falling:     { type: 'trendstate', srcArg: 0, args: { 1: ['slopeBars', 'p'] }, fix: { mode: 'slope' }, norm: { slopeBars: 3 } },
+        bars_since_high: { type: 'bars_since', args: { 0: ['period', 'p'] }, norm: { period: 20 } },
+        bars_since_low:  { type: 'bars_since', args: { 0: ['period', 'p'] }, norm: { period: 20 } },
+        bullish_divergence: { type: 'divergence', divOsc: 0, args: { 1: ['lookback', 'p'] }, fix: { showBear: false }, norm: { lookback: 30 } },
+        bearish_divergence: { type: 'divergence', divOsc: 0, args: { 1: ['lookback', 'p'] }, fix: { showBull: false }, norm: { lookback: 30 } },
+    };
+    // tiny AST evaluator for @param defaults (mirrors the engine's
+    // evaluateSimpleNode + Identifier chaining; returns null when unresolvable)
+    const _TMAP_evalNode = (node, paramVals, depth) => {
+        if (!node || typeof node !== 'object' || (depth || 0) > 8) return null;
+        switch (node.type) {
+            case 'Number':
+            case 'Percent':
+                return isFinite(node.value) ? node.value : null;
+            case 'Boolean':
+                return node.value ? 1 : 0;
+            case 'UnaryOp':
+                if (node.operator === '-' || node.operator === '+') {
+                    const v = _TMAP_evalNode(node.operand, paramVals, (depth || 0) + 1);
+                    return v == null ? null : (node.operator === '-' ? -v : v);
+                }
+                return null;
+            case 'Identifier': {
+                const nm = node.name;
+                if (paramVals && Object.prototype.hasOwnProperty.call(paramVals, nm)) return paramVals[nm];
+                return null;
+            }
+            default:
+                return null;
+        }
+    };
+    /**
+     * Build the temp-layout preset from a strategy's DSL code.
+     * @returns {{ok:true, cfgs:Array, name:string, skipped:Array<string>}|
+     *           {ok:false, reason:string}}
+     */
+    function buildTempLayoutFromStrategy(code) {
+        if (!ENG || typeof ENG.parseStrategy !== 'function') return { ok: false, reason: 'engine' };
+        let ast = null;
+        try { ast = ENG.parseStrategy(code); } catch (e) { return { ok: false, reason: 'parse' }; }
+        // @param defaults — every declaration (with or without a range)
+        const paramVals = {};
+        try {
+            for (const [nm, decl] of Object.entries(ast.params || {})) {
+                const v = _TMAP_evalNode(decl && decl.defaultValue, paramVals, 0);
+                paramVals[nm] = (v == null || !isFinite(v)) ? null : v;
+            }
+            // resolve nulls once more (params may reference earlier params)
+            for (const nm of Object.keys(paramVals)) {
+                if (paramVals[nm] == null) {
+                    const v = _TMAP_evalNode(ast.params[nm] && ast.params[nm].defaultValue, paramVals, 0);
+                    if (v != null && isFinite(v)) paramVals[nm] = v;
+                }
+            }
+        } catch (_) {}
+        // collect Call nodes in source order — plus BARE signal identifiers
+        // (is_hammer / uptrend / squeeze … are valid DSL without parentheses)
+        const calls = [];
+        const walk = (node, depth) => {
+            if (!node || typeof node !== 'object' || depth > 40) return;
+            if (Array.isArray(node)) { for (const it of node) walk(it, depth + 1); return; }
+            if (node.type === 'Call') calls.push(node);
+            else if (node.type === 'Identifier' && _TMAP_BARE.has(node.name)) {
+                calls.push({ callee: node.name, args: [], __bare: true });
+            }
+            for (const k of Object.keys(node)) {
+                const v = node[k];
+                if (v && typeof v === 'object') walk(v, depth + 1);
+            }
+        };
+        walk(ast, 0);
+        const cfgs = [];
+        const cfgByKey = new Map();     // dedup key (customLevels excluded) → cfg
+        const callToCfg = new Map();    // Call node → the cfg that represents it
+        const skipped = [];
+        const addSkip = (nm) => { if (skipped.length < 8 && skipped.indexOf(nm) < 0) skipped.push(nm); };
+        for (const call of calls) {
+            const fname = (typeof call.callee === 'string') ? call.callee : (call.callee && call.callee.name);
+            const spec = fname ? _TMAP_BRICKS[fname] : null;
+            const isPattern = !spec && fname && _TMAP_PATTERNS.has(fname);
+            if (!spec && !isPattern) {
+                if (fname && _TMAP_SKIP_NAMED.has(fname)) addSkip(fname);
+                continue;
+            }
+            const args = call.args || [];
+            // MTF / mode string argument → the chart brick can't reproduce it
+            // faithfully — EXCEPT avwap, whose string IS the anchor (w/m/y).
+            let hasStr = false;
+            for (const a of args) if (a && a.type === 'String') { hasStr = true; break; }
+            const strOk = spec && spec.strArg0 && args[0] && args[0].type === 'String';
+            if (hasStr && !strOk) { addSkip(fname); continue; }
+            const cfg = { type: spec ? spec.type : 'candlepatterns' };
+            if (spec && spec.fix) { for (const k in spec.fix) cfg[k] = spec.fix[k]; }
+            if (isPattern) cfg.pattern = fname;
+            if (strOk) cfg[spec.strArg0] = args[0].value;
+            let bad = false;
+            if (!bad && spec && spec.srcArg !== undefined && spec.srcArg < args.length) {
+                const sNode = args[spec.srcArg];
+                if (sNode && (sNode.type === 'OHLCV' || sNode.type === 'CandleProperty' || sNode.type === 'Identifier')) {
+                    const srcKey = _TMAP_SRC[sNode.name || sNode.field || sNode.property] || null;
+                    if (srcKey && srcKey !== 'close') cfg.source = srcKey;
+                } else if (sNode && sNode.type === 'Call') {
+                    // source chained from another indicator — not a chart source; skip
+                    bad = true;
+                }
+            }
+            // correlation(a, b, p) — both series must be bare OHLCV selects
+            if (!bad && spec && spec.srcArgs) {
+                for (const ai in spec.srcArgs) {
+                    const sNode = args[+ai];
+                    if (!sNode) { bad = true; break; }
+                    const srcKey = (sNode.type === 'OHLCV' || sNode.type === 'CandleProperty' || sNode.type === 'Identifier')
+                        ? (_TMAP_SRC[sNode.name || sNode.field || sNode.property] || null) : null;
+                    if (!srcKey) { bad = true; break; }
+                    cfg[spec.srcArgs[ai]] = srcKey;
+                }
+            }
+            // bullish/bearish_divergence(oscCall, lookback) — the osc must be
+            // one of the divergence brick's 10 supported oscillators
+            if (!bad && spec && spec.divOsc !== undefined) {
+                const oNode = args[spec.divOsc];
+                const oName = (oNode && oNode.type === 'Call')
+                    ? (typeof oNode.callee === 'string' ? oNode.callee : (oNode.callee && oNode.callee.name)) : null;
+                const oscSel = oName ? _TMAP_DIV_OSC[oName] : null;
+                if (!oscSel) bad = true;
+                else {
+                    cfg.osc = oscSel;
+                    const p0 = (oNode.args && oNode.args[0]) ? _TMAP_evalNode(oNode.args[0], paramVals, 0) : null;
+                    if (p0 != null && isFinite(p0)) cfg.oscPeriod = Math.max(2, Math.round(p0));
+                }
+            }
+            if (!bad && spec && spec.args) {
+                for (const ai in spec.args) {
+                    const aNode = args[+ai];
+                    if (!aNode) continue;              // engine default applies on the brick side
+                    const [pName, kind] = spec.args[ai];
+                    let v = _TMAP_evalNode(aNode, paramVals, 0);
+                    if (v == null || !isFinite(v)) { bad = true; break; }
+                    if (kind === 'p') v = Math.max(1, Math.round(v));
+                    cfg[pName] = v;
+                }
+            }
+            if (!bad && isPattern && (fname === 'is_doji' || fname === 'is_marubozu') && args[0]) {
+                const tv = _TMAP_evalNode(args[0], paramVals, 0);
+                if (tv != null && isFinite(tv)) cfg[fname === 'is_doji' ? 'dojiThr' : 'maruThr'] = tv;
+            }
+            if (bad) { addSkip(fname); continue; }
+            // fill the ENGINE's defaults for omitted args — value parity +
+            // stable dedup keys for name-variants of one brick
+            if (spec && spec.norm) { for (const k in spec.norm) if (cfg[k] === undefined) cfg[k] = spec.norm[k]; }
+            const key = cfg.type + '|' + JSON.stringify(cfg);   // customLevels not yet attached
+            let target = cfgByKey.get(key);
+            if (!target) {
+                // V406: unique id per cfg — addIndicator generates
+                // `${type}-${Date.now()}` for id-less cfgs, and two same-type
+                // indicators added inside the one synchronous _applySnapshot
+                // loop would collide on a single id (e.g. the genome strategy's
+                // MFI(77) + MFI(18) collapsed into one brick). Real presets
+                // carry ids captured from live indicators; a temp snapshot
+                // builds cfgs from scratch, so hand unique ids out here.
+                cfg.id = cfg.type + '-' + Date.now().toString(36) + '-' + cfgs.length + '-' + Math.floor(Math.random() * 1e4);
+                cfgs.push(cfg);
+                cfgByKey.set(key, cfg);
+                target = cfg;
+            }
+            if (call.__bare !== true) callToCfg.set(call, target);
+        }
+        // V408: OSCILLATOR THRESHOLD LEVELS — «если осцилляторы должны быть
+        // больше или меньше какого-то значения в стратегии, отмечай эти
+        // уровни горизонтальной линией». Every comparison in the strategy
+        //   osc > v / osc < v / osc >= v / osc <= v   (either operand order)
+        //   cross_up / crossed_up(osc, v) — green floor
+        //   cross_down / crossed_down(osc, v) — red ceiling
+        //   cross / crossed(osc, v) — amber (direction-free)
+        //   between(osc, lo, hi), RangeCheck `osc in lo…hi` — both lines
+        // becomes a customLevel on the matching cfg (V372 customLevels:
+        // JSON-safe, adopted by the IndicatorBrick constructor, drawn after
+        // META levels by _drawLevels on EVERY panel brick, autofit-ed so the
+        // line is always visible, serialized with presets/snapshots). Colors
+        // follow the CLASSIC panels so a temp RSI looks like a normal RSI:
+        // red #f85149 = zone ABOVE the value («rsi > 70» — overbought-style),
+        // green #3fb950 = zone BELOW («rsi < 30» — oversold-style; flipped
+        // operands invert the op), amber #d29922 = direction-free cross;
+        // cross_up(osc, v) is a bullish trigger → green, cross_down → red;
+        // between / `osc in [lo, hi]` → green bottom + red top.
+        // Overlay bricks (zigzag / candlepatterns / MA…) never take levels —
+        // «30» on the price scale is meaningless; only PANEL bricks
+        // (brickRegistry META.panelMode === 'separate') accept them.
+        const _lvlAllowed = (type) => {
+            try {
+                const reg = (window.brickRegistry && typeof window.brickRegistry.get === 'function')
+                    ? window.brickRegistry.get(type) : null;
+                return !!(reg && reg.META && reg.META.panelMode === 'separate');
+            } catch (_) { return false; }
+        };
+        const _addLevel = (cfg, value, mode) => {
+            if (!cfg || value == null || !isFinite(value)) return;
+            if (!_lvlAllowed(cfg.type)) return;
+            if (!Array.isArray(cfg.customLevels)) cfg.customLevels = [];
+            if (cfg.customLevels.length >= 6) return;
+            if (cfg.customLevels.some((l) => Math.abs(l.value - value) < 1e-9)) return;
+            cfg.customLevels.push({
+                value: value,
+                color: mode === 'red' ? '#f85149' : (mode === 'green' ? '#3fb950' : '#d29922'),
+                dash: true,
+                width: 1,
+                visible: true,
+            });
+        };
+        const _lvlWalk = (node, depth) => {
+            if (!node || typeof node !== 'object' || depth > 40) return;
+            if (Array.isArray(node)) { for (const it of node) _lvlWalk(it, depth + 1); return; }
+            if (node.type === 'BinaryOp' && (node.operator === '>' || node.operator === '<' || node.operator === '>=' || node.operator === '<=')) {
+                const lc = (node.left && node.left.type === 'Call') ? callToCfg.get(node.left) : null;
+                const rc = (node.right && node.right.type === 'Call') ? callToCfg.get(node.right) : null;
+                if (lc && !rc) {
+                    const v = _TMAP_evalNode(node.right, paramVals, 0);
+                    // osc > v → zone above (red); osc < v → zone below (green)
+                    if (v != null && isFinite(v)) _addLevel(lc, v, (node.operator === '>' || node.operator === '>=') ? 'red' : 'green');
+                } else if (rc && !lc) {
+                    const v = _TMAP_evalNode(node.left, paramVals, 0);
+                    // 40 > rsi ≡ rsi < 40 → green; 40 < rsi ≡ rsi > 40 → red
+                    if (v != null && isFinite(v)) _addLevel(rc, v, (node.operator === '<' || node.operator === '<=') ? 'red' : 'green');
+                }
+            } else if (node.type === 'RangeCheck') {
+                const cfg = (node.value && node.value.type === 'Call') ? callToCfg.get(node.value) : null;
+                if (cfg) {
+                    const lo = _TMAP_evalNode(node.min, paramVals, 0);
+                    const hi = _TMAP_evalNode(node.max, paramVals, 0);
+                    if (lo != null && isFinite(lo)) _addLevel(cfg, lo, 'green');
+                    if (hi != null && isFinite(hi)) _addLevel(cfg, hi, 'red');
+                }
+            } else if (node.type === 'Call') {
+                const fn = (typeof node.callee === 'string') ? node.callee : (node.callee && node.callee.name);
+                const a0 = node.args && node.args[0];
+                const a1 = node.args && node.args[1];
+                const cfgA = (a0 && a0.type === 'Call') ? callToCfg.get(a0) : null;
+                const cfgB = (a1 && a1.type === 'Call') ? callToCfg.get(a1) : null;
+                if ((fn === 'cross_up' || fn === 'crossed_up') && cfgA && !cfgB) {
+                    const v = _TMAP_evalNode(a1, paramVals, 0);
+                    if (v != null && isFinite(v)) _addLevel(cfgA, v, 'green');
+                } else if ((fn === 'cross_down' || fn === 'crossed_down') && cfgA && !cfgB) {
+                    const v = _TMAP_evalNode(a1, paramVals, 0);
+                    if (v != null && isFinite(v)) _addLevel(cfgA, v, 'red');
+                } else if ((fn === 'cross' || fn === 'crossed') && cfgA && !cfgB) {
+                    const v = _TMAP_evalNode(a1, paramVals, 0);
+                    if (v != null && isFinite(v)) _addLevel(cfgA, v, 'amber');
+                } else if (fn === 'between' && cfgA && node.args && node.args.length >= 3) {
+                    const lo = _TMAP_evalNode(node.args[1], paramVals, 0);
+                    const hi = _TMAP_evalNode(node.args[2], paramVals, 0);
+                    if (lo != null && isFinite(lo)) _addLevel(cfgA, lo, 'green');
+                    if (hi != null && isFinite(hi)) _addLevel(cfgA, hi, 'red');
+                }
+            }
+            for (const k of Object.keys(node)) {
+                const v = node[k];
+                if (v && typeof v === 'object') _lvlWalk(v, depth + 1);
+            }
+        };
+        _lvlWalk(ast, 0);
+        return { ok: true, cfgs, skipped, name: '' };
+    }
+    // the save name wins («а если она сохранена, то именем сохранения»): an
+    // EXACT code match against ce_dsl_custom_v1 entries (global or coin-scoped)
+    const _savedLayoutName = (code) => {
+        try {
+            const hit = customList().find((c) => c && typeof c.code === 'string' && c.code === code);
+            if (hit && hit.name) return String(hit.name);
+        } catch (_) {}
+        return '';
+    };
+    // V407: shared publisher — the 📐 button and the AUTO-CREATE-ON-RUN hook
+    // («в списке появляется лэйаут текущей стратегии запущенной») both go
+    // through here. The auto path never nags: a failed parse / a strategy
+    // with no mappable indicators / a broken preset manager stay SILENT
+    // (the run itself already reported), while the explicit button keeps
+    // its honest toasts.
+    let _tmpAutoLastCode = null;   // last draft the auto path already published
+    // V408: the guard mirrors to window — reopening the Strategy Lab builds
+    // a FRESH module instance (old one disposed, V395 lifecycle), so a
+    // closure-only guard would forget the code and replace the temp slot
+    // with an identical preset (new id, list churn) on the first re-run
+    // after a reopen. window dies with the page — after a reload the temp
+    // preset is gone anyway, so the first run republishes, as before.
+    const _tmpWindowCode = () => { try { return window.__dslTempLayoutLastCode || null; } catch (_) { return null; } };
+    const _tmpRemember = (code) => {
+        _tmpAutoLastCode = code;
+        try { window.__dslTempLayoutLastCode = code; } catch (_) {}
+    };
+    function _publishTempLayout(code, fromAuto) {
+        const built = buildTempLayoutFromStrategy(code);
+        if (!built.ok) {
+            if (!fromAuto) {
+                if (built.reason === 'parse') toast('parse error — fix the strategy first (🔍 Parse shows the line)');
+                else toast('DSL engine is unavailable');
+            }
+            return null;
+        }
+        if (!built.cfgs.length) {
+            // pure-logic / pattern strategy — nothing the chart can draw;
+            // the auto path stays quiet, the button explains honestly
+            if (!fromAuto) toast('no chart indicators recognized in this strategy' + (built.skipped.length ? ' (skipped: ' + built.skipped.join(', ') + ')' : ''));
+            return null;
+        }
+        let mgr = null;
+        try { mgr = api && api.getPresetManager ? api.getPresetManager() : null; } catch (_) {}
+        if (!mgr || typeof mgr.upsertTemp !== 'function') {
+            if (!fromAuto) toast('preset manager is unavailable');
+            return null;
+        }
+        const name = _savedLayoutName(code) || _stratName(code);
+        // minimal snapshot: missing keys mean «leave untouched» in _applySnapshot —
+        // panel order/ratios, drawings and Main Candles survive the Load.
+        const snapshot = { chv: 2, panels: [], indicators: JSON.parse(JSON.stringify(built.cfgs)) };
+        try {
+            mgr.upsertTemp(name, snapshot);
+        } catch (e) {
+            if (!fromAuto) toast('failed to create the temp layout');
+            try { console.warn('[lab] upsertTemp failed', e); } catch (_) {}
+            return null;
+        }
+        return { name: name, n: built.cfgs.length, skipped: built.skipped };
+    }
+    const _tmpToast = (r, suffix) => {
+        if (!r) return;
+        toast('temp layout "' + r.name + '": ' + r.n + ' indicator' + (r.n === 1 ? '' : 's') + ' added' +
+            (r.skipped.length ? ' (' + r.skipped.length + ' skipped: ' + r.skipped.join(', ') + ')' : '') + (suffix || ''));
+    };
+    q('#dsl-tmplayout').onclick = () => {
+        const code = codeEl.value;
+        if (!code || !code.trim()) { toast('editor is empty — nothing to build a layout from'); return; }
+        const r = _publishTempLayout(code, false);
+        if (r) {
+            _tmpRemember(code);        // explicit build — the auto path won't re-publish the same code
+            _tmpToast(r);
+            try { console.info('[lab] temp layout built', { name: r.name, indicators: r.n, skipped: r.skipped }); } catch (_) {}
+        }
+    };
+    // V407 AUTO: every SUCCESSFUL editor run publishes the running strategy's
+    // layout into Indicators › Presets (amber «temp» badge, named after the
+    // strategy / its save name). The single temp slot always mirrors the
+    // LAST run; re-running the SAME code is a no-op — no list churn, no
+    // toast noise. The slot updates when the draft (code or @param defaults)
+    // changes, and the 📐 button remains for a manual rebuild.
+    function autoTempLayoutAfterRun(code) {
+        try {
+            if (!code || !code.trim()) return;
+            if (code === _tmpAutoLastCode || code === _tmpWindowCode()) return;   // same draft → the slot already reflects it
+            const r = _publishTempLayout(code, true);
+            if (r) { _tmpRemember(code); _tmpToast(r, ' (from run)'); }
+        } catch (_) {}
+    }
+
+    // V408: debug/test hook — the mapper + publisher without running a
+    // backtest (used by verify_v408; harmless in production).
+    try {
+        window.__dslTempLayoutV408 = {
+            build: buildTempLayoutFromStrategy,
+            publish: (code) => _publishTempLayout(code, false),
+        };
+        // V409: current-version alias (the mapper is unchanged — same object)
+        window.__dslTempLayoutV409 = window.__dslTempLayoutV408;
+    } catch (_) {}
+
 
     // ═════════════════ tabs ═════════════════
     function switchTab(t) {
@@ -156537,6 +157318,10 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
         if (src && !(_R0 && _R0.status === 'running' && _R0.symbol)) src.textContent = (data.symbol || '?') + ' · ' + (data.tf || '') + ' · ' + fullLen + ' bars' + (ohlcv.length !== fullLen ? ' (tested ' + ohlcv.length + ')' : '');
         // V390: store the snapshot for the reopen-restore
         _saveLastRun(codeEl.value, optsUsed, { symbol: data.symbol, tf: data.tf, bars: ohlcv.length, fullBars: fullLen, opts: optsUsed }, result, warns);
+        // V407: the running strategy's temp layout lands in Indicators ›
+        // Presets automatically (amber «temp» badge, strategy/save name).
+        // Same-code re-runs are silent no-ops (no churn, no toast noise).
+        try { autoTempLayoutAfterRun(codeEl.value); } catch (_) {}
         return result;
     }
 
