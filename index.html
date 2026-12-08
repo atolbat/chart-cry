@@ -46,6 +46,9 @@
     <!-- V379 RANGE PNL TOOL (юзер: «сделай новый инструмент, который выбирает рэндж на графике, и добавляет новую временную панель с пнл. Эту панель можно удалить вручную, но тогда тулз тоже деактивируется/удаляется с графика. На самом тулзе когда выбран рэндж появляется такое всплывающее меню как на линии с кнопками, где можно открыть модалку с настройками стратегий и другими фичами»): ① ИНСТРУМЕНТ Range PnL (mode stratrange, кнопка в группе Shapes рядом с Grid bot): два тапа ставят границы временного диапазона на главной панели → создаётся объект RangePnlObject (вертикальная полоса на всю высоту панели, пунктирные края, тикер-нескопирован — виден на всех монетах, как date-range тест) + СРАЗУ линкуется панель stratpnl: кирпич Strategy PnL (range) (panelMode separate, скрыт из пикера через META.hideFromPicker → listByCategory) со СВОЕЙ панелью под графиком: внутри [x1..x2] гоняется ТЕКУЩИЙ драфт Strategy Lab (ce_dsl_draft_v1 + ce_dsl_opts_v1, снапшот в кирпиче) через StrategyRunner, панель рисует equity стратегию + hold (% от баланса, уровень 100), мем-кэш по (rev|codeHash|x1|x2|count|lastX) — живой тик не перепускает движок, новый бар/рев/смена кода — да. ② ЖИЗНЕННЫЙ ЦИКЛ СВЯЗКИ в обе стороны: удаление панели (✕ шапки панели / карточка менеджера) → ChartAPI.removePanel/removeIndicator находят бэнд по pnlPanelId/pnlIndId и снимают его с графика (флаг _pnlLinkBusy против рекурсии); удаление бэнду (🗑 экшн-панели/дровер) → OverlayManager.onObjectRemoved → removePanel; рестор бакета/undo → OverlayManager.onObjectAdded → __stratRangeReconcile перелинковывает (кирпич есть — тихий ре-сет диапазона; кирпича нет — пересоздание с новым id, если и объект свежий; ручное удаление панели → кирпича нет, id есть → бэнд снимается — «панель удалена вручную, тулз ушёл с графика»). ③ ВСПЛЫВАЮЩЕЕ МЕНЮ НА БЭНДЕ — та же ToolActionPanel, что у нарисованных линий: [🗑 delete][🔒 lock][▶ run][⚡ strat]; ▶ — перепуск с ТЕКУЩИМ драфтом+опциями (refreshFromDraft + setRange + invalidate), ⚡ — открывает модалку Strategy Lab с пресетом From/To из дат диапазона (_renderStrategyLab 4-й арг rangePreset, persist в ce_dsl_opts_v1) — «модалка с настройками стратегий»; диспетчеры мыши и тача (resolveActionPanelButton + PointerController) проведены. ④ ДРАГИ: бэнд селектится тапом, края (hitTestEndpoint p1/p2, OVERLAY_OBJECT_REGISTRY hasEndpoint) тянутся — startDrag/updateDrag/_updateDrag_rangePnl двигают x1/x2, endDrag синкает кирпич и перепускает бэктест; body-drag переносит весь диапазон. ⑤ ПИЛЮЛЯ РЕЗУЛЬТАТА на бэнде: ⚡ +PnL% · Nt · WR (или ⚠ причина пустоты) — читает _pnlStats кирпича последнего прогона. ⑥ СЕРИАЛИЗАЦИЯ: pnlRange/pnlCode/pnlOpts едут в StatePersistence.serialize + PresetManager._captureSnapshot (рестарт/пресеты переживают), бэнд — в overlay-бакеты как обычный объект (toConfig/fromConfig + case rangepnl в addObject + классификация в жестах). ⑦ ЛАБА: ран/закрытие модалки дергают __stratPnlRefreshFromDraft — панели подхватывают правленный код (только если драфт реально менялся). РЕГРЕСС: node --check всех блоков, e2e (инструмент в тулбаре, 2 тапа → бэнд + панель + попап, ▶/⚡, удаление в обе стороны, рестарт страницы). -->
     <!-- V380 MARKS: PERSISTENT + SINGLE-STRATEGY + ON-CHART REMOVE; LAB SETTINGS STRIP (юзер: «Сделай марки персистент обновлению страницы. Марки только одной стратегии могут быть на графике. И можно их там удалить. Все еще часть с настройками и запуском в модалке выглядит плохо»): ① ОДНА СТРАТЕГИЯ — setResult (ce-dsl-marks-v376) больше не копит per-stamp кэш на 6 датасетов: единая запись state.active {sym, tf, name, barMs, marks[], times[]} ПЕРЕЗАПИСЫВАЕТСЯ каждым прогоном — новый ран вытесняет старые марки с графика. Видимость по symbol+TF через api.getSourceInfo() (кэш инвалидируется по дата-стампу DataStore): смена монеты/TF прячет марки и чип, возврат восстанавливает. ② ПЕРСИСТЕНТНОСТЬ F5 — запись сериализуется в ce_dsl_marks_data_v1 {v:1, sym, tf, name, barMs, savedStamp, marks:[[tMs,lo,hi,side,rule,lev,special]…] cap 3000, savedAt} при каждом setResult; на первом кадре рендера с загруженными данными ленивая регидратация (_ensureActive, once-per-session): color/dir пере-выводятся из side/special (styleOf), сетка времён баров times[] перестраивается из api.exportAllCandles() для точной ширины подписей (v377-гейт barPx≥14). clear() / чип-✕ удаляют запись и из localStorage. ③ ЧИП НА ГРАФИКЕ — пилюля .dsl-marks-chip в левом нижнем углу главной панели (панельные координаты ls.panels.main; fallback position:fixed, если контейнер канваса static): «⚡ имя · Режим ✕»; клик по телу циклит режим off→plain→lev→labels (setMode → onChange → синхронизация тумблера настроек и markrow в модалке), ✕ — снимает марки (clear + markAllDirtyAndRender). Хук в _overlayStage_renderObjects разгицеван: renderOverlay вызывается КАЖДЫЙ кадр и сам синхронизирует чип (скрыт при off / несовпадении sym+tf / пустой записи / незагруженных данных). Позиция ниже легенды не пересекает OHLC-шапку. ④ НАСТРОЙКИ+ЗАПУСК В МОДАЛКЕ — строка опций .ind-dsl-opts переделана в settings-strip .ind-dsl-setrow: грид 6 колонок + Range, стек «мини-лейбл (uppercase 8.5px) над инпутом», единая высота 24px/ширина 100%, кнопка «All data» в колонке Range, media≤720px → 3 колонки; убран продублированный пустой span #dsl-srcinfo после ▶ Run (мусорный узел в тулбаре); runEditorBacktest передаёт setResult {sym, tf, name:_stratName(code)} — имя стратегии = первый //-комментарий драфта (как в Save custom), чип показывает его вместо безликого «strategy». РЕГРЕСС: check_blocks (vm.Script), e2e_v380: экспоз→чип с именем, замена одной записи другим прогоном, чип-✕ → график+LS чистые, F5 → марки восстановились без рана, чужой sym в LS → чип скрыт, скрины модалки 1280/390, 0 pageerror. -->
     <!-- V405 COIN-SCOPED SAVE + OPTIMIZER PARAM TRAIL ROUND (юзер: «Добавь возможность сохранять стратегию для текущей монеты только. / И ещё, когда оптимайз идет, нужно писать с каких параметров до каких апрооетимтзированл. От есть прошлые задания значение кроме текущих»): ① СОХРАНЕНИЕ СТРАТЕГИИ ТОЛЬКО ДЛЯ ТЕКУЩЕЙ МОНЕТЫ — в диалог «Save strategy» (V385) добавлен чекбокс «Only for <SYM> (hidden on other symbols)» (SYM = текущий символ getData(); чекбокс скрыт, когда данных графика нет): галочка пишет в custom-запись ce_dsl_custom_v1 новое поле coin (глобальные записи БЕЗ coin живут как раньше — полная обратная совместимость); матч «обновить существующий» стал СКОУП-АВЕРНЫМ (имя без учёта регистра + совпадение coin-тега) — глобальная «My strat» и монетная «My strat» сосуществуют без дублей-конфликтов; тост честно пишет «saved to Custom examples (BTCUSDT only): …». В Examples-меню монетная запись видна ТОЛЬКО на своём символе (фильтр в buildExamplesMenu по текущему getData().symbol) и несёт ЖЁЛТЫЙ бейдж с тикером (title «saved only for …»); на других монетах группа Custom просто не показывает её. ПОПУТНЫЙ ФИКС ЛАТЕНТНОГО БАГА ИНДЕКСОВ: раньше data-custom/data-del/data-ren несли индекс В ОТСЕЧЁННОМ списке (поиск-фильтр), а обработчики адресовали ПОЛНЫЙ custom[] — с активным поиском ✕/✎/клик попадали в ЧУЖУЮ запись; теперь cl хранит {c, idx} с индексом полного массива — фильтры не сдвигают адресацию. ② ЖИВАЯ ТРАЕКТОРИЯ ПАРАМЕТРОВ ОПТИМАЙЗЕРА («когда оптимайз идет, писать с каких параметров до каких оптимизировано; прошлые значения кроме текущих»): на Optimize-табе под прогресс-баром появился dashed-блок «params · start → best · score N» — на старте рана замораживаются СТАРТОВЫЕ значения (@param-дефолты драфта, extractParameterSpace .default, порядок объявления _paramDeclOrder), каждый throttled-тик onProgress (p.bestParams/p.bestScore движка уже нёс их) перерисовывает чипы «k = старт → лучший-на-данный-момент» (стрелка появляется только когда лучшее значение уже отличается от стартового; до первого улучшения — просто стартовые значения); блок живёт до конца рана — при успешном финише скрывается (Best-карточка несёт то же), при СТОПЕ/ошибке ОСТАЁТСЯ с последним «start → best» («до каких оптимизировано» видно даже у прерванного рана). Чипы финальной Best-карточки теперь тоже несут старт: «f2_p = <старт→>best [min…max ·step] mfi (entry)» — прошлые значения рядом с текущими, диапазон и функция-применение из V404 на месте; сенситивити-строки не тронуты. ③ МУЛЬТИКОИН СВИП в ту же сторону: start-значения замораживаются на старте свипа (swStartVals), колонка params таблицы показывает «k:старт→лучший» для КАЖДОЙ монеты против ОДНОЙ и той же базы (k=v, когда лучшее == стартовое), CSV получил отдельную колонку params_start_vals (params_in_decl_order остался k=v — машиночитаемо), startVals едут в чекпоинт ce_dsl_sweep_v1 — рестор таблицы после перезагрузки показывает ту же траекторию (для пре-V405 записей — фолбэк в дефолты текущего драфта). ④ версия v405 (марки-модуль debug/exports, sweep-rec v405). РЕГРЕСС: check_blocks 13/13; e2e verify_v405: save-dialog с чекбоксом → монетная запись с бейджем видна на своём символе и скрыта на другом (глобальная — видна везде), тост со скоупом; оптимизация → живой трейл «start → best» появляется во время рана, Best-чипы несут «старт → лучш», apply работает; свип-фейк: params-колонка «k:старт→лучший», CSV-колонка params_start_vals; 0 pageerror. -->
+    <!-- V412 RATIO/QUOTE-UNITS STALE-DELIST FIX — «график в paxg юнитах обрывается на очень давно, хотя есть все свежие данные. На байбите. Напр btc/paxg» (юзер): BybitRatioAdapter/_fetchAll для знаменателя шёл SPOT→linear: Bybit SPOT PAXGUSDT ДЕЛИСТНУТ (в instruments-info категории spot его нет — есть только XAUTUSDT), но /v5/market/kline?category=spot&symbol=PAXGUSDT всё ещё отдаёт ИСТОРИЮ — 1000 старых свечей, последняя 2025-03-11. Непустой ответ засчитывался как «символ жив на споте» → свежий linear-ряд (PAXGUSDT perp жив) НИКОГДА не пробовался → котировочный график BTC/PAXG обрывался на дате делистинга (~2025-03), хотя свежие данные есть. Проверено живыми запросами (paxg_diag.py): spot PAXGUSDT n=1000 first=2022-06-16 last=2025-03-11; linear PAXGUSDT n=1000 до настоящего момента. ФИКС: _fetchKlinesWithFallback обоих ratio-адаптеров (Binance + Bybit) теперь собирает кандидатов (alias × spot/perp) и предпочитает СВЕЖИЙ: новая свеча-кандидата проверяется окном _freshLimitMs() = 3×интервал (нативный под-TF × агрегационный фактор для 3d/2w) — у живого ряда последняя свеча и есть ТЕКУЩАЯ (открыта ≤1 период назад), поэтому для живых символов порядок запросов и число запросов НЕ меняются (первый кандидат свежий → мгновенный возврат); несвежий кандидат запоминается только как fallback (dead-but-listed символы без fresher-эндпоинта работают как раньше — регрессии нет). _denPerp/_numPerp/пулл/loadMoreHistory/fetchHistoryTf наследуют выбранный эндпоинт как прежде. Кэш-эффект: XAU-квота (алиас XAUUSDT→PAXGUSDT) на Bybit тоже чинится — stale spot PAXG проигрывает свежему linear PAXG. -->
+    <!-- V411 LEVERAGE −100% ROOT CAUSE FIXED — STANDING-LEVERAGE REBIND LEAK (юзер: «Первая не решена. Фитили ни при чем. На бтс нет таких фитилей, что могут настолько ухудшить. При чем там было на бтс якобы ликвидация при 1.1х, а при 1х — 17 max dd. Сам можешь посчитать и проверить, были ли подобные фитили. И опять же, ты говоришь, что при покупке это, но не было открыто ни одной позиции. Ноль. Нет сигналов»): ПОЛЬЗОВАТЕЛЬ ПРАВ — вик НЕ ПРИ ЧЁМ, прошлый вывод V410 был ошибочным (repro_wick_liq.js гонял СИНТЕТИКУ с искусственными 6×-виками). НАСТОЯЩИЙ КОРЕНЬ (repro_lev_real.js на РЕАЛЬНЫХ BTC daily 2024-2026 + prove_rebind_leak.js): ① rebind() пула раннеров Лабы сбрасывал position/volLevSpec/_levManual/balance/счётчики, но НЕ СТОЯЩЕЕ this.leverage — кандидат с leverage(5) оставалcя в переиспользуемом раннере, и каждый ПОСЛЕДУЮЩИЙ кандидат без строки leverage (геном lev=1 строки НЕ эмитит — только lev>1) ОТКРЫВАЛСЯ НА 5×: фантомные ликвидации → −100% карточки с «⚠ LIQ», а в light-режиме signals=[] → «ни одной входки и сигнала не было»; редактор же гоняет СВЕЖИЙ раннер → честные 1× (куча сигналов, maxDD 17-20%) — тот самый «невозможный» кейс «ликвидация при 1.1х на BTC». НА РЕАЛЬНЫХ BTC-свечах ликвидация при 1.1× математически невозможна (нужен −90.9% от входа; максимальный вик окна −20.5%), при 3× ликвидация легитимна (крэш 2026-12-03: вход 77407, уровень 51605, low 50855) — движок честен, ЖУЛИЛ ТОЛЬКО ПУЛ. ФИКСЫ: (а) rebind() теперь сбрасывает this.leverage в seed опций (конструктор-паритет; свой leverage-кандидаты пере-применяют через initActions) — prove_rebind_leak TEST A: до «B after rebind: standingLev=5 → liq=1, −100%», после «standingLev=1, liq=0»; (б) genomeLevLines пинит leverage(1) и для ПЛОСКИХ lev=1 геномов (как levNone уже делал) — топ-бар плечо редактора больше не протекает в код карточки, борд-числа == редактор-числа; (в) ПРОЗРАЧНОСТЬ: runner трекает maxPosLev (макс. ЭФФЕКТИВНОЕ notional/margin плечо позиции — сайты покупки/шорта/applyLeverage) и liqFirst (первая ликвидация: время/бар/сторона/вход/эфф-плечо/уровень/экстремум бара) → stats.maxPositionLeverage + stats.liqFirst сквозь evaluateCode/_fullStatsOnData/per-coin (+shCulled ветка, финальный rescore, агрегат MAX по коинам); (г) карточка борда: пилюля «⚠ LIQ N» в title несёт реальное плечо и требуемый ход (1/lev); редакторский warn-box при liquidations>0 печатает ПРОВЕРЯЕМЫЕ числа первой ликвидации (дата · сторона · вход · эффективное плечо → уровень закрытия · low/high бара) + математику «нужен ход −1/lev от входа (при 1.1× это −90.9% — на BTC не бывает)» + макс. эффективное плечо рана. ТЕСТЫ: prove_rebind_leak.js (TEST A утечка→фикс, B/C/D — @param-плечо и дробный lev работают, E — контрол на свежих раннерах), repro_lev_real.js на реальном BTC — бит-в-бит прежние числа (движок не тронут кроме телеметрии), check_blocks 13/13. ПАРИТЕТ ПОИСКА:evaluateCode-числа на незасоренных пулах не меняются; код-хэши lev=1 геномов сдвинулись (новая строка leverage(1)) — дедуп-траектория может отличаться, численно бэктесты идентичны (seed Лабы = 1×). -->
+    <!-- V410 INVENT LEVERAGE -100% TRANSPARENCY + FULL-HISTORY RESUME SNAPSHOT (юзер: «Есть странный косяк у инвента и стратегий. В редких случаях я заменяю leverage 1 на любое другое число в коде и мне сразу показывает -100%, будто была ликвидация, хотя ни одной входки и сигнала не было. При этом если стоит 1 то сразу куча сигналов и все норм и макс dd там например 20%. То есть даже икс 3 не должно ликвидировать. // И еще, похоже возобновление инвента все же косячное. Иногда он перестаёт обновлять таблицу с новыми результатами, а при возобновлении после краша он ищет все же не на тех свечах... показало одну очень с высоким пнл стратегию... только на последних данных... Вывод - возобновление некорректно захватило свечи»): ① LEVERAGE → -100% — МЕХАНИЗМ НАЙДЕН И ПОДТВЕРЖДЁН ТЕСТОМ (repro_wick_liq.js: lev=1 → PnL +1.8%/maxDD 2.2%; lev=3 → liq=1, PnL -100%/finalEq=0 на ОДНИХ И ТЕХ ЖЕ свечах): ликвидация в движке честная изолированная маржа, но проверяется ИНТРАБАРОМ — candle.low/high касается entry×(1∓1/lev), и ОДИН флэш-вик ниже среднего входа закрывает ВСЮ позицию на уровне ликвидации; при buy(100%) маржа = весь кошелёк → финальный equity 0 → PnL -100%. При этом Max DD/эквити-кривая считаются ПО CLOSE — вик в close-эквити не виден, поэтому ран на 1× показывает крошечный DD («икс 3 не должно ликвидировать» — по close-метрикам и правда не должно, а по вику ликвидирует). НЕ БАГ МОДЕЛИ (парити с rev31 и реальными биржами сохранён) — БАГ ПРОЗРАЧНОСТИ: движок пушит liq-сигнал и счётчик, но карточка борда не показывала НИЧЕГО объясняющего. Фикс: (а) счётчик ликвидаций прокинут через ВСЕ пути статов — evaluateCode, per-coin parts (+shCulled ветка), _finishFullEval, _fullStatsOnData, финальный rescore (сумма по коинам); (б) карточки борда: пилюля «⚠ LIQ N» (оранж, title с механизмом) рядом с PnL/WR/DD/tr — «−100%» больше не появляется без объяснения; (в) редактор: при liquidations>0 — развёрнутый warn-box (механизм вика, почему 1× выглядел безопасным, что делать: ниже leverage / buy(30%) держит часть кошелька вне маржи / .sl()/.tp() стреляют ДО проверки ликвидации на том же баре). ② RESUME НА ТЕХ ЖЕ СВЕЧАХ v2 — СНАПШОТ ПОЛНОЙ ИСТОРИИ: корень жалобы «показало стратегию, которая хороша только на последних данных» — снапшот V401 хранил ТОЛЬКО последние 4000 баров (окно ПОИСКА), а финальный leaderboard рескорится на ПОЛНОЙ истории (это и есть числа борда, равные ручному прогону). Итог: поисковое окно после возобновления было верным, но рескоринг сужался до хвоста-4000 — кандидаты, отличные на хвосте и глубоко минусовые на полном исходном рэндже, начинали промоутиться в борд. Фикс: saveData пишет ПОЛНУЮ загруженную историю (guard ≤2.6MB; при переполнении/квоте — фолбэк на прежний хвост-4000), loadData отдаёт её целиком; resumed-ран капирует окно поиска сам (maxDataBars) и рескорит на тех же полных данных, что и исходный ран — борд/промоушены/числа бит-в-бит равны продолжению исходного рана. Попутно: clearData на 'stopped' (остановленный ран нерезюмляем, снапшот ~1MB не висит в localStorage вечно). ТЕСТЫ verify_v410_snapshot.js (на реальном коде блока): 1000 баров round-trip точен; 12000 баров сохранены ПОЛНОСТЬЮ; symbol/tf-гарды; clearData; 40000 «толстых» баров (>2.6MB) → фолбэк на последние 4000. ③ ПАРИТИ ПОИСКА НЕ ТРОНУТ: bench_fixed (seed 424242, budget 3000, 8 chains, 4000 bars) на HEAD до правок и после — ОДИНКОВЫЙ отпечаток (4846 effective evals / 6172 backtests / board 11) — правки только добавляют поля в stats. «Перестаёт обновлять таблицу» — часть случая с resume: после возобновления на хвосте-4000 eval-кэш чекпоинта валиден, свежие скрины не добавляют строк, борд выглядит замёрзшим (на полной истории с V410 это исчезает вместе с неправильным рескорингом); V392 signature-skip/V394 dispose-фиксы не тронуты. РЕГРЕСС: check_blocks 13/13; repro_wick_liq/repro_leverage — поведение движка бит-в-бит прежнее (liq-сигналы/статы не изменились, только новые поля); verify_v410_liq_stats.js: evaluateCode/_fullStatsOnData несут liquidations=1 на ликвидируемой стратегии; node --check не нужен (check_blocks vm.Script). -->
     <!-- V409 RENDER ERROR «Indicators.atr is not a function» — ПОЧИНЕНО (юзер: «Render error: Indicators.atr is not a function at Object.seriesJsMultiSpec (26990:46). И свечные паттерны тоже вроде не видны»): ① КОРЕНЬ — у ATR-спеки в MA_SPECS (ещё с V44) объявлен реактивный быстрый путь seriesJsMultiSpec: (n) => Indicators.atr(n), а САМОЙ ФУНКЦИИ Indicators.atr в реестре Indicators НИКОГДА НЕ СУЩЕСТВОВАЛО (ATR всё это время считался только классическим батч-путём maFn по OHLC; в series2-реестре были sma/ema/wma/alma/gaussian/kalman/cumsum/momentum/roc/stochastic/macd/bollinger/rsi + mfi из V49n — atr пропустили). Пока ATR добавлялся через пикер — ошибка оставалась незамеченной; V406-V408 темплейты стали СОЗДАВАТЬ ATR-кирпич из стратегии (пресет грузится через менеджерный путь) → первый же кадр рендера: GeneratedMABrick._computeRaw → spec.seriesJsMultiSpec(n, params) → TypeError «Indicators.atr is not a function» → исключение вылетало в EngineRendering._frame → РЕНДЕР ВСЕГО ГРАФА ПРЕРЫВАЛСЯ («Render error» тост, dirty-флаги сброшены) → свежезагруженный темплейт целиком оставался невидимым: юзер видел и «нет ATR», и «свечные паттерны не видны» (кирпичи candlepatterns были созданы и даже посчитаны — их маркеры просто не рисовались, потому что кадр умирал раньше). ② ФИКС 1: Indicators.atr РЕАЛИЗОВАНА (блоком рядом с Indicators.mfi, паттерн тот же): Wilder ATR для derive-машины — state {prevC, atr, sum, cnt}; step получает arr = [high, low, close] (ровно то, что GeneratedMABrick кладёт в derive(closeSeq, [highSeq, lowSeq, closeSeq], spec)); TR = max(h−l, |h−prevC|, |l−prevC|), прогрев = SMA(TR[1..p]) с появлением значения на баре p (побитово как maFn: tr[0]=NaN, line[p]=mean(TR[1..p])), дальше Wilder atr += (tr−atr)/p; нечисловые входы не портят состояние (return NaN). ПАРИТЕТ с эталонным maFn ПРОВЕРЕН на живых свечах BTCUSDT 4h: периоды 1/14/50 — значения идентичны (maxRel < 1e-12), индекс первого значения совпадает (p). ③ ФИКС 2 (броня): ВСЕ 4 реактивных JS-пути (seriesJsMultiSpec и seriesJsSpec × GeneratedMABrick и GeneratedOscBrick) обёрнуты в try/catch: бросок спеки больше НЕ МОЖЕТ убить рендер всего графа — один console.warn на спеку (spec.__jsSpecFailedOnce-троттл), _derivedSeq/_derivedKey сбрасываются, кирпич честно уходит в классический батч maFn-путь (для ATR — тот же Wilder по OHLC). Негативный тест: delete Indicators.atr + сброс кэшей кирпича и менеджера → warn ровно ОДИН раз, линия посчитана батч-путём, 0 pageerror, 0 «Render error». ④ Свечные паттерны: отдельных правок НЕ ТРЕБУЮТ — кирпичи candlepatterns (V388: 17 is_*-паттернов + агрегаты) работали всегда, их «невидимость» была следствием падения рендера из-за ATR; после фикса темплейт «ATR + паттерны» (atr + is_morning_star + is_evening_star + is_inside_bar + zigzag) грузится и рисуется ПОЛНОСТЬЮ: ATR-панель с линией и осью, зигзаг на главном графике, маркеры паттернов под/над барами («IB»-лейблы is_inside_bar — 212 срабатываний на 1000 баров; morning/evening star на этом датасете не стреляли — паттерны редкие по природе). ⑤ версия v409 (марки-модуль debug/exports + алиас window.__dslTempLayoutV409 = window.__dslTempLayoutV408 — маппер не менялся). РЕГРЕСС: check_blocks 13/13; node test_v406_mapper (обновлён устаревший кейс3: bb-норма V408 кладёт mult:2 — движковый дефолт; на V408-билде кейс падал ИДЕНТИЧНО — устаревшее ожидание, не регресс), test_v406_presetmgr, test_v407_locks — ALL PASS; verify_v408 на v409-файле — ALL PASS кроме устаревшей проверки строки версии (та же конвенция, что verify_v407/verify_v405); новый verify_v409 — 29/29: паритет Indicators.atr с maFn на 3 периодах, прогон стратегии atr+паттерны → темп-пресет → Load → 0 «Render error»/0 pageerror, живой ATR (реактивный путь) == батч-референс (rel<1e-9), candlepatterns-маркеры рисуются, гвард-негативный тест (спека брошена → 1 warn → батч-фолбэк рисует); скриншоты темп-лейаута и гвард-фолбэка. -->
     <!-- V408 TEMP LAYOUT — FULL DSL COVERAGE + OSCILLATOR LEVEL LINES (юзер: «zig_dir(p) и marubozu не показывает в индикаторах. То же is_morning_star() и прочие стар индикаторы. Проверь, чтобы все было. И да, если всякие осцилляторы должны быть больше или меньше какого то значения в стратегии, то отмечай эти уровни там горизонтальной линии»): ① МАППЕР ТЕМП-ЛЭЙАУТА РАСШИРЕН С ~40 ДО ~100 ВЫЗОВОВ ДВИЖКА — «проверь, чтобы все было»: zig_dir/zig_pct → кирпич zigzag в percent-режиме (deviation = p — ОДИН И ТОТ ЖЕ СМЫСЛ: в движке p это % порог разворота getZigPair, свинги, которыми торгует стратегия, видны на главном графике); ВСЕ 18 is_*-паттернов → кирпич candlepatterns (pattern-селект), причём и БЕЗ СКОБОК — голые идентификаторы is_hammer/uptrend/squeeze… тоже ловятся; is_doji(thr)/is_marubozu(thr) → dojiThr/maruThr; new_high/new_low → structure (фиксы флагов: только NH/NL), higher_high/lower_low → structure (только HH/LL), breakout/breakdown → breakout (одна сторона), pivot_high/pivot_low(left,right) → pivots, uptrend/downtrend/sideways(period,pctRange) и rising/falling(src,n) → trendstate (mode trend/slope), bullish/bearish_divergence(osc,lookback) → divergence (osc-селект из 10 поддерживаемых: rsi/mfi/tsi/stoch/wavetrend→wt/sqzmom/roc/cci/willr/coppock, oscPeriod = 1-й числовой арг осциллятора); uo(p1,p2,p3) → UO, coppock(rl,rs,wp) → coppock (roc2=rl, roc1=rs, wmaLen=wp — движковый порядок), mom(p)/change(src,n)/pct_change(src,n) → mom (abs/pct), fisher, tsi(long,short), ppo, kvo, stochf, wavetrend, force_index, eom, bop, mass_index, nvi, pvi, sqzmom, squeeze, entropy, hurst, atr_pct, bbw, slope(src,p), range_pos(n), zscore(src,p)→zscore(mode classic), correlation(a,b,p)→correlation (srcA/srcB — голые OHLCV-селекты), kama(c,p,fast,slow), zlema, median, vwlr/vwls, bars_since_high/low → bars_since, avwap("w"|"m"|"y") → avwap (СТРОКА-аргумент — это anchor, больше не скип; прочие строковые аргументы = MTF, скип как было). НОВОЕ ПОЛЕ spec.norm — ДЕФОЛТЫ ДВИЖКА для пропущенных аргументов заливаются в cfg: паритет значений по построению (er() в стратегии значит er(20) — движковый дефолт, а НЕ дефолт кирпича 10; zig_dir() значит deviation 2) + СТАБИЛЬНЫЕ КЛЮЧИ ДЕДУПА (zig_dir(2)+zig_pct(2) → ОДИН кирпич zigzag; rsi() и rsi(14) → один кирпич). ЧЕСТНЫЙ СКИП: tr/gap_up/gap_down/is_volatile/is_quiet/bars_since(условие) считаются skipped и попадают в тост (кирпича нет). ② УРОВНИ ОСЦИЛЛЯТОРОВ — ГОРИЗОНТАЛЬНЫЕ ЛИНИИ (вторая половина запроса): каждое сравнение в стратегии osc > v / osc < v / osc >= v / osc <= v (в любом порядке операндов, «30 < rsi(rp)» тоже ловится), cross_up/crossed_up(osc, v), cross_down/crossed_down(osc, v), cross/crossed(osc, v), between(osc, lo, hi) и RangeCheck «osc in lo…hi» → customLevel {value, color, dash, width, visible} на cfg СООТВЕТСТВУЮЩЕГО кирпича через механизм customLevels V372 (конструктор адоптит, _drawLevels рисует после META-уровней, getAutoFitRange расширяет Y-диапазон панели — линия видна даже вне данных, пресеты/снапшоты сериализуют): ЗЕЛЁНАЯ #3fb950 = зона НИЖЕ значения («rsi < 30» — классический зелёный oversold-уровень 30), КРАСНАЯ #f85149 = зона ВЫШЕ («rsi > 70» — классический красный overbought-уровень 70; перевёрнутые операнды «40 < rsi» инвертируют оператор), ЯНТАРНАЯ #d29922 = кросс без направления; cross_up(osc, v) — ЗЕЛЁНЫЙ бычий триггер (классический cross_up(rsi,30)), cross_down — КРАСНЫЙ медвежий; between / «osc in [lo, hi]» — пара зелёный низ + красный верх; кап 6 уровней на кирпич, дедуп по значению 1e-9; уровни ТОЛЬКО на панельных кирпичах (brickRegistry.get(type).META.panelMode === 'separate' — на оверлеях «30» на ценовой шкале бессмысленна); константа = Number/Percent/@param-дефолт/UnaryOp±; сравнение осциллятора с ДРУГИМ индикатором уровней не даёт. ДЕДУП-КЛЮЧ БЕЗ customLevels: rsi(rp)<30 && rsi(rp)>70 дают ОДИН кирпич rsi с двумя уровнями, а не два кирпича. ③ DEBUG-EXPORT window.__dslTempLayoutV408 {build, publish} — маппер без прогона бэктеста (для verify_v408). ④ ГАРД «уже опубликовано» ПЕРЕЖИВАЕТ ПЕРЕОТКРЫТИЕ ЛАБЫ: переоткрытие модалки создаёт НОВЫЙ инстанс модуля (старый disposed, V395), замыкание теряло код и первый же повторный ран заменял temp-слот идентичным пресетом (новый id, дёрганье списка) — гард теперь зеркалится в window.__dslTempLayoutLastCode (умирает вместе со страницей: после перезагрузки temp-пресета и так нет, первый ран публикует как раньше). ⑤ версия v408 (марки-модуль debug/exports). РЕГРЕСС: check_blocks 13/13; verify_v408: геном-паттерн юзера (zig_dir(zp)+is_morning_star+is_evening_star) → zigzag{mode:percent, deviation:2, showFibs:no} + 2 candlepatterns; rsi-стратегия → ОДИН rsi{period:14} с customLevels [30 зелёный пол, 70 красный потолок]; kitchen-sink (mom/uo()/cross_up(rsi,40)/between(cci,±100)/alligator/is_marubozu(0.8)/squeeze()/entropy(30)>0.9/coppock<0/zig_pct) → все 10 кирпичей с уровнями uo=50, rsi=40, cci=-100/+100, entropy=0.9, coppock=0; Load кладёт кирпичи на график, инстанс rsi несёт customLevels 30/70; rerun того же кода — слот один; v407-фикс Locks-API не тронут; 0 pageerror. -->
     <!-- V407 TEMP LAYOUT AUTO-ON-RUN + LOCKS-API-DENY FIX (юзер: «Ну и где? Я врубил basic rsi стратегию, и никакого лэйаута не появилось. А после ивента, я запустил стратегию и получил === Chart Engine error report === … SecurityError: Failed to execute 'request' on 'LockManager': Access to the Locks API is denied in this context. at Object.acquire / at runParallelLab / at q.onclick»): ① ГЛАВНОЕ: ВРЕМЕННЫЙ ЛЭЙАУТ ТЕПЕРЬ ПОЯВЛЯЕТСЯ САМ — V406 требовал нажать кнопку 📐, юзер же ждал «в списке появляется лэйаут текущей стратегии запущенной»: КАЖДЫЙ УСПЕШНЫЙ ▶ Run редактора автоматически публикует temp-пресет из индикаторов СТРАТЕГИИ КОТОРАЯ ЗАПУЩЕНА (тот же buildTempLayoutFromStrategy: AST → кирпичи с @param-дефолтами, дедуп, MTF-скип; PresetManager.upsertTemp — единственный temp-слот, янтарный бейдж «temp» в Indicators › Presets, живёт до перезагрузки; имя = имя сохранения при точном совпадении кода ce_dsl_custom_v1, иначе первый //-комментарий, иначе «strategy»). Публикация ТОЛЬКО на успешном ране (после _saveLastRun), авто-путь молчит при parse-ошибке/ноль узнанных кирпичей/недоступном PresetManager (ран уже отчитался сам — авто-путь не нойзит), повторный ран ТОГО ЖЕ кода — no-op (никакого чурна списка и тост-шума: гард _tmpAutoLastCode — слот обновляется когда драфт/дефолты @param изменились); явная 📐 осталась как была (ручной ребилд с тостом) и синхронизирует гард. Тост авто-пути: «temp layout "Basic RSI": N indicators added (from run)». ② ОШИБКА LOCKMANAGER НА КАЖДОМ СТАРТЕ РАНА ПОЧИНЕНА — КОРЕНЬ: в V401-keepalive (anti-freeze Web Lock) acquire() оборачивал navigator.locks.request в try/catch, но контекст БЕЗ права на Locks API (сандбокс-iframe about:srcdoc — превью файла в чате; Permissions-Policy deny) НЕ БРОСАЕТ исключение синхронно — он РЕДЖЕКТИТ промис АСИНХРОННО: try/catch его не видит, необработанный rejection прилетал в глобальный error-report на КАЖДОМ ▶ Invent/Run («Access to the Locks API is denied in this context»). Фикс: к промису запроса прицеплен .catch (silent-глотает + чистит _release, чтобы release() не пытался отпускать несуществующий лок); синхронный throw тоже пойман отдельным try/catch внутри acquire. Keepalive — best-effort анти-фриз оптимизация: в denying-контекстах ран просто течёт без лока (анти-фриз там и не применим), сам ран НЕ БЛОКИРУЕТСЯ и отчётов об ошибках больше не порождает. ③ версия v407 (марки-модуль debug/exports). РЕГРЕСС: check_blocks 13/13; node-тесты маппера v406 не тронуты (те же 5 кирпичей на геном-стратегии); e2e verify_v407: ▶ Run «Basic RSI» → temp-пресет появился в списке сам (янтарный бейдж, имя из //-комментария), повторный ран — слот один и тот же (без дублей), смена кода → слот обновился, Load кладёт rsi на график, reload → temp исчез; locks.request-реджект (фейк-навигатор с denying-локами) глотается тихо — 0 unhandledrejection, ран стартует; 0 pageerror. -->
@@ -76919,6 +76922,20 @@ class RatioAdapter extends DataSourceAdapter {
         'XAUUSDT': ['PAXGUSDT', 'XAUUSDT'],
     };
 
+    /** V412-delist-stale: newest-candle freshness window for a kline candidate.
+     *  A live series' newest candle is the CURRENT candle (its open time is
+     *  ≤ 1 period old), so 3 periods is a safe "this symbol still trades on
+     *  this endpoint" test. Native sub-TF × aggregation factor, so non-native
+     *  TFs (3d/2w) judge the aggregated period. */
+    _freshLimitMs() {
+        try {
+            const { nativeTf, factor } = this._nativeTfFor(this.timeframe);
+            return 3 * tfToMs(nativeTf) * (factor || 1);
+        } catch (_) {
+            return 3 * 24 * 3600 * 1000;
+        }
+    }
+
     async _fetchKlinesWithFallback(symbol, limit) {
         // V113: check if this symbol has aliases (e.g. XAUUSDT → try PAXGUSDT first)
         const aliases = RatioAdapter.XAU_ALIASES[symbol] || [symbol];
@@ -76954,12 +76971,28 @@ class RatioAdapter extends DataSourceAdapter {
         // If knownPerp=true: try perp FIRST (skip wasted spot request).
         // If knownPerp=false: try spot FIRST (skip wasted perp request).
         // Only fall back to the other if the primary fails.
+        // V412-delist-stale: prefer a FRESH candidate over a merely non-empty
+        //   one. Exchanges keep serving klines for DELISTED symbols (Bybit
+        //   spot PAXGUSDT: delisted ~2025-03, the kline endpoint still
+        //   returns history ending at the delisting date) — a stale-but-
+        //   nonempty spot response used to shadow the LIVE perp series, so
+        //   a quote-currency chart in PAXG units cut off at the delisting
+        //   date although fresh data exists («обрывается на очень давно,
+        //   хотя есть все свежие данные»). Every candidate's newest candle
+        //   is checked against a 3×interval window: the first FRESH
+        //   candidate wins immediately (live symbols keep the exact same
+        //   request order, no extra requests); a stale one is remembered
+        //   only as a fallback, so dead-but-listed symbols with no fresher
+        //   endpoint still work.
+        const freshLimitMs = this._freshLimitMs();
+        let firstNonEmpty = null;
         for (const alias of aliases) {
             // V116: determine which endpoint to try FIRST.
             //   knownPerp → perp first.
             //   !knownPerp → spot first.
             //   Alias ≠ original symbol (e.g. PAXGUSDT for XAUUSDT) → spot first
-            //     (PAXGUSDT is a spot token, always try spot).
+            //     (V412: on Bybit PAXG spot is DELISTED — its stale history
+            //     now loses to the fresh linear series below).
             const primaryPerp = knownPerp && alias === symbol;
             const secondaryPerp = !primaryPerp;
 
@@ -76967,7 +77000,13 @@ class RatioAdapter extends DataSourceAdapter {
             try {
                 const data = await _fetchAll(alias, primaryPerp);
                 if (data.length > 0) {
-                    return { candles: this._transformKlines(data), usedPerp: primaryPerp };
+                    const candles = this._transformKlines(data);
+                    if (candles.length > 0) {
+                        if (Date.now() - candles[candles.length - 1]._x <= freshLimitMs) {
+                            return { candles, usedPerp: primaryPerp };
+                        }
+                        if (!firstNonEmpty) firstNonEmpty = { candles, usedPerp: primaryPerp };
+                    }
                 }
             } catch (e) { /* primary failed — try secondary */ }
 
@@ -76975,11 +77014,17 @@ class RatioAdapter extends DataSourceAdapter {
             try {
                 const data = await _fetchAll(alias, secondaryPerp);
                 if (data.length > 0) {
-                    return { candles: this._transformKlines(data), usedPerp: secondaryPerp };
+                    const candles = this._transformKlines(data);
+                    if (candles.length > 0) {
+                        if (Date.now() - candles[candles.length - 1]._x <= freshLimitMs) {
+                            return { candles, usedPerp: secondaryPerp };
+                        }
+                        if (!firstNonEmpty) firstNonEmpty = { candles, usedPerp: secondaryPerp };
+                    }
                 }
             } catch (e) { /* both failed — try next alias */ }
         }
-        return { candles: [], usedPerp: true };
+        return firstNonEmpty || { candles: [], usedPerp: true };
     }
 
     /** Fetch JSON with timeout + CORS proxy fallback (same as BinanceAdapter). */
@@ -77828,6 +77873,17 @@ class BybitRatioAdapter extends RatioAdapter {
             return allData;  // raw ByBit arrays, will be transformed by _transformKlines
         };
 
+        // V412-delist-stale: prefer a FRESH candidate over a merely non-empty
+        //   one. Bybit spot keeps serving klines for DELISTED symbols —
+        //   PAXGUSDT spot was delisted (~2025-03) but the kline endpoint
+        //   still returns history ending at the delisting date, and that
+        //   stale spot response shadowed the LIVE perp series: a quote
+        //   chart in PAXG units on Bybit cut off at the delisting date
+        //   although fresh perp data exists («обрывается на очень давно,
+        //   хотя есть все свежие данные»). Same freshness-preference scan
+        //   as RatioAdapter — see the full rationale there.
+        const freshLimitMs = this._freshLimitMs();
+        let firstNonEmpty = null;
         for (const alias of aliases) {
             const primaryPerp = knownPerp && alias === symbol;
             const secondaryPerp = !primaryPerp;
@@ -77837,7 +77893,12 @@ class BybitRatioAdapter extends RatioAdapter {
                 const rawData = await _fetchAll(alias, primaryPerp);
                 if (rawData.length > 0) {
                     const candles = this._transformKlines(rawData);
-                    if (candles.length > 0) return { candles, usedPerp: primaryPerp };
+                    if (candles.length > 0) {
+                        if (Date.now() - candles[candles.length - 1]._x <= freshLimitMs) {
+                            return { candles, usedPerp: primaryPerp };
+                        }
+                        if (!firstNonEmpty) firstNonEmpty = { candles, usedPerp: primaryPerp };
+                    }
                 }
             } catch (e) { /* primary failed — try secondary */ }
 
@@ -77846,11 +77907,16 @@ class BybitRatioAdapter extends RatioAdapter {
                 const rawData = await _fetchAll(alias, secondaryPerp);
                 if (rawData.length > 0) {
                     const candles = this._transformKlines(rawData);
-                    if (candles.length > 0) return { candles, usedPerp: secondaryPerp };
+                    if (candles.length > 0) {
+                        if (Date.now() - candles[candles.length - 1]._x <= freshLimitMs) {
+                            return { candles, usedPerp: secondaryPerp };
+                        }
+                        if (!firstNonEmpty) firstNonEmpty = { candles, usedPerp: secondaryPerp };
+                    }
                 }
             } catch (e) { /* both failed — try next alias */ }
         }
-        return { candles: [], usedPerp: true };
+        return firstNonEmpty || { candles: [], usedPerp: true };
     }
 }
 
@@ -130651,6 +130717,12 @@ class StrategyRunner {
     this.liquidations = 0;
     this.forcedExits  = 0;   // U27 — end-of-test auto-settles
     this.leverageChanges = 0;
+    // V411 — leverage transparency: the HIGHEST effective (notional /
+    // margin) leverage any position actually carried, and the first
+    // liquidation's verifiable numbers. Surfaced in stats so a −100%
+    // card can always be checked: liq needs an entry×(1∓1/lev) touch.
+    this.maxPosLev = 1;
+    this.liqFirst  = null;
 
     this.trades = [];
     // LIGHT MODE (optimizer evaluations): the per-bar hold curve and the
@@ -130830,6 +130902,20 @@ class StrategyRunner {
 
     // Runtime state — identical reset to the constructor
     this.balance = this.options.initialBalance;
+    // V411 — STANDING LEVERAGE RESET (the «leverage 1 → any other number
+    // shows −100%» bug, root cause): rebind() reset the position, the
+    // vol-target spec and _levManual, but NOT the standing this.leverage.
+    // The Lab runs thousands of candidates through ONE pooled runner per
+    // data slice; a candidate with an explicit leverage(5) left
+    // this.leverage = 5 behind, and every LATER candidate without a
+    // leverage line (genome lev=1 emits none) silently opened at 5× —
+    // phantom liquidations → −100% board cards with a LIQ pill and, in
+    // light mode, an empty signal list («ни одной входки и сигнала не
+    // было»). The editor run of the same code used a fresh runner and
+    // showed the honest 1× numbers — the impossible 1.1× «liquidation»
+    // on BTC. Reset to the same seed the constructor uses; candidates
+    // with their own leverage line re-apply it via initActions below.
+    this.leverage = Math.max(1, Number(this.options.leverage) || 1);
     this.position = {
       size: 0,
       side: 'flat',
@@ -130849,6 +130935,8 @@ class StrategyRunner {
     this.liquidations     = 0;
     this.forcedExits      = 0;   // U27 — end-of-test auto-settles
     this.leverageChanges  = 0;
+    this.maxPosLev        = 1;   // V411 — leverage transparency
+    this.liqFirst         = null;
     this.trades           = [];
     this.signals          = this.light ? { push() {} } : [];
     // U29 — trace state resets with the strategy (fresh rules, no stale
@@ -139242,6 +139330,7 @@ class StrategyRunner {
       this.balance += pos.cost - newCost;
       pos.cost     = newCost;
       pos.leverage = Math.max(1, notional / Math.max(newCost, 1e-12));
+      if (pos.leverage > this.maxPosLev) this.maxPosLev = pos.leverage;   // V411
     }
 
     this.leverage = v;
@@ -139404,6 +139493,7 @@ class StrategyRunner {
     if (this.position.side === 'long' && this.position.cost > 0) {
       const notional = this.position.size * this.position.avgPrice;
       this.position.leverage = Math.max(1, notional / this.position.cost);
+      if (this.position.leverage > this.maxPosLev) this.maxPosLev = this.position.leverage;   // V411
     }
 
     // Protective exit levels from buy(...).sl/tp/tsl — stored as percents
@@ -139549,6 +139639,7 @@ class StrategyRunner {
     if (this.position.side === 'short' && this.position.cost > 0) {
       const notional = this.position.size * this.position.avgPrice;
       this.position.leverage = Math.max(1, notional / this.position.cost);
+      if (this.position.leverage > this.maxPosLev) this.maxPosLev = this.position.leverage;   // V411
     }
 
     // Protective exits: for a short, sl() triggers when price RISES x%,
@@ -139821,6 +139912,11 @@ class StrategyRunner {
     if (pos.side === 'short') {
       const liqPrice = pos.avgPrice * (1 + 1 / lev);
       if (candle.high >= liqPrice) {
+        // V411 — first liquidation's verifiable numbers (stats.liqFirst)
+        if (!this.liqFirst) {
+          this.liqFirst = { time: candle.time, bar: this.realBar(), side: 'short',
+            entry: pos.avgPrice, lev, level: liqPrice, extreme: candle.high };
+        }
         // Force-buy-back at the liquidation level; slippage is
         // unfavorable — the fill lands ABOVE the level.
         const fill = liqPrice * (1 + this.options.slippage / 100);
@@ -139833,6 +139929,11 @@ class StrategyRunner {
     if (liqPrice <= 0) return;
 
     if (candle.low <= liqPrice) {
+      // V411 — first liquidation's verifiable numbers (stats.liqFirst)
+      if (!this.liqFirst) {
+        this.liqFirst = { time: candle.time, bar: this.realBar(), side: 'long',
+          entry: pos.avgPrice, lev, level: liqPrice, extreme: candle.low };
+      }
       const fill = Math.max(0, liqPrice * (1 - this.options.slippage / 100));
       this.executeSellAtPrice(pos.size, fill, 'liquidation', candle);
     }
@@ -140254,6 +140355,9 @@ class StrategyRunner {
         liquidations:  this.liquidations,
         forcedExits:   this.forcedExits ?? 0,
         leverageChanges: this.leverageChanges,
+        // V411 — leverage transparency (see maxPosLev/liqFirst)
+        maxPositionLeverage: this.maxPosLev || 1,
+        liqFirst:            this.liqFirst || null,
       },
     };
   }
@@ -147080,10 +147184,12 @@ function genomeToCode(g) {
 
 function genomeLevLines(g) {
   const out = [];
-  if (g.levNone) {
-    // NO-LEVERAGE RUN — pin 1× explicitly so the header's leverage
-    // setting cannot leak into the backtest: without this line the
-    // runner would fall back to the top-bar leverage (often 3×).
+  if (g.levNone || (!(g.levVol) && (g.lev | 0) === 1)) {
+    // V411 — pin 1× explicitly (also for plain lev=1 genomes, not just
+    // levNone): without a line the runner falls back to the ambient
+    // leverage seed — the editor's top-bar setting (often 3×) — so a
+    // board card found at 1× silently ran 3× when re-run from the
+    // editor. The pin makes board and editor numbers identical.
     out.push('leverage(1)');
     out.push('');
   } else if (g.levVol) {
@@ -148587,6 +148693,12 @@ class StrategyLab {
         totalPnl:    stats.totalPnl || 0,
         maxDrawdown: stats.maxDrawdown || 0,
         profitFactor: isFinite(stats.profitFactor) ? stats.profitFactor : null,
+        // V410 — surface liquidations so a -100% card is self-explaining
+        liquidations: stats.liquidations | 0,
+        // V411 — the leverage the position(s) ACTUALLY carried + the first
+        // liquidation's verifiable numbers (entry / level / extreme)
+        maxPositionLeverage: stats.maxPositionLeverage || 1,
+        liqFirst:            stats.liqFirst || null,
       },
       code,
     };
@@ -148627,6 +148739,11 @@ class StrategyLab {
       totalPnl:     st.totalPnl || 0,
       maxDrawdown:  st.maxDrawdown || 0,
       profitFactor: isFinite(st.profitFactor) ? st.profitFactor : null,
+      // V410 — the rescore is where a -100% card gets its explanation
+      liquidations: st.liquidations | 0,
+      // V411 — leverage transparency (see evaluateCode)
+      maxPositionLeverage: st.maxPositionLeverage || 1,
+      liqFirst:            st.liqFirst || null,
     };
     const t10 = this._t10FromRun(res);
     if (t10) out.t10 = t10;
@@ -148723,6 +148840,11 @@ class StrategyLab {
         totalPnl:    stats.totalPnl || 0,
         maxDrawdown: stats.maxDrawdown || 0,
         profitFactor: isFinite(stats.profitFactor) ? stats.profitFactor : null,
+        // V410 (was missed here) + V411 — liquidations and the actual
+        // position leverage ride every per-coin window path too
+        liquidations: stats.liquidations | 0,
+        maxPositionLeverage: stats.maxPositionLeverage || 1,
+        liqFirst:            stats.liqFirst || null,
       },
     };
   }
@@ -148860,6 +148982,8 @@ class StrategyLab {
         totalPnl:    this._weightedPnl(perCoin),
         maxDrawdown: Object.values(perCoin).reduce((m, st) => Math.max(m, st?.maxDrawdown || 0), 0),
         profitFactor: primaryStats?.profitFactor ?? null,
+        liquidations: Object.values(perCoin).reduce((s, st) => s + (st?.liquidations || 0), 0),
+        maxPositionLeverage: Object.values(perCoin).reduce((m, st) => Math.max(m, st?.maxPositionLeverage || 1), 1),
         perCoin,
       },
       code,
@@ -149000,6 +149124,8 @@ class StrategyLab {
                 totalPnl:    st.totalPnl || 0,
                 maxDrawdown: st.maxDrawdown || 0,
                 profitFactor: null,
+                liquidations: st.liquidations | 0,
+                maxPositionLeverage: st.maxPositionLeverage || 1,
               },
             };
           }
@@ -149015,6 +149141,8 @@ class StrategyLab {
             totalPnl:    stats.totalPnl || 0,
             maxDrawdown: stats.maxDrawdown || 0,
             profitFactor: isFinite(stats.profitFactor) ? stats.profitFactor : null,
+            liquidations: stats.liquidations | 0,
+            maxPositionLeverage: stats.maxPositionLeverage || 1,
           },
         });
       } else {
@@ -150812,6 +150940,8 @@ class StrategyLab {
           maxDrawdown: Object.values(perCoin).reduce((m, st) => Math.max(m, st?.maxDrawdown || 0), 0),
           winRate:     perCoin[this.primary.name]?.winRate ?? entry.stats?.winRate ?? null,
           profitFactor: perCoin[this.primary.name]?.profitFactor ?? entry.stats?.profitFactor ?? null,
+          liquidations: Object.values(perCoin).reduce((s, st) => s + (st?.liquidations || 0), 0),
+          maxPositionLeverage: Object.values(perCoin).reduce((m, st) => Math.max(m, st?.maxPositionLeverage || 1), 1),
           perCoin,
         };
         entry.rescored = true;
@@ -152954,7 +153084,7 @@ window.__dslMarksV375 = (function () {
         const cur = curSymTf();
         const a = state.active;
         return {
-            version: 'v409',
+            version: 'v412',
             mode: state.mode,
             cfg: state.cfg,
             stamp: cur.stamp,
@@ -152976,7 +153106,7 @@ window.__dslMarksV375 = (function () {
     }
 
     return {
-        version: 'v409',
+        version: 'v412',
         setResult, clear, removeMarks: clear, clearIfOwnedBy, getActive,
         hasResult, isEnabled, setEnabled, getMode, setMode, renderOverlay,
         getConfig, setConfig,                   // V397: rich appearance settings
@@ -153077,10 +153207,18 @@ window.__dslTabsV376 = (function () {
         if (!stats) return '';
         const cls = (v) => (v > 0.0001 ? ' pos' : (v < -0.0001 ? ' neg' : ''));
         const f = (v, d) => (isFinite(v) ? (Math.round(v * Math.pow(10, d)) / Math.pow(10, d)) : 0);
+        // V410/V411 — a -100% PnL card must explain itself: liquidations
+        // (the isolated margin wiped when price touches entry×(1∓1/lev))
+        // are the #1 cause of a sudden -100%. V411 adds the leverage the
+        // positions ACTUALLY carried, so the pill is verifiable.
+        const liq = (stats.liquidations | 0);
+        const maxLev = (stats.maxPositionLeverage || 1);
+        const needDrop = maxLev > 1 ? (100 / maxLev) : null;
         return '<span class="ind-dsl-pill' + cls(stats.totalPnl) + '">PnL ' + f(stats.totalPnl, 1) + '%</span>' +
             '<span class="ind-dsl-pill">WR ' + f(stats.winRate, 0) + '%</span>' +
             '<span class="ind-dsl-pill neg">DD ' + f(stats.maxDrawdown, 1) + '%</span>' +
-            '<span class="ind-dsl-pill">' + (stats.totalTrades | 0) + ' tr</span>';
+            '<span class="ind-dsl-pill">' + (stats.totalTrades | 0) + ' tr</span>' +
+            (liq > 0 ? '<span class="ind-dsl-pill" style="color:#f0883e" title="' + liq + ' liquidation(s): price touched entry×(1−1/lev) (long) / entry×(1+1/lev) (short) — the whole isolated margin was force-closed there. Positions actually carried up to ' + f(maxLev, 1) + '× effective leverage (a liq needs a ' + (needDrop != null ? f(needDrop, 1) : '?') + '% adverse move from entry).">⚠ LIQ ' + liq + '</span>' : '');
     }
     function barRow(label, normalized, level, hint) {
         const pctW = Math.max(2, Math.min(100, Math.round((normalized || 0) * 100)));
@@ -155026,6 +155164,11 @@ window.__dslTabsV376 = (function () {
             // user explicitly stopped).
             try { RT.stopReq = true; } catch (_) {}
             try { _ckptSave('stopped', null, true); } catch (_) {}
+            // V410 — a manually stopped run is NOT resumable (status 'stopped'
+            // never auto-resumes), so its dataset snapshot is dead weight:
+            // drop it here instead of pinning up to ~1MB of localStorage
+            // until some future run overwrites it.
+            try { window.__dslRunCkptV399.clearData(); } catch (_) {}
             if (RT.job) { stopParallelLab(); return; }
             if (RT.jobSingle) { try { RT.jobSingle.requestStop(); } catch (_) {} }
         };
@@ -155266,31 +155409,61 @@ window.__dslLabKeepaliveV401 = {
 // самовольно» — after a crash/reload the chart re-loads from the feed and
 // may carry a different bar count; the resumed search then ran on OTHER
 // data. The dataset the search uses is snapshotted into localStorage ONCE
-// per run start (the engine caps to the last 4000 bars — the snapshot
-// stores exactly that slice), and the auto-resume prefers it over the
-// freshly loaded chart candles. Cleared when a run finishes (status done).
+// per run start — since V410 the FULL loaded history (fallback: the last
+// 4000 bars when the quota denies it), because the final leaderboard is
+// re-scored on the full history — the resumed run must rescore on the same
+// data the original run's board numbers came from — and the auto-resume
+// prefers the snapshot over the freshly loaded chart candles. Cleared when
+// a run finishes (status done) or is stopped.
 Object.assign(window.__dslRunCkptV399, {
     DATA_KEY: 'ce_dsl_run_data_v1',
     _dataCacheS: '',
+    _encodeFlat(ohlcv, from, to) {
+        const n = to - from;
+        const flat = new Array(n * 6);
+        for (let i = 0; i < n; i++) {
+            const c = ohlcv[from + i];
+            const j = i * 6;
+            flat[j]     = c.time;
+            flat[j + 1] = c.open;
+            flat[j + 2] = c.high;
+            flat[j + 3] = c.low;
+            flat[j + 4] = c.close;
+            flat[j + 5] = c.volume;
+        }
+        return { n, flat };
+    },
     saveData(dataObj) {
         try {
             const ohlcv = dataObj && dataObj.ohlcv;
             if (!ohlcv || ohlcv.length < 30) return;
-            const slice = ohlcv.length > 4000 ? ohlcv.slice(ohlcv.length - 4000) : ohlcv;
-            const n = slice.length;
-            const flat = new Array(n * 6);
-            for (let i = 0; i < n; i++) {
-                const c = slice[i];
-                const j = i * 6;
-                flat[j]     = c.time;
-                flat[j + 1] = c.open;
-                flat[j + 2] = c.high;
-                flat[j + 3] = c.low;
-                flat[j + 4] = c.close;
-                flat[j + 5] = c.volume;
+            // V410 — SNAPSHOT THE FULL HISTORY, not just the 4000-bar search
+            // window. The engine searches on the LAST maxDataBars but the
+            // final leaderboard is RE-SCORED on the FULL history — so the
+            // board numbers of the original run came from the whole loaded
+            // range. Storing only the tail made every resumed run re-score
+            // its board on the last-4000 slice: strategies that were great
+            // there but deep-negative on the original range got promoted
+            // («возобновление некорректно захватило свечи»). With the full
+            // snapshot the resumed run is bit-identical to the original one:
+            // same search window (the lab caps it itself), same full-history
+            // rescore, same promotions.
+            const sym = dataObj.symbol || '', tfv = dataObj.tf || '';
+            // 1st choice: the whole loaded history (a 6-number flat row is
+            // ~60-80 JSON chars; ~10k bars ≈ 0.8MB — well inside the quota).
+            const full = this._encodeFlat(ohlcv, 0, ohlcv.length);
+            const sFull = JSON.stringify({ v: 401, symbol: sym, tf: tfv, bars: full.n, flat: full.flat });
+            if (sFull.length <= 2600000) {
+                if (sFull === this._dataCacheS) return;
+                this._dataCacheS = sFull;
+                try { localStorage.setItem(this.DATA_KEY, sFull); return; } catch (_) {}
+                // fell through — quota rejected the full snapshot; fall back
             }
-            const rec = { v: 401, symbol: dataObj.symbol || '', tf: dataObj.tf || '', bars: n, flat };
-            const s = JSON.stringify(rec);
+            // 2nd choice (huge history or quota deny): the engine's own
+            // search window — the last 4000 bars (previous V401 behavior).
+            const from = ohlcv.length > 4000 ? ohlcv.length - 4000 : 0;
+            const tail = this._encodeFlat(ohlcv, from, ohlcv.length);
+            const s = JSON.stringify({ v: 401, symbol: sym, tf: tfv, bars: tail.n, flat: tail.flat });
             if (s.length > 3000000) return;   // stay far below the 5MB quota
             if (s === this._dataCacheS) return;   // unchanged dataset — skip the write
             this._dataCacheS = s;
@@ -157075,6 +157248,41 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
             (result.signals && result.signals.length ? markRowHtml() : '') +
             ((st.liquidations || st.forcedExits) ?
                 '<div class="ind-dsl-status">⚠ liquidations: ' + (st.liquidations | 0) + ' · end-of-test settles: ' + (st.forcedExits | 0) + '</div>' : '') +
+            // V410/V411 — WHY the -100% happened, with VERIFIABLE numbers:
+            // stats.liqFirst carries the first liquidation's date, entry,
+            // EFFECTIVE leverage, forced-close level and the bar's extreme,
+            // so the claim can be checked against the chart candle by candle.
+            ((st.liquidations | 0) > 0 ? (() => {
+                const liqN = st.liquidations | 0;
+                const lf = st.liqFirst || null;
+                const maxLev = st.maxPositionLeverage || 1;
+                const f = (v, d) => (isFinite(v) ? (Math.round(v * Math.pow(10, d)) / Math.pow(10, d)) : 0);
+                const fmtPx = (v) => (isFinite(v) ? Math.round(v).toLocaleString('en-US') : '?');
+                const when = lf && lf.time ? new Date(lf.time * 1000).toISOString().slice(0, 16).replace('T', ' ') + ' UTC' : null;
+                const sideTxt = lf ? (lf.side === 'short' ? 'SHORT' : 'LONG') : null;
+                const dropNeeded = (lf && lf.lev > 1) ? (100 / lf.lev) : (maxLev > 1 ? 100 / maxLev : null);
+                const lines = [
+                    '⚠ ' + liqN + ' liquidation' + (liqN > 1 ? 's' : '') + ' — the position\'s isolated margin was force-closed and lost entirely (an all-in margin ⇒ PnL −100%).',
+                ];
+                if (lf) {
+                    lines.push(
+                        'First liquidation (check it on the chart): ' + when + ' · ' + sideTxt +
+                        ' · entry ' + fmtPx(lf.entry) + ' · effective leverage ×' + f(lf.lev, 2) +
+                        ' → force-closed at ' + fmtPx(lf.level) +
+                        (lf.side === 'short'
+                            ? ' (bar high ' + fmtPx(lf.extreme) + ')'
+                            : ' (bar low ' + fmtPx(lf.extreme) + ')')
+                    );
+                }
+                if (dropNeeded != null) {
+                    lines.push('The math: a liquidation needs a ' + f(dropNeeded, 1) + '% adverse move from the entry (1/lev). At ×1.1 that is −90.9% — on BTC that never happens; if you ever see a liq at a low leverage, the position\'s EFFECTIVE leverage was higher than the code line.');
+                }
+                if (maxLev > 1) {
+                    lines.push('Highest effective leverage any position carried in this run: ×' + f(maxLev, 2) + '. Effective leverage = notional / margin — it grows with the code\'s leverage(...), DCA adds at higher leverage and mid-trade `leverage = N` re-levering.');
+                }
+                lines.push('Fix: lower the leverage, size down (buy(30%) keeps the rest of the wallet out of margin), or add .sl()/.tp() protection — protective stops fire BEFORE the liquidation check on the same bar.');
+                return _errBox('warn', lines.join('\n'));
+            })() : '') +
             '<canvas class="ind-dsl-spark" height="84"></canvas>' +
             _yearChips(result) +
             '<div class="ind-dsl-trades">' +
