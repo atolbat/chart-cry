@@ -48,6 +48,9 @@
     <!-- V405 COIN-SCOPED SAVE + OPTIMIZER PARAM TRAIL ROUND (юзер: «Добавь возможность сохранять стратегию для текущей монеты только. / И ещё, когда оптимайз идет, нужно писать с каких параметров до каких апрооетимтзированл. От есть прошлые задания значение кроме текущих»): ① СОХРАНЕНИЕ СТРАТЕГИИ ТОЛЬКО ДЛЯ ТЕКУЩЕЙ МОНЕТЫ — в диалог «Save strategy» (V385) добавлен чекбокс «Only for <SYM> (hidden on other symbols)» (SYM = текущий символ getData(); чекбокс скрыт, когда данных графика нет): галочка пишет в custom-запись ce_dsl_custom_v1 новое поле coin (глобальные записи БЕЗ coin живут как раньше — полная обратная совместимость); матч «обновить существующий» стал СКОУП-АВЕРНЫМ (имя без учёта регистра + совпадение coin-тега) — глобальная «My strat» и монетная «My strat» сосуществуют без дублей-конфликтов; тост честно пишет «saved to Custom examples (BTCUSDT only): …». В Examples-меню монетная запись видна ТОЛЬКО на своём символе (фильтр в buildExamplesMenu по текущему getData().symbol) и несёт ЖЁЛТЫЙ бейдж с тикером (title «saved only for …»); на других монетах группа Custom просто не показывает её. ПОПУТНЫЙ ФИКС ЛАТЕНТНОГО БАГА ИНДЕКСОВ: раньше data-custom/data-del/data-ren несли индекс В ОТСЕЧЁННОМ списке (поиск-фильтр), а обработчики адресовали ПОЛНЫЙ custom[] — с активным поиском ✕/✎/клик попадали в ЧУЖУЮ запись; теперь cl хранит {c, idx} с индексом полного массива — фильтры не сдвигают адресацию. ② ЖИВАЯ ТРАЕКТОРИЯ ПАРАМЕТРОВ ОПТИМАЙЗЕРА («когда оптимайз идет, писать с каких параметров до каких оптимизировано; прошлые значения кроме текущих»): на Optimize-табе под прогресс-баром появился dashed-блок «params · start → best · score N» — на старте рана замораживаются СТАРТОВЫЕ значения (@param-дефолты драфта, extractParameterSpace .default, порядок объявления _paramDeclOrder), каждый throttled-тик onProgress (p.bestParams/p.bestScore движка уже нёс их) перерисовывает чипы «k = старт → лучший-на-данный-момент» (стрелка появляется только когда лучшее значение уже отличается от стартового; до первого улучшения — просто стартовые значения); блок живёт до конца рана — при успешном финише скрывается (Best-карточка несёт то же), при СТОПЕ/ошибке ОСТАЁТСЯ с последним «start → best» («до каких оптимизировано» видно даже у прерванного рана). Чипы финальной Best-карточки теперь тоже несут старт: «f2_p = <старт→>best [min…max ·step] mfi (entry)» — прошлые значения рядом с текущими, диапазон и функция-применение из V404 на месте; сенситивити-строки не тронуты. ③ МУЛЬТИКОИН СВИП в ту же сторону: start-значения замораживаются на старте свипа (swStartVals), колонка params таблицы показывает «k:старт→лучший» для КАЖДОЙ монеты против ОДНОЙ и той же базы (k=v, когда лучшее == стартовое), CSV получил отдельную колонку params_start_vals (params_in_decl_order остался k=v — машиночитаемо), startVals едут в чекпоинт ce_dsl_sweep_v1 — рестор таблицы после перезагрузки показывает ту же траекторию (для пре-V405 записей — фолбэк в дефолты текущего драфта). ④ версия v405 (марки-модуль debug/exports, sweep-rec v405). РЕГРЕСС: check_blocks 13/13; e2e verify_v405: save-dialog с чекбоксом → монетная запись с бейджем видна на своём символе и скрыта на другом (глобальная — видна везде), тост со скоупом; оптимизация → живой трейл «start → best» появляется во время рана, Best-чипы несут «старт → лучш», apply работает; свип-фейк: params-колонка «k:старт→лучший», CSV-колонка params_start_vals; 0 pageerror. -->
     <!-- V413 VOLUME PROFILE TOOL (юзер: «Добавь инструмент volume profile для рэнджа. То есть, мы на графике выбираем рэндж, справа от него рисуешь вольюм профиль с пок линией, и вольюм эреа. Только тебе надо будет использовать более детализированный тф чем на графике. Иными словами, один рест запрос это обычно 1000 свечей, так что делай максимально возможную детализацию, учитывая это ограничение, чтобы уложиться в один запрос быстро»): ① ИНСТРУМЕНТ Volume Profile (mode volprofile, кнопка в группе Shapes рядом с RPnL): два тапа ставят границы диапазона на главной панели → создаётся VolProfileObject — вертикальная полоса диапазона + СПРАВА от неё горизонтальная гистограмма объёма по ЦЕНЕ (84 бина, объём свечи размазан равномерно по её спану low..high с весом перекрытия), линия POC (бин максимального объёма, янтарная, сплошная) и Value Area 70% (VAH/VAL пунктиром; бины внутри VA — синие ярче, вне — серые; зона VA подсвечена янтарным по всей ширине диапазона). ② МАКСИМАЛЬНАЯ ДЕТАЛИЗАЦИЯ В ОДИН ЗАПРОС: лестница ТФ от 1m вверх ['1m','3m','5m','15m','30m','1h','2h','4h','6h','12h','1d','1w','1M'] — первый ТФ, чей диапазон влезает в ОДНУ страницу klines (floor(span/tf)+2 ≤ 1000: +1 инклюзивность сетки, +1 свеча пред-окна) — 7 дней → 15m (673 бара), 30 дней → 1h (721), 40 дней → 1h (961), 200 дней → 6h; запрос ОДИН (start=x1−tf, end=x2, limit=1000; свечи фильтруются пересечением [open, open+tf) с [x1..x2]). ③ ИСТОЧНИК = текущий адаптер графика: Bybit linear→spot (isPerp), Binance fapi→api (restBase), остальные биржи → Binance perp→spot с символом графика, ratio/quote-unit графики (BTC/PAXG) → базовый актив ×USDT через Binance. ④ ЖИЗНЕННЫЙ ЦИКЛ: пилюля на бэнде «⏳ volume profile… → tf · Nb · POC цена» (слот-стеккинг __stratPillSlots как у RPnL), ↻ recalc в экшн-панели (🗑/🔒/↻), драг краёв/тела → endDrag → дебаунс 350мс → перефетч с новым ТФ под новый спан; профиль СЕРИАЛИЗУЕТСЯ в объекте (toConfig/fromConfig) → рестарт/пресеты/undo рисуют мгновенно без сети; рестор валидирует профиль по диапазону+символу (не совпал — тихий перефетч); объект тикер-скопирован. Модуль ce-vol-profile-v413 внизу файла (fetch/compute/reconcile + тест-хуки __volProfilePickTf/__volProfileCompute). РЕГРЕСС: check_blocks, node-юниты математики (бины/POC/VA/детализация ТФ + парсер Bybit/Binance), live-запросы Bybit/Binance, boot без pageerror. -->
     <!-- V414 VOLUME PROFILE — правки по фидбеку (юзер: «Неплохо, убери сверху инфолэйбл на этом инструменте и добавь мин и макс на рэндже. Уменьши в 2 раза размер шрифта. И еще, мб надо грузить больше свечей. Если мы перемещаем инструмент или тянем один из концов его, то инфо и сам профиль должен изменяться и обновляться максимально быстро даже в жестких сценариях»): ① ПИЛЮЛЯ «tf · Nb · POC» сверху бэнда УДАЛЕНА (и «⏳ volume profile…» тоже) — остался только ⚠-пилюля ошибки (полупрозрачная, шрифт 11px → 5.5px); инфо о POC и так на линии POC. ② МИН/МАКС РЭНДЖА: на полосе у уровня цены рисуются подписи «max …» (high рэнджа) и «min …» (low рэнджа) с бледными пунктирными направляющими через бэнд — едут вместе с драгом (это prof.pHi/prof.pLo). ③ ШРИФТЫ ВСЕГО ТУЛА В 2 РАЗА МЕНЬШЕ: подписи линий 10px → 5px, пилюля ошибки 11px → 5.5px, min/max — 5.5px bold. ④ БОЛЬШЕ СВЕЧЕЙ: лестница ТФ теперь упирается в ≤4 страницы klines (floor(span/tf)+2 ≤ 4000) → 7д → 3m (3362 бара), 30д → 15m (2882), 200д → 2h (2402); окно фетчится ≤4 REST-запросами — страница 0 пробивает базу последовательно (её свечи переиспользуются), остальные страницы идут ПАРАЛЛЕЛЬНО на победившей базе (1 ретрай на страницу; пустой хвостовой диапазон за «сейчас» допустим); окно расширено на ±35% спана (в пределах бюджета страниц) → кэш покрывает драги. ⑤ МГНОВЕННЫЙ ДРАГ: свечи кэшируются в объекте (obj._cache, колонки t/h/l/v, НЕ сериализуется) — КАЖДЫЙ кадр драга (__volProfileLiveUpdate из _updateDrag_volProfile) пересчитывает профиль+мин/макс из кэша за суб-миллисекунду, 0 сети; вышли за кэш → мгновенная аппроксимация из свечей САМОГО графика (prof.approx → «≈» у POC) + троттл-рефетч 300мс; endDrag (__volProfileRangeChanged) без дебаунса: покрыто кэшем → точный локальный пересчёт, иначе немедленный перефетч с новым ТФ. ⑥ РЕСТОР: совпавший снапшот рисуется как раньше (0 сети) и в фоне тихо греет кэш (silent+cacheOnly, ts снапшота не трогается). Тест-хуки: __volProfilePickTf/__volProfileCompute/__volProfileTfMs/__volProfilePadMs. -->
+    <!-- V424 ONE PROFILE TOOL (юзер: «Я ж сказал объединить в один, а не два оставить. Вольюм по умолчанию туда»): V423 оставил ДВА инструмента (классический VProf + общий Flow) — теперь ОДИН. ① КНОПКА VProf УДАЛЕНА из Shapes: спека volprofile, TOOL_MODE_TO_KEY/LABELS, лэйбл-мапы ×3, cycle ТФ-кнопки Mode, valid-лист setMode, legacy-ctor VolProfileTool, инстанс _volProfileTool + config-маппинг, кнопка _mkToolBtn('volprofile') и ICONS.volprofile — всё снято; осталась только flowprofile («Flow»). Старые избранные 'volprofile' отпадают сами: rebuild favorites фильтрует по TOOL_META, где 'volprofile' больше нет. ② ДЕФОЛТ РЕЖИМА НОВОГО БЭНДА = 'volume' (было 'oi'): objectExtras flow-спеки { kind:'flow', mode:'volume', metric:'volume' } — два тапа рисуют КЛАССИЧЕСКИЙ вольюм-профиль (VA 70% + POC, 0 CoinGlass); ⇄ циклит V → OI → CVD(перп) → CVDs(спот) → V, кэши по-режимные (_flowCaches + общие свечные слоты) — возврат в режим 0-сети (машина V423 без изменений). ③ СТАРЫЕ КЛАССИЧЕСКИЕ БЭНДЫ (kind 'volume' от старого VProf) ВОШЛИ В ТОТ ЖЕ ЦИКЛ: кнопка ⇄ теперь на КАЖДОМ VolProfileObject (глиф 'V' у классики); первый тап ⇄ конвертирует бэнд: kind → 'flow' + перекраска в фиолетовый #bc8cff (идентичность flow), затем обычный шаг цикла volume→oi; конвертация честно сериализуется (kind+mode в cfg) и переживает reload. Все вольюм-гейты V423 (adopt/LiveUpdate/wiggle/cacheOnly/стейджинг) уже понимают kind 'flow' + mode 'volume' — конвертированный бэнд на 'V' ведёт себя ровно как старый VProf, на OI/CVD — как flow. РЕГРЕСС: check_blocks; node --check; test_vol_profile_v423.js (семантика V423: цикл 4 режимов, кэш-реюз, market spot, volume-режим 0 CG, рестор mode-идентичности) + v414/v417/v418/v419/v421/v422 прогнаны; новое в v424-тесте: objectExtras flow = mode volume, ⇄ на классике конвертирует kind+style и продолжает цикл, TOOL_META/спека без volprofile. -->
+    <!-- V423 UNIFIED FLOW PROFILE — ONE band, FOUR modes (юзер: «Сделай теперь лучше общий индикатор: и вольюм и ои и cvd (только там надо и перп и спот свд). Переключать так же как сейчас в ои варианте. И когда переключаем, то запоминай в кэше данные, чтобы когда переключим обратно то не грузить заново то же, что было»): инструмент OI/CVD Profile (mode flowprofile, V422) стал ОБЩИМ — его ⇄-кнопка на экшн-панели бэнда теперь циклит ЧЕТЫРЕ режима V → OI → CVD → CVDs → V (глиф кнопки = ТЕКУЩИЙ режим: V вольюм-профиль по свечам кэша — точный, с Value Area/POC как у VProf; OI — Δ открытого интереса CoinGlass-агрегата top5; CVD — тейкер buy−sell перпа, тот же агрегат; CVDs — тейкер buy−sell СПОТа, серия aggregated_spot_buy_sell_coin — live-проверена ещё в V334). ① РЕЖИМ = obj.mode ('volume'|'oi'|'cvd-perp'|'cvd-spot'), сериализуется в cfg.mode (cfg.metric остаётся coarse-совместимостью для старых снапшотов: 'cvd' → 'cvd-perp'); геттер obj.metric выводится из mode, старые читатели бит-в-бит живы. ② КЭШИ ПО-РЕЖИМУ (главное от юзера): obj._flowCache → obj._flowCaches — КАРТА modeKey('oi'|'cvd-fut'|'cvd-spot') → кэш с той же req-покрытием (reqStart/reqEnd/rightOpen); ПЕРЕКЛЮЧЕНИЕ БОЛЬШЕ НЕ ДРОПАЕТ КЭШ — вернулись в режим: покрывает окно → 0-сети мгновенно; свечной кэш слотов общий для всех режимов (ввольюм-режим живёт на нём же); _vpFlowCovers/_vpFlowCacheFind выбирают слот ТЕКУЩЕГО режима (чужой режим никогда не сервит); _vpRunFlow пишет в свой слот (modeKey в идентичности) — посадка чужого режима невозможна даже in-flight (seq-гвард). Вольюм-режим внутри flow-бэнда: flow-стейдж не нужен ВООБЩЕ — все flow-гейты (wiggle-dedup flowReady, adopt, resident-kline, cacheOnly-тёпло, пост-фетч стейджинг, LiveUpdate/RangeChanged flow-ветки, reconcile-тёпло) требуют режим ≠ volume; вольюм-режим получает ПОЛНЫЙ VProf-пайплайн (мультислоты + chart-TF approx с «≈» на драге + точный пересчёт на settle). ③ _vpRunFlow: spec.market = 'spot' для cvd-spot / 'fut' для oi|cvd-perp — flowSymbol агрегата отдаёт aggregated_spot_buy_sell_coin; ошибки поимённо: 'OI/CVD: no data (SYM, spot aggregated)'. ④ РЕСТОР: _vpRangeKey валидирует РЕЖИМ снапшота (p.mode vs obj.mode; легаси-снапшоты без mode — по metric), тёплый апгрейд греет ТОЛЬКО текущий режим (без тройного прогрева на F5). ⑤ UI: глиф ⇄ V/OI/CVD/CVDs; POC-подпись 'OI +1.2M'/'CVD −3.4K'/'CVDs +5.5K'; чипы/лейблы 'OI/CVD' → 'Flow'; тултип Shapes — «Flow Profile (Volume / OI / CVD)». ЦВЕТА БАРОВ (ответ юзеру): ПАЛИТРА у OI и CVD ОДНА — фиолетовый #bc8cff = приток, янтарный #e3b341 = отток; РАЗНИЦА В СМЫСЛЕ: OI-бар фиолетовый = в этой ценовой зоне ОИ РОС (позиции открывались), янтарный = ОИ ПАДал (закрывались); CVD-бар фиолетовый = тейкер-покупки доминировали в зоне, янтарный = тейкер-продажи; перп и спот CVD — та же палитра, другой источник потока. У вольюм-профиля свои цвета: серые/синие (Value Area) бары + янтарный бин POC — беззнаковая величина, не направление. РЕГРЕСС: check_blocks; test_vol_profile_v423.js НОВЫЙ (цикл 4 режимов, кэш-реюз 0-сети на возврате, spec market spot, volume-режим 0 CG с VA/POC, рестор mode-идентичности, seq-гвард in-flight, V422-семантика compute/coverage/symfix сохранена); v414/v417/v418/v419/v421/v422 прогнаны. -->
+    <!-- V422 TOOLBAR-SCROLL FAVORITES FIX + OI/CVD PROFILE TOOL (юзер: «когда я скроллю горизонтально панель с инструментами, палец держится зажатым, и плашка с добавить в фаворитес вылезает. И еще, добавь как эксперимент такой же инструмент как вольюм профиль на рэндже, но для открытого интереса или cvd (можно поменять в настройках индикатора)»). ① ПЛАШКА «ADD TO FAVORITES» ПРИ СКРОЛЛЕ БАРА — два корня: (а) Android-контекстменю: Chrome зажигает contextmenu ~500мс в зажатии (раньше нашего 600мс-порога V420), и тап для скролла, замерший на кнопке на полсекунды, открывал плашку ещё ДО того, как палец успевал уйти за slop — она висела, когда скролл уже начался; (б) сам скролл не разряжал заряженный таймер. Фиксы: (а) contextmenu-путь ЗАГВАРДЕН живым тач-прессом (favLp): пресс заряжен — preventDefault и НЕ открываем (600мс-таймер, защищённый slop, открывает сам; пресс, поехавший в скролл, уже разряжен slop/scroll/pointercancel — не откроется никогда); ПКМ-путь без тач-пресса не тронут; (б) toolsPopup (он же overflow-x скроллер) глушит таймер на ЛЮБОМ scroll-событии — палец тянет бар, а не держит кнопку (покрывает медленные скроллы с движением <10px за кадр и нативные паны, отобравшие жест у кнопки); slop 10px, pointercancel, swallow-логика хвостового клика — без изменений. ② ИНСТРУМЕНТ OI/CVD PROFILE (mode flowprofile, кнопка в Shapes рядом с Volume Profile, бэнд фиолетовый #bc8cff — фирменный OI-цвет V361): тот же двухтаповый бэнд на главной панели, тот же objectType volprofile (бэнд/драг/кроссхэйр-гейт/reconcile-хуки общие), НО гистограмма СПРАВА агрегирует СЕТЕВЫЕ дельты по ЦЕНЕ из CoinGlass — метрика на выбор: 'oi' (открытый интерес: строки CG несут УРОВЕНЬ, close = OI на конец бара, фаза V361 верифицирована → дифф в по-барные Δ, Δ строки принадлежит бару, который она открывает) или 'cvd' (тейкер buy−sell Δ по барам, строки несут buy/sell). Источник — window.__cgV267, АГРЕГАТ top5 (Binance+Bybit+OKX+Bitget+Gate — одиночные OI-истории битые, V358); OI через klineRowsRebuilt (реконструкция дыр), CVD через klineRows; CG-интервал зеркалит ТФ лестницы окна (m1..h24, 1w; 1M→1w) — строки flow и свечи на одной сетке; +1 REST-запрос на окно; кэш obj._flowCache с ТОЙ ЖЕ req-покрытием, что у свечного (reqStart/reqEnd/rightOpen), метрика — в идентичности кэша. КОМПУТ: свеча суммирует Δ строк внутри [open, open+tf) (один merge-проход по двум asc-массивам), сумма размазывается по [low..high] свечи в 84 ЗНАКОВЫХ бина тем же overlap-весом, что и объём; POC = бин максимального |Δ| (янтарная линия + подпись «OI +1.2M» / «CVD −3.4K», «≈» при stale); бары: фиолетовый #bc8cff = приток (OI растёт / buy доминирует), янтарный #e3b341 = отток; Value Area нет (для знаковых данных 70% не определён), min/max рэнджа — как у VP. МЕТРИКА МЕНЯЕТСЯ кнопкой ⇄ на экшн-панели бэнда (глиф = ТЕКУЩАЯ метрика OI/CVD, клик — свап; мыш- и тач-пути диспетчера + resolveActionPanelButton): дроп _flowCache, бамп _flowSeq (посадка старой метрики не отрисуется), ре-ран forceFlow — резидентное свечное окно обслуживает 0-сети, гонится ТОЛЬКО CoinGlass-серия; ↻ recalc по-прежнему перефетчивает всё принудительно. ДИСЦИПЛИНА V421 сохранена: wiggle-dedup требует ОБОИХ кэшей; adopt-путь после кэша добирает flow-стейдж на окне слота; резидентное свечное окно пропускает свечной wire, если не хватает только flow; LiveUpdate у flow БЕЗ аппроксимации из свечей графика (flow-данных там нет) — последний точный профиль помечается «≈» + троттл-ре-ран; endDrag — 0-сети при покрытии обоих кэшей; рестор валидирует метрику снапшота (_vpRangeKey) и в фоне греет ОБА кэша (silent+cacheOnly). Сериализация: kind+metric в toConfig/fromConfig; спек flowprofile несёт objectExtras {kind:'flow', metric:'oi'} (коммит спредит их в cfg объекта); отдельный ToolBase-инстанс _flowProfileTool (спек фиксирован за инстансом). РЕГРЕСС: check_blocks; test_vol_profile_v422.js НОВЫЙ (знаковые бины/POC/суммы, OI-дифф vs CVD-сумма, bucketing с гэпами сетки, flow-covers: метрика/окно/rightOpen, toggle-хук, сохранение V421-семантики); v414/v417/v418/v419/v421 прогнаны; browser-smoke: скролл бара НЕ открывает фаворитес-меню (scroll/slop/pointercancel/contextmenu-пути), бэнд flowprofile ставится и рисуется на мок-CoinGlass. ③ ПРОФИЛЬ БОЛЬШЕ НЕ ИСЧЕЗАЕТ ПРИ СМЕНЕ МОНЕТЫ И ОБРАТНО (юзер: «когда переключаюсь на другую монету, а потом обратно на монету с инструментом, то вольюм профиль исчезает на нем, пока вручную не обновишь») — КОРЕНЬ: оркестратор репортит НОВЫЙ символ в source info (updateSourceInfo → свап бакета chart_overlays_* → loadFromStorage → __volProfileReconcile) ДО того, как _connectAdapter переставит symbol на адаптере, поэтому рестор-реконсиляция сопоставляла снапшот с ПЛАНОМ УХОДЯЩЕЙ монеты: точный снапшот входящей монеты признавался 'stale' → _vpRun фетчил klines ЧУЖОЙ монеты для бэнда → гистограмма приземлялась на чужой шкале цен (полностью вне видимого диапазона — «исчезла»), obj.profile перезаписывался чужим sym, и после коннекта настоящих данных НИЧЕГО не перезапускало профиль (хуки VP живут только на драг/range-change/бут). ТРИ ФИКСА: (а) _vpRangeKey матчит снапшот и против ОТРЕПОРЧЕННОГО символа — новый _vpSrcSym() берёт symbol из getSourceInfo() (в план-форме: ratio «BTC/PAXG» → base+USDT) — снапшот входящей монеты = 'match' → рисуется 0-сети мгновенно, как при F5; (б) ГВАРД СМЕНЫ МОНЕТЫ в _vpRun (перед всеми путями): plan.sym ≠ source-символ → ран в окне перехода замолкает — снапшот входящей монеты продолжает висеть, остальное уходит в ограниченный ретрай (700мс × 12); принудительный ↻ recalc ждёт как все — форс-феч чужой монеты это те же чужие данные; (в) source:connected хук (window._chart.bus, ставится лениво из reconcile): по завершении свитча _vpTransReconcile проходит по ВСЕМ живым volprofile — матч-снапшот тихо греет холодный кэш драга (silent+cacheOnly, оба кэша для flow), стейл-бэнд без снапшота фетчит УЖЕ ПРАВИЛЬНУЮ монету — итог round-trip = состояние после F5. Тест-хуки не тронуты; test_vol_profile_v422.js дополнен секцией symfix (srcSym-матч, гвард _vpRun, defer-ретрай, warm-up после source:connected, план≠источник не фетчит), smoke-стаб klines покрывает binance fapi/api + bybit URL-формы (приложение грузится на binance — счётчик был слеп к её фетчам) + браузер-сценарий round-trip BTC→ETH→BTC (профиль переживает, sym не меняется). -->
     <!-- V421 VOLUME PROFILE — edge-wiggle refetch storm fixed (юзер: «я перемещу рэндж, затем тягая правый край медленно влево-вправо — каждый раз он догружает данные, которые могли бы быть в кэше. И когда рэндж заканчивается справа от последней свечи — постоянно пытается грузить»). ЧЕТЫРЕ КОРНЯ, ЧЕТЫРЕ ФИКСА: ① НУЛЕВОЙ ПРАВЫЙ ЗАПАС НА ВЕРХУ ВМЕСТИМОСТИ ТФ: _vpPadMs давал pad=0 для спана ∈ [3998·tf, 3999·tf) (бюджет 4000 бар исчерпан) → reqEnd == x2 ТОЧНО → покрытие имело НОЛЬ правого слэка и ЛЮБОЕ движение края вправо (пиксель = свеча) рвало _vpCovers → «≈» + троттл-рефетч, чьё новое окно снова имело нулевой запас → дрыгание края перегружало на каждом реверсе. Теперь winEnd = max(x2+pad, x2+tf) — окно всегда просит ≥1 свечу справа (клип-зеркало reqEnd ≤ winStart+4000·tf ≥ x2 по контракту пика не нарушается). ② ОДНОСЛОТНЫЙ КЭШ + ФЛИП ПИКА У ГРАНИЦЫ ЛЕСТНИЦЫ ТФ: obj._cache был ОДИН слот — у границы лестницы (напр. ~2.78д: 1m↔3m) микро-дрыг спана флипает пик, фетч каждого направления ВЫТЕСНЯЛ окно другого → бесконечный туда-сюда. Теперь obj._cacheSlots — до 4 resident-окон на объект (_vpCacheStore upsert+evict, _vpCacheFind — мельчайшее покрывающее первым); obj._cache остаётся последним использованным слотом (совместимость тестов). LiveUpdate/RangeChanged/ерпроверка _vpRun сканируют ВСЕ слоты — дрыг через границу ТФ обслуживается 0-сети с ЛЮБОГО реверса. ③ WIGGLE-DEDUP В _VP_RUN: 300мс-троттл-фетч стрелял ПОСЛЕ выхода края из окна, но к моменту выстрела юзер часто уже вернул край внутрь — фетч всё равно уходил. Теперь non-force/non-silent/non-cacheOnly ран СНАЧАЛА ищет покрывающий слот (_vpCacheFind) и обслуживает 0-сети (это также терминирует цепочку «landing не покрыл → re-run → фетч» — re-run теперь сначала проверяет слоты); recalc (force) и рестор-прогрев (silent/cacheOnly) не обслуживаются. ④ ПУСТАЯ СТРАНИЦА = ЧЕСТНАЯ ГРАНИЦА ДАННЫХ, А НЕ СБОЙ: _vpParse возвращал [] (успешный пустой ответ биржи за «сейчас») как null — неотличимо от траспортного сбоя → V415-правило «пустой хвост допускается, пустая середина вуидирует окно» вуидировало КАЖДЫЙ фетч окна, чья пустота за «now» раскладывалась на ≥2 страницы (край, утопленный глубоко в будущую пустоту: [полная, частичная-на-now, ПУСТАЯ-середина, пустая] → return null → _err → каждое движение = новая попытка = «постоянно пытается грузить»). Теперь пустая страница допускается на ЛЮБОЙ позиции ПОСЛЕ конца данных (после частичной страницы — биржа отдаёт полные страницы пока есть данные, <limit = конец внутри неё — или цепочки уже допущенных пустых); сбойная (null) страница — прежние семантики V415 (хвост ок, середина вуид); пустая середина, в которую данные «должны дотянуться» (нет частичной перед ней) — вуид (WAF-сторм не маскируется). + RIGHT-OPEN ПОКРЫТИЕ: фетч, прощупавший ≥tf/2 правее последней свечи и получивший пусто, ДОКАЗАЛ «данных там нет» → кэш rightOpen=true покрывает ЛЮБОЙ рост x2 вправо до +30 дней (_VP_RIGHT_OPEN_MS) без сети — профиль для x2 ≥ covEnd численно ИДЕНТИЧЕН (свечей там нет); правый край в пустоте справа от последней свечи больше не грузит вовсе; новые свечи подхватит следующий настоящий выход за окно или ↻ recalc. rightOpen выставляется и в тап-прогревах (_vpWarm/_vpWarmSlot) → adopt бэндов у «now» тоже 0-сети. РЕГРЕСС: check_blocks; test_vol_profile_v421.js НОВЫЙ (нулево-запасный спан: фетч → дрыг ±2tf → 1 фетч на флип, потом 0; rightOpen: край за «now» — 0 запросов при любом дрыге; многостраничная пустота за «now» — фетч НЕ вуидируется; wiggle-dedup таймера; 4-слотовый eviction; V415 WAF-семантика: сбойная середина вуидирует, WAF-пустая середина без частичной вуидирует); v414/v417/v418/v419 прогнаны. -->
     <!-- V420 TOOL FAVORITES — long-press threshold raised to 600ms (юзер: «Слишком недолгое зажатие требуется для фаворитес. Сделай ок 0.6с»): тач-зажатие на кнопке инструмента (путь открытия меню ★ Add/✕ Remove from favorites) срабатывало через 500мс — слишком легко: обычный тап по тулзе при выборе инструмента часто открывал меню случайно. Порог теперь 600мс (~0.6с) — намеренное зажатие отличается от тапа; slop 10px без изменений (сдвиг пальца дальше 10px всё так же отменяет таймер — скролл бара не открывает меню); ПКМ-путь (contextmenu) не тронут; swallow-логика «хвостового» клика пресса, открывшего меню, не тронута. -->
     <!-- V419 VOLUME PROFILE — favorites placement + VISIBLE first-tap loading with an EDGE-anchored full-depth warm ladder (юзер: «Неплохо, но фаворитес должно быть после первых закрепленных кнопок, что не двигаются. А фаворитес должны скроллиться, как остальные. И еще, после того как первый раз я ставлю точку рэнджа в инструменте, те свечи не начинают подгружаться явно. Поскольку я жду после второй точки долго»). ① FAVORITES ПОСЛЕ ЗАКРЕПЛЁННЫХ КНОПОК + СКРОЛЛ: V418 вставлял группу favorites ПЕРВЫМ ребёнком попапа — перед sticky-парой магнитов (.pinned-left, sticky left:0, z-index:2), из-за чего фавориты шли ПЕРЕД «первыми закреплёнными кнопками, что не двигаются», а при скролле липкая пара с её непрозрачным фоном наезжала СВЕРХУ (фавориты выглядели приклеенными). Теперь shell (favGrp + favSep, пустые — скрыты) аппендится СРАЗУ ПОСЛЕ сепаратора закреплённой пары (magnetGrp → sep → favGrp → favSep → обычные группы): пара магнитов остаётся самым первым (нескроллящимся) элементом бара, favorites — ОБЫЧНАЯ скроллящаяся группа, ведёт скроллируемые тулзы и уезжает ПОД закреплённую пару при скролле, как все остальные группы. ② ЗАГРУЗКА СТАНОВИТСЯ ВИДИМОЙ С ПЕРВОГО ТАПА: V418 прогревал молча — юзер видел НИЧЕГО до коммита. Три канвас-спиннера (анимированная дуга __vpDrawSpinner, без пилюль): ① коммитнутый бэнд рисует дугу наверху бэнда, пока obj._loading (фетч на проводе; кадры даёт пер-объектный пейсер _vpPaceObj в _vpRun — 150мс, кап 600 тиков); ② превью с ОДНИМ якорем (на таче p2 остаётся привязанным к кроссхэйру — бэнд вырожден, t2≈t1, юзер выбирает вторую точку) рисует спиннер у точки, пока tap-лестница в работе (__vpTapWarmBusy — busy-слоты ИЛИ пэндинг таймеры); для невырожденного бэнда ③ спиннер у верха бэнда; Модульный пейсер _vpPaceSpin (150мс) держит кадры, пока что-то в полёте (кап 90с от зависшего запроса). ③ РЕДИЗАЙН КАСКАДА ПЕРВОГО ТАПА — ОДНОСТОРОННИЕ ОКНА ПОЛНОЙ ГЛУБИНЫ: первый тап — это КРАЙ будущего бэнда ([t1..t2], t1 ровно один конец), поэтому симметричное окно вокруг t1 покрывает edge-anchored бэнд лишь до ПОЛОВИНЫ глубины — спаны (depth/2, depth] (в т.ч. протестированный юзером ~6.6d бэнд при 3m-глубине 8.33d) снова падали на полный 4-страничный фетч. Теперь каждый ранг — окно, приколотое К КРАЮ t1 на ПОЛНУЮ глубину spanMax(r) = (budget−1)·tf − 1 (ровно ≤4 страниц на своём ТФ): right = [t1−tf, t1+spanMax], left = [t1−spanMax−tf, t1]; гарды adopt'а выполняются по построению (reqStart = t1−tf ≤ x1−tf+1; reqEnd ⊇ бэнд). 1m и 3m ранги стартяруют ОБЕ стороны (слоты 1,2 и 3,4 — интрадей/мультидей семьи, на таче нет подсказки направления); 5m и 15m — одну сторону, выбранную при старте по кроссхэйру (_vpTapSideHint: мышь едет ко второй точке на десктопе; RIGHT по умолчанию — рэндж обычно начинают со старого края). Стаггер 0/500/1200/1900 мс — второй тап обычно через 0.3–2с, к этому времени ранги его спана уже стоят; за ±41.6 дней — проводной фетч как фолбэк (точность не жертвуется нигде). Итого ЛЮБОЙ edge-anchored бэнд с пиком 1m/3m/5m/15m (спаны ≤41.6d) на «своей» стороне адаптируется 0-сети в тик коммита. Ген-гард: новый первый тап суперсидит пэндинг таймеры прошлого; пэндинг стадии НЕ отменяются коммитом (поздний драг края подхватит приземлившийся ранг — 0-сети рефетч на лету). ④ ЛАТЕНТНЫЙ ФИКС: посадка суперсиженного фетча в _vpRun раньше оставляла obj._loading = true НАВСЕГДА (ранний return по seq без сброса) — вешало спиннер навечно и блокировало все не-force раны; теперь _loadingSeq помнит, КТО включил _loading, и суперсайд-лэндинг сбрасывает его только если это был он. Попутно __vpPreviewWarmStatus в busy-ветке зеркалит _vpCovers ТОЧНО (w.tfMs вместо pick'а бэнда). РЕГРЕСС: check_blocks; test_vol_profile_v419.js (новый: односторонние окна 1m/3m full-depth обе стороны, 5m/15m side-hint, дедуп, ген-гард, __vpPreviewWarmStatus covered/warming, спиннер-хуки, adopt юзер-кейса 6.6d 0-сети в ОБЕ стороны, суперсайд-лэндинг снимает _loading); test_vol_profile_v417/v418 прогнаны. -->
@@ -52887,7 +52890,11 @@ class RangePnlObject extends OverlayBase {
 }
 
 // ─── V413/V414: VolProfileObject — range volume profile + POC + Value Area ──
-// The Volume Profile tool (mode 'volprofile') commits a time-range band on
+// V424: the ONE profile band — created by the unified Flow Profile tool
+// (mode 'flowprofile'; the classic 'volprofile' tool is merged into it, its
+// bands live on as kind:'volume' until their first ⇄ tap converts them —
+// юзер: «Я ж сказал объединить в один, а не два оставить. Вольюм по
+// умолчанию туда»). The tool commits a time-range band on
 // the main panel; the profile histogram is drawn to the RIGHT of the band:
 //   • horizontal volume-by-price bars (84 bins, candle volume distributed
 //     uniformly across each candle's [low..high] span);
@@ -52946,6 +52953,51 @@ class VolProfileObject extends OverlayBase {
         this._cache = null;     // V414: { t,h,l,v,n, tf, tfMs, covStart, covEnd, sym, exchange, approx, fetchedAt }
         this._cacheSlots = null;   // V421: up to 4 resident windows — the wiggle/flip dedup (see _vpCacheStore)
         this._lastFetchKey = null;  // dedupe: symbol|tf|x1|x2
+        // V422: kind 'volume' (classic Volume Profile) | 'flow' (V423 UNIFIED
+        // Flow Profile — the SAME two-tap band and drag machinery, but the
+        // histogram source is a PER-BAND MODE cycled by the ⇄ action-panel
+        // button: Volume / OI / CVD-perp / CVD-spot; serialized as mode).
+        this.kind = (cfg.kind === 'flow') ? 'flow' : 'volume';
+        // V423 UNIFIED: mode — the per-band histogram source, cycled by the
+        // ⇄ action-panel button (юзер: «Сделай теперь лучше общий индикатор:
+        // и вольюм и ои и cvd (только там надо и перп и спот свд)»):
+        //   'volume'   — the classic Volume Profile from the kline cache
+        //                (Value Area + POC, the VProf look, 0 CoinGlass);
+        //   'oi'       — CoinGlass OI Δ (aggregate top5);
+        //   'cvd-perp' — taker buy−sell Δ, PERP (aggregated_buy_sell_coin);
+        //   'cvd-spot' — taker buy−sell Δ, SPOT (aggregated_spot_buy_sell_
+        //                coin — the series live-verified since V334).
+        // cfg.mode wins; a legacy cfg.metric ('cvd' meant the perp taker
+        // delta in V422) maps to 'cvd-perp' — old snapshots restore as-is.
+        this.mode = (cfg.mode === 'volume' || cfg.mode === 'oi' || cfg.mode === 'cvd-perp' || cfg.mode === 'cvd-spot')
+            ? cfg.mode
+            : (this.kind === 'flow' ? (cfg.metric === 'cvd' ? 'cvd-perp' : 'oi') : 'volume');
+        // V423: the coarse legacy metric, DERIVED from the mode — the old
+        // readers (restore validation of pre-V423 snapshots, coarse oi/cvd
+        // branching) stay bit-for-bit alive without a second source of truth.
+        // V423 flow pipeline state (NOT serialized): _flowCaches — the
+        // fetched CoinGlass deltas PER MODE (map modeKey 'oi'|'cvd-fut'|
+        // 'cvd-spot' → cache, each with the same req-coverage semantics as
+        // the kline cache; юзер: «запоминай в кэше данные, чтобы когда
+        // переключим обратно то не грузить заново») — switching modes NEVER
+        // drops a cache: the return toggle serves 0-network. The kline cache
+        // slots stay SHARED across all four modes (the volume mode lives on
+        // them too). _flowSeq — stale-landing guard; _flowFailAt — 15s
+        // negative cache after a failed flow fetch.
+        this._flowCaches = {};
+        this._flowSeq = 0;
+        this._flowFailAt = 0;
+        this._flowPair = '';
+    }
+
+    /** V423: the coarse legacy metric, derived from the mode — 'volume'
+     *  (the VP mode), 'oi', or 'cvd' (BOTH cvd modes; the perp/spot split
+     *  lives only in mode). Read-only: the mode is the single source of
+     *  truth, so no assignment can ever desynchronize the two views. */
+    get metric() {
+        if (this.mode === 'cvd-perp' || this.mode === 'cvd-spot') return 'cvd';
+        if (this.mode === 'volume') return 'volume';
+        return 'oi';
     }
 
     resolve(anchorStore, ctx, xScale, yScales, layout) {
@@ -53012,10 +53064,14 @@ class VolProfileObject extends OverlayBase {
             const yS = r.yS;
             const POC = VolProfileObject.POC_COLOR, VA = VolProfileObject.VA_COLOR,
                   OUT = VolProfileObject.OUT_COLOR;
-            // Histogram area: from the band's right edge extending right.
+            // V422: the flow (OI/CVD) variant — signed histogram, its own
+            // drawing (no Value Area, sign-colored bars, metric-tagged POC).
+            if (prof.metric === 'oi' || prof.metric === 'cvd') {
+                this._renderFlowProfile(ctx, r, layout, prof, sel, isHovered);
+            } else
             // ① value-area shading across the band — where 70% of the volume
             //    sits in price, visible through the whole time range.
-            const valY = yS.valToPix(prof.val), vahY = yS.valToPix(prof.vah);
+            {const valY = yS.valToPix(prof.val), vahY = yS.valToPix(prof.vah);
             if (isFinite(valY) && isFinite(vahY)) {
                 const vt = Math.min(valY, vahY), vb = Math.max(valY, vahY);
                 ctx.fillStyle = POC;
@@ -53115,6 +53171,7 @@ class VolProfileObject extends OverlayBase {
                 ctx.textBaseline = 'top';
                 ctx.fillText('min ' + priceFmt(prof.pLo), lx, loY + 2);
             }
+            }   // V422: the volume (else) branch of the profile render
         }
         if (sel) {
             ctx.fillStyle = r.lineColor;
@@ -53200,9 +53257,126 @@ class VolProfileObject extends OverlayBase {
     }
 
     toConfig() {
-        return { ...this.toConfigBase('volprofile'), panelId: this.panelId,
+        const base = { ...this.toConfigBase('volprofile'), panelId: this.panelId,
             x1: this.x1, y1: this.y1, x2: this.x2, y2: this.y2,
             profile: this.profile || null };
+        // V422: the flow variant persists kind + metric — a restore must
+        // repaint (and silently re-warm) the SAME metric, not fall back.
+        // V423: mode is the full identity (volume/oi/cvd-perp/cvd-spot);
+        // metric stays for pre-V423 readers (a coarse 'cvd').
+        if (this.kind === 'flow') {
+            base.kind = 'flow';
+            base.mode = this.mode;
+            base.metric = this.metric;
+        }
+        return base;
+    }
+
+    /** V422: compact signed flow value — «+123K», «−4.2M» (the POC label). */
+    static _fmtFlow(v) {
+        const a = Math.abs(Number(v) || 0), s = (v < 0) ? '\u2212' : '+';
+        let t;
+        if (a >= 1e9) t = (a / 1e9).toFixed(a >= 1e10 ? 0 : 1) + 'B';
+        else if (a >= 1e6) t = (a / 1e6).toFixed(a >= 1e7 ? 0 : 1) + 'M';
+        else if (a >= 1e3) t = (a / 1e3).toFixed(a >= 1e4 ? 0 : 1) + 'K';
+        else t = String(Math.round(a * 100) / 100);
+        return s + t;
+    }
+
+    /** V422: the OI/CVD histogram — the same geometry as the volume profile
+     *  (bars right of the band), but the bins are SIGNED net deltas:
+     *  violet #bc8cff = inflow (OI growth / buy-dominated delta — the
+     *  app's OI color, V361), amber #e3b341 = outflow; width ∝ |Δ| relative
+     *  to the strongest bin. One line: the POC (the strongest |Δ| level)
+     *  labeled with the signed value + the metric tag. No Value Area (70%
+     *  of total is undefined for signed data). The range min/max (pLo/pHi)
+     *  keep the volume profile's visual language. */
+    _renderFlowProfile(ctx, r, layout, prof, sel, isHovered) {
+        const yS = r.yS;
+        const UP = '#bc8cff', DN = '#e3b341', POC = VolProfileObject.POC_COLOR;
+        const nb = prof.bins.length;
+        const binH = (prof.pHi - prof.pLo) / nb;
+        let maxAbs = 0;
+        for (let i = 0; i < nb; i++) { const a = Math.abs(prof.bins[i]); if (a > maxAbs) maxAbs = a; }
+        const plotAvail = layout.plotRight - r.px2 - 8;
+        let maxW = Math.max(30, Math.min(layout.plotWidth * 0.22, 300));
+        maxW = Math.min(maxW, Math.max(30, plotAvail));
+        const drawBars = plotAvail >= 30 && maxAbs > 0;
+        const histX = r.px2 + 2;
+        if (drawBars) {
+            for (let i = 0; i < nb; i++) {
+                const v = prof.bins[i];
+                if (!isFinite(v) || v === 0) continue;
+                const p0 = prof.pLo + i * binH, p1 = p0 + binH;
+                const yb = yS.valToPix(p0), yt = yS.valToPix(p1);
+                if (!isFinite(yb) || !isFinite(yt)) continue;
+                const top = Math.min(yt, yb), bot = Math.max(yt, yb);
+                const h = Math.max(1, bot - top);
+                const w = Math.max(1, (Math.abs(v) / maxAbs) * maxW);
+                const isPoc = (p0 <= prof.pocPrice && prof.pocPrice < p1);
+                ctx.fillStyle = (v > 0) ? UP : DN;
+                ctx.globalAlpha = isPoc ? 0.9 : 0.5;
+                ctx.fillRect(histX, top, w, h);
+            }
+        }
+        // POC of the strongest |Δ| level + the signed value (fonts halved —
+        // the V414 5px contract of the volume profile applies here too).
+        const lineR = drawBars ? (histX + maxW) : r.px2;
+        const y = yS.valToPix(prof.pocPrice);
+        if (isFinite(y) && y >= r.pb.top && y <= r.pb.bottom) {
+            ctx.strokeStyle = POC;
+            ctx.lineWidth = 1.6;
+            ctx.globalAlpha = (sel || isHovered) ? 1 : 0.9;
+            ctx.beginPath();
+            ctx.moveTo(r.px1, y);
+            ctx.lineTo(lineR, y);
+            ctx.stroke();
+            // V423: the mode tag — 'OI' / 'CVD' (perp) / 'CVDs' (spot);
+            // a legacy snapshot carries only metric ('cvd' → 'CVD').
+            const tag = (prof.mode === 'cvd-spot') ? 'CVDs'
+                : (prof.mode === 'cvd-perp' || prof.metric === 'cvd') ? 'CVD' : 'OI';
+            const label = tag + ' ' + VolProfileObject._fmtFlow(prof.pocVal)
+                + (prof.approx ? ' \u2248' : '');
+            ctx.font = 'bold 5px monospace';
+            ctx.textAlign = 'left';
+            ctx.textBaseline = 'middle';
+            ctx.fillStyle = POC;
+            ctx.globalAlpha = 1;
+            const ty = Math.min(Math.max(y, r.pb.top + 4), r.pb.bottom - 4);
+            ctx.fillText(label, Math.min(lineR + 4, layout.plotRight - 4 - ctx.measureText(label).width), ty);
+        }
+        // Range min/max on the band — identical to the volume path (V414).
+        if (isFinite(prof.pLo) && isFinite(prof.pHi)) {
+            const mmFont = 'bold 5.5px monospace', mmCol = '#c9d1d9', mmLine = '#8b949e';
+            const clampTop = r.pb.top + 9, clampBot = r.pb.bottom - 9;
+            const hiY = Math.min(Math.max(yS.valToPix(prof.pHi), clampTop), clampBot);
+            const loY = Math.min(Math.max(yS.valToPix(prof.pLo), clampTop), clampBot);
+            ctx.strokeStyle = mmLine;
+            ctx.lineWidth = 1;
+            ctx.globalAlpha = 0.5;
+            ctx.setLineDash([2, 3]);
+            for (const yy of [hiY, loY]) {
+                ctx.beginPath();
+                ctx.moveTo(r.px1, yy);
+                ctx.lineTo(r.px2, yy);
+                ctx.stroke();
+            }
+            ctx.setLineDash([]);
+            ctx.font = mmFont;
+            ctx.fillStyle = mmCol;
+            ctx.globalAlpha = 1;
+            ctx.textAlign = 'left';
+            const priceFmt = (p) => {
+                const a = Math.abs(p);
+                const d = a >= 1000 ? (a >= 100000 ? 0 : 1) : (a >= 1 ? 2 : 6);
+                return p.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: d });
+            };
+            const lx = r.px1 + 4;
+            ctx.textBaseline = 'bottom';
+            ctx.fillText('max ' + priceFmt(prof.pHi), lx, hiY - 2);
+            ctx.textBaseline = 'top';
+            ctx.fillText('min ' + priceFmt(prof.pLo), lx, loY + 2);
+        }
     }
 
     static fromConfig(cfg) { return new VolProfileObject(cfg); }
@@ -54197,6 +54371,18 @@ class ToolActionPanel {
         if (typeof VolProfileObject !== 'undefined' && obj instanceof VolProfileObject) {
             buttons.push('recalc');
         }
+        // V422: OI/CVD Profile — ⇄ the mode button. V423: the UNIFIED cycle
+        // volume → oi → cvd-perp → cvd-spot → volume (the user's per-band
+        // setting surface, «Переключать так же как сейчас в ои варианте») —
+        // the glyph shows the CURRENT mode; a tap advances it, re-using
+        // every mode's cache (0-network on a return).
+        // V424: the button shows on EVERY VolProfileObject band — including
+        // the legacy classic kind:'volume' bands (pre-unification VProf
+        // tool): their glyph is 'V' and the first tap converts them into
+        // flow bands (see __volProfileToggleMetric) — one tool, не два.
+        if (typeof VolProfileObject !== 'undefined' && obj instanceof VolProfileObject) {
+            buttons.push('metric');
+        }
         // V379: Range PnL — the ⚡ button replaces ⚙ (the strategy modal
         // IS the strategy surface for this object; V384 adds 'style' above
         // for the LOOK).
@@ -54526,6 +54712,21 @@ class ToolActionPanel {
                 ctx.closePath();
                 ctx.fillStyle = isHover ? '#58a6ff' : '#e6edf3';
                 ctx.fill();
+            } else if (name === 'metric') {
+                // V422: ⇄ the mode — the CURRENT mode as a text glyph (violet
+                // hover to match the flow band); a tap advances the V423
+                // cycle volume → oi → cvd-perp → cvd-spot → volume.
+                // V423: four glyphs — 'V' / 'OI' / 'CVD' / 'CVDs'; a legacy
+                // object without mode falls back to its coarse metric.
+                const _mo = this._obj;
+                const _mk = _mo ? (_mo.mode || (_mo.metric === 'cvd' ? 'cvd-perp' : 'oi')) : null;
+                ctx.font = 'bold 6.5px monospace';
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                ctx.fillStyle = isHover ? '#bc8cff' : '#e6edf3';
+                ctx.fillText(_mk === 'volume' ? 'V'
+                    : (_mk === 'cvd-spot' ? 'CVDs'
+                        : (_mk === 'cvd-perp' ? 'CVD' : 'OI')), cx, cy + 0.5);
             } else if (name === 'settings') {
                 // Gear icon — simplified: circle with 6 small teeth.
                 ctx.strokeStyle = isHover ? '#58a6ff' : '#e6edf3';
@@ -59066,19 +59267,28 @@ const TOOL_SPECS = {
         preview: 'stratrange',
     },
 
-    // ── V413/V414: Volume Profile — a time range + volume-by-price histogram ──
-    // Two taps set the range edges; the profile (POC line + 70% Value Area)
-    // is drawn to the RIGHT of the band from ≤4 parallel ≤1000-candle REST
-    // requests (V414, «мб надо грузить больше свечей») at the most detailed
-    // timeframe that covers the range; min/max of the range draw ON the band
-    // (the top info pill is gone). Dragging recomputes from the candle cache
-    // on every frame. The object is ticker-SCOPED (the profile is computed
-    // from THIS symbol's candles — no ticker stamp here, addObject sets the
-    // current one); the fetch/compute pipeline lives in ce-vol-profile-v413.
-    volprofile: {
+    // ── V422/V423/V424: UNIFIED Flow Profile — the ONE profile tool — the
+    //    same two-tap range band, but the histogram right of the band is a
+    //    PER-BAND MODE cycled by the ⇄ action-panel button: Volume (the
+    //    classic VP from the kline cache — the DEFAULT mode, юзер: «Я ж
+    //    сказал объединить в один, а не два оставить. Вольюм по умолчанию
+    //    туда»), OI Δ and CVD (taker buy−sell Δ) per price from CoinGlass —
+    //    CVD in BOTH markets (perp + spot, юзер: «только там надо и перп и
+    //    спот свд»). objectType stays 'volprofile' — the band, the drag
+    //    machinery, the crosshair suppression and the reconcile hooks are
+    //    100% shared; objectExtras stamps kind:'flow' + mode:'volume' on the
+    //    created object so the pipeline branches (mode 'volume' runs the
+    //    pure VP pipeline; the flow modes go to the CoinGlass-backed
+    //    compute). V424: the separate classic VProf TOOL is GONE (one tool,
+    //    не два) — old kind:'volume' bands still restore bit-for-bit AND
+    //    join the SAME ⇄ cycle on their first tap (converting to flow
+    //    bands + the violet identity color). Band color: violet — the OI
+    //    identity color (V361).
+    flowprofile: {
         anchors: ['p1','p2'], objectType: 'volprofile',
-        style: { lineColor: '#58a6ff', lineStyle: 'dashed', lineWidth: 1, lineAlpha: 0.9,
-                 fillColor: '#58a6ff', fillAlpha: 0.06, showLabel: true },
+        objectExtras: { kind: 'flow', mode: 'volume', metric: 'volume' },
+        style: { lineColor: '#bc8cff', lineStyle: 'dashed', lineWidth: 1, lineAlpha: 0.9,
+                 fillColor: '#bc8cff', fillAlpha: 0.06, showLabel: true },
         computeCoords: (api, sc, anchors) => {
             const xScale = sc.xScale;
             const t1 = xScale.pixToVal(anchors.p1.x), t2 = xScale.pixToVal(anchors.p2.x);
@@ -59148,7 +59358,7 @@ const TOOL_MODE_TO_KEY = {
     fibexp: '_fibExpansionTool', fibauto: '_fibAutoRangeTool',
     zone: '_zoneTool', gridbot: '_gridBotTool',
     stratrange: '_stratRangeTool',   // V379: Range PnL
-    volprofile: '_volProfileTool',   // V413: Volume Profile
+    flowprofile: '_flowProfileTool',   // V422/V424: the ONE profile tool (VProf merged in, volume default)
     polygon: '_polygonTool', ruler: '_rulerTool',
     impulse5: '_impulse5Tool',   // V148-impulse5: Elliott 5-wave impulse
     aperture: '_apertureTool',   // V367-aperture: range min/max measurement
@@ -59165,7 +59375,7 @@ const TOOL_MODE_LABELS = {
     zone: 'Zone', gridbot: 'Grid', ruler: 'Ruler', impulse5: '5W',
     aperture: 'Apert',   // V367-aperture
     stratrange: 'RPnL',  // V379: Range PnL
-    volprofile: 'VProf', // V413: Volume Profile
+    flowprofile: 'Flow', // V424: the ONE unified Flow Profile (V/OI/CVD/CVDs, volume default)
     abc: 'ABC', tri: '\u25b3', wxy: 'WXY',   // V156
 };
 
@@ -59420,6 +59630,10 @@ class ToolBase extends Tool {
                     type: this._spec.objectType,
                     panelId: this._panelId,
                     ...coords,
+                    // V422/V423: per-spec object extras (the unified flow
+                    // profile stamps kind:'flow' + mode:'oi' on its
+                    // VolProfileObject; metric stays the legacy coarse tag).
+                    ...(this._spec.objectExtras || {}),
                     ...((this._spec.style || _fibType) ? { style: {
                         ...(this._spec.style || {}),
                         // V181/V236: "Apply to future <tool>" — the LIVE
@@ -59475,7 +59689,7 @@ class ToolBase extends Tool {
                                ray:'Ray', hray:'HRay', vray:'VRay', polygon:'Poly',
                                fib:'Fib', fibtrend:'FibT', fibexp:'FibE', fibauto:'FibA',
                                zone:'Zone', gridbot:'Grid', ruler:'Ruler', impulse5:'5W',
-                               aperture:'Apert', stratrange:'RPnL', volprofile:'VProf',
+                               aperture:'Apert', stratrange:'RPnL', flowprofile:'Flow',
                                abc:'ABC', tri:'\u25b3', wxy:'WXY' };
             const tlt = api._ctx?.config?._trendLineTool;
             const curMode = tlt?.getMode?.() || 'free';
@@ -60998,7 +61212,7 @@ const _legacyToolCtorMap = {
     FreeLineTool: 'free', RayTool: 'ray',
     FibTool: 'fib', FibTrendTool: 'fibtrend', FibExpansionTool: 'fibexp',
     ZoneTool: 'zone', PolygonTool: 'polygon', GridBotTool: 'gridbot', RulerTool: 'ruler',
-    StratRangeTool: 'stratrange', VolProfileTool: 'volprofile',
+    StratRangeTool: 'stratrange',
 };
 for (const [legacyName, specName] of Object.entries(_legacyToolCtorMap)) {
     window[legacyName] = function () { return ToolFactory.create(specName); };
@@ -62744,7 +62958,7 @@ class TrendLineTool extends InteractionTool {
      * Resets any in-progress drawing so the next tap starts fresh in the new mode.
      */
     setMode(mode) {
-        const valid = ['free','horizontal','vertical','polygon','ruler','aperture','ray','hray','vray','fib','fibtrend','fibexp','fibauto','zone','gridbot','stratrange','volprofile','impulse5','abc','tri','wxy'];
+        const valid = ['free','horizontal','vertical','polygon','ruler','aperture','ray','hray','vray','fib','fibtrend','fibexp','fibauto','zone','gridbot','stratrange','flowprofile','impulse5','abc','tri','wxy'];
         if (!valid.includes(mode)) {
             debugLog('[TrendLine.setMode] REJECTED unknown mode "' + mode + '"');
             console.warn(`TrendLineTool.setMode: unknown mode "${mode}" — ignoring`);
@@ -65412,6 +65626,9 @@ class PointerController {
                 } else if (btn === 'recalc' && obj) {
                     // V413: ↻ re-fetch the volume profile (Volume Profile).
                     try { if (window.__volProfileRecalc) window.__volProfileRecalc(obj); } catch (_) {}
+                } else if (btn === 'metric' && obj) {
+                    // V422: ⇄ OI/CVD metric toggle (OI/CVD Profile).
+                    try { if (window.__volProfileToggleMetric) window.__volProfileToggleMetric(obj); } catch (_) {}
                 } else if (btn === 'strat' && overlay.actionPanel.onSettings) {
                     // V379: ⚡ strategy modal (routed via onSettings → engine).
                     overlay.actionPanel.onSettings(obj);
@@ -66507,6 +66724,10 @@ function resolveActionPanelButton(btn, obj) {
         case 'recalc':
             // V413: ↻ re-fetch the volume profile window (Volume Profile).
             return { type: 'volRecalc', key: obj._key };
+        case 'metric':
+            // V422: ⇄ OI/CVD metric toggle (OI/CVD Profile) — dispatched to
+            // window.__volProfileToggleMetric by the touch path.
+            return { type: 'flowMetric', key: obj._key };
         case 'strat':
             // V379: ⚡ strategy modal — routed through onSettings (the
             // engine redirects RangePnlObject to the Strategy Lab).
@@ -66989,6 +67210,9 @@ class DrawRecognizer extends GestureRecognizer {
                     } else if (action.type === 'volRecalc' && obj) {
                         // V413: ↻ re-fetch the volume profile (touch).
                         try { if (window.__volProfileRecalc) window.__volProfileRecalc(obj); } catch (_) {}
+                    } else if (action.type === 'flowMetric' && obj) {
+                        // V422: ⇄ OI/CVD metric toggle (touch).
+                        try { if (window.__volProfileToggleMetric) window.__volProfileToggleMetric(obj); } catch (_) {}
                     }
                     overlay._dirty();
                     this.api.requestRender();
@@ -69313,7 +69537,7 @@ class EngineInteraction {
                 this.rulerTool = new RulerTool();
                 this.apertureTool = new ApertureTool();   // V367-aperture: range min/max measurement
                 this.stratRangeTool = new StratRangeTool();   // V379: Range PnL tool
-                this.volProfileTool = new VolProfileTool();   // V413: Volume Profile tool
+                this.flowProfileTool = ToolFactory.create('flowprofile');   // V422/V424: the ONE unified Flow Profile (VProf merged in — volume default, ⇄ cycles V/OI/CVD/CVDs)
                 this.impulse5Tool = new Impulse5Tool();   // V148-impulse5
                 // V156: Elliott corrective patterns — ABC / triangle / WXY
                 this.elliottAbcTool = new ElliottPatternTool('abc');
@@ -69341,7 +69565,7 @@ class EngineInteraction {
         config._polygonTool = this.polygonTool;
         config._impulse5Tool = this.impulse5Tool;   // V148-impulse5
         config._stratRangeTool = this.stratRangeTool;   // V379: Range PnL
-        config._volProfileTool = this.volProfileTool;   // V413: Volume Profile
+        config._flowProfileTool = this.flowProfileTool;   // V422/V424: the ONE unified Flow Profile
         // V156: corrective Elliott pattern tools
         config._elliottAbcTool = this.elliottAbcTool;
         config._elliottTriTool = this.elliottTriTool;
@@ -84432,7 +84656,7 @@ class ToolbarController {
                 const mode = api.getTrendLineTool()?.getMode?.() || 'free';
                 const labelMap = { free:'Free', horizontal:'Horiz', vertical:'Vert',
                                    ray:'Ray', hray:'HRay', vray:'VRay', polygon:'Poly',
-                                   fib:'Fib', fibtrend:'FibT', fibexp:'FibE', fibauto:'FibA', zone:'Zone', gridbot:'Grid', ruler:'Ruler', aperture:'Apert', stratrange:'RPnL', volprofile:'VProf', impulse5:'5W' };
+                                   fib:'Fib', fibtrend:'FibT', fibexp:'FibE', fibauto:'FibA', zone:'Zone', gridbot:'Grid', ruler:'Ruler', aperture:'Apert', stratrange:'RPnL', flowprofile:'Flow', impulse5:'5W' };
                 e.target.textContent = `Trend: \u2197 Drawing (${labelMap[mode] || 'Free'})`;
                 e.target.classList.add('active');
             }
@@ -84454,14 +84678,14 @@ class ToolbarController {
             }
             const cur = tool.getMode();
             // V37: 11-state cycle: free → horizontal → vertical → ray → hray → vray → polygon → fib → fibtrend → fibexp → free.
-            const cycle = ['free','horizontal','vertical','ray','hray','vray','polygon','fib','fibtrend','fibexp','fibauto','zone','gridbot','stratrange','volprofile','impulse5'];
+            const cycle = ['free','horizontal','vertical','ray','hray','vray','polygon','fib','fibtrend','fibexp','fibauto','zone','gridbot','stratrange','flowprofile','impulse5'];
             const idx = cycle.indexOf(cur);
             const next = cycle[(idx + 1) % cycle.length];
             debugLog('[btn-trend-mode click] cur=' + cur + ' idx=' + idx + ' next=' + next);
             tool.setMode(next);
             const labelMap = { free:'Free', horizontal:'Horiz', vertical:'Vert',
                                ray:'Ray', hray:'HRay', vray:'VRay', polygon:'Poly',
-                               fib:'Fib', fibtrend:'FibT', fibexp:'FibE', fibauto:'FibA', zone:'Zone', gridbot:'Grid', ruler:'Ruler', aperture:'Apert', stratrange:'RPnL', volprofile:'VProf', impulse5:'5W' };
+                               fib:'Fib', fibtrend:'FibT', fibexp:'FibE', fibauto:'FibA', zone:'Zone', gridbot:'Grid', ruler:'Ruler', aperture:'Apert', stratrange:'RPnL', flowprofile:'Flow', impulse5:'5W' };
             e.target.textContent = `Mode: ${labelMap[next]}`;
             // Update the Trend button label too if it's currently in drawing state
             const trendBtn = this._el('btn-trend-line');
@@ -89431,8 +89655,12 @@ class ChartFactory {
             grid:   _IC('<rect x="4" y="4" width="16" height="16" rx="1"/><path d="M4 9.3h16M4 14.6h16M9.3 4v16M14.6 4v16" stroke-width="1.2"/>'),
             /* V379: Range PnL — a time band with a strategy bolt */
             stratrange: _IC('<rect x="8.5" y="3.5" width="7" height="17" rx="1"/><path d="M12.8 7.2l-2.9 4.6h2.5l-2.5 5.2 4.9-6.1h-2.5l2.1-3.7z"/>'),
-            /* V413: Volume Profile — a band with rightward volume bars */
-            volprofile: _IC('<rect x="4" y="4" width="7" height="16" rx="1"/><path d="M13.5 7.5h6.5M13.5 11h4.5M13.5 14.5h7M13.5 18h5" stroke-width="1.6"/>'),
+            /* V424: the standalone VProf icon is gone with the merged tool —
+               the unified Flow Profile icon below is the one profile icon */
+            /* V422: OI/CVD Profile — a band with rightward SIGNED bars
+               (inflow rows on top, outflow rows at the bottom — the gap in
+               the middle is the zero line of the signed histogram) */
+            flowprofile: _IC('<rect x="4" y="4" width="7" height="16" rx="1"/><path d="M13.5 6h7M13.5 9.5h4.5M13.5 17.5h4.5M13.5 21h6.5" stroke-width="1.6"/>'),
             img:    _IC('<rect x="3.5" y="5" width="17" height="14" rx="1.5"/><circle cx="9" cy="10" r="1.6"/><path d="M4.5 17l5-5 3.5 3.5L16.5 12l3 3"/>'),
             /* V301: paper portfolio (the old «scan» icon died with ScanStats) */
             wallet: _IC('<rect x="3" y="6.5" width="18" height="12.5" rx="2.5"/><path d="M3 10h18" opacity=".45"/><circle cx="16.6" cy="14" r="1.15" fill="currentColor" stroke="none"/>'),
@@ -90580,14 +90808,25 @@ class ChartFactory {
             + 'the chart; tapping the range pops up its menu: 🗑 delete / 🔒 lock / ▶ re-run with the '
             + 'current draft / ⚡ open the Strategy Lab preset with this range\u2019s dates. Deleting the '
             + 'panel removes the range (and vice versa).'));
-        // V413: Volume Profile — draw a time range → volume-by-price profile
-        // with POC + 70% Value Area to the right of the band.
-        shapesGrp.appendChild(_mkToolBtn('volprofile', ICONS.volprofile,
-            'Volume Profile — tap twice to select a time range. A volume-by-price profile is drawn '
-            + 'to the right of the range with the POC line (max-volume price) and the 70% Value Area '
-            + '(VAH/VAL dashed). Data is fetched from the current exchange at the most detailed '
-            + 'timeframe that fits the whole range into a single 1000-candle REST request; tapping '
-            + 'the range pops up 🗑 delete / 🔒 lock / ↻ recalc.'));
+        // V424: the classic VProf tool button is GONE — the unified Flow
+        // Profile below IS the one profile tool now (its Volume mode is the
+        // classic VP; old volprofile favorites auto-drop: TOOL_META has no
+        // 'volprofile' anymore, the favorites rebuild filters by it).
+        // V423/V424: UNIFIED Flow Profile — the same two-tap range band; the ⇄
+        // action-panel button cycles FOUR modes: Volume (classic VP — the
+        // DEFAULT) → OI → CVD (perp) → CVDs (spot) → Volume. Data for OI/CVD
+        // comes from CoinGlass aggregated over the top-5 venues.
+        shapesGrp.appendChild(_mkToolBtn('flowprofile', ICONS.flowprofile,
+            'Flow Profile (unified: Volume / OI / CVD) — tap twice to select a time range. '
+            + 'The \u21c4 button on the band cycles four modes: Volume (the classic volume-by-price '
+            + 'profile with Value Area + POC \u2014 the DEFAULT mode), OI (Open Interest \u0394), '
+            + 'CVD (taker buy\u2212sell, perp) and CVDs (taker buy\u2212sell, SPOT). Flow bars: '
+            + 'violet = inflow (OI growth / buy-dominated), amber = outflow (OI decline / '
+            + 'sell-dominated); the amber line marks '
+            + 'the strongest level (POC) with its signed value. Flow data comes from CoinGlass '
+            + 'aggregated over Binance+Bybit+OKX+Bitget+Gate on the same fine timeframe as the '
+            + 'volume profile; every mode keeps its own cache \u2014 switching back is instant, '
+            + '0 network. \u21bb recalc re-fetches.'));
         shapesGrp.appendChild(_mkBtn(['btn-image', '', { variant: 'icon', icon: ICONS.img }]));
         toolsPopup.appendChild(shapesGrp);
 
@@ -90697,6 +90936,19 @@ class ChartFactory {
         // — the mouse branch is skipped so a stray long-press never races it.
         // Android fires BOTH contextmenu and our timer for one press — the
         // menu simply re-opens for the same button (idempotent).
+        // V422 — no plate while SCROLLING the toolbar (юзер: «когда я
+        // скроллю горизонтально панель с инструментами, палец держится
+        // зажатым, и плашка с добавить в фаворитес вылезает»): ① the scroller
+        // itself kills an armed press on ANY scroll — the finger is dragging
+        // the bar, not holding a button (covers slow scrolls whose per-frame
+        // movement never crosses the 10px slop and native pans claimed by
+        // the browser); ② the contextmenu path is now GATED on a live press:
+        // Chrome fires contextmenu ~500ms into a held press — before the
+        // 600ms threshold — so a scroll-intent press that paused on a button
+        // opened the plate from the contextmenu path even though the slop
+        // would have cancelled our timer the moment the finger moved. Now
+        // a touch press owns the opening (its slop-guarded timer); only a
+        // desktop right-click (no touch press armed) opens immediately.
         let favLp = null;
         toolsPopup.addEventListener('pointerdown', (e) => {
             if (e.pointerType === 'mouse') return;
@@ -90721,11 +90973,24 @@ class ChartFactory {
         const _favLpEnd = () => { if (favLp) { clearTimeout(favLp.timer); favLp = null; } };
         toolsPopup.addEventListener('pointerup', _favLpEnd, true);
         toolsPopup.addEventListener('pointercancel', _favLpEnd, true);
+        // V422 ①: any scroll of the toolbar under an armed press = a drag.
+        // (scroll does not bubble — the listener sits on the scroller itself;
+        // momentum after pointerup is a no-op: favLp is already null.)
+        toolsPopup.addEventListener('scroll', () => {
+            if (favLp) { clearTimeout(favLp.timer); favLp = null; }
+        }, { passive: true, capture: true });
         toolsPopup.addEventListener('contextmenu', (e) => {
             const btn = e.target && e.target.closest
                 ? e.target.closest('[data-role^="btn-tool-"], [data-role^="btn-favtool-"]') : null;
             if (!btn || !btn.dataset.toolMode) return;
             e.preventDefault();
+            // V422 ②: a live TOUCH press owns the opening — swallow the
+            // Android contextmenu (its ~500ms precedes the 600ms threshold;
+            // our timer still fires at 600ms and opens the menu). A press
+            // that started moving (scroll) had its timer killed by the
+            // slop/scroll/pointercancel — nothing opens. Desktop ПКМ has
+            // favLp === null and behaves exactly as before.
+            if (favLp) return;
             _showToolFavMenu(btn, e.clientX, e.clientY);
         });
         // Swallow the trailing click of the press that opened the menu (a
@@ -159339,7 +159604,8 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
     // ═══════════════════════════════════════════════════════════════════════
     // V413→V414 VOLUME PROFILE TOOL — data pipeline (fetch + compute + drag)
     // ═══════════════════════════════════════════════════════════════════════
-    // The tool (mode 'volprofile', button in the Shapes group next to RPnL)
+    // The tool (mode 'flowprofile' — V424 the ONE profile tool, volume
+    // default; the classic 'volprofile' tool is merged into it)
     // commits a VolProfileObject — a time-range band on the main panel; the
     // object renderer (ce-overlay-objects) draws the histogram + POC + VAH/
     // VAL + range min/max to the RIGHT of / ON the band. THIS module only
@@ -159414,6 +159680,58 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
     //      FIRST anchor lands (tap or click) — two warm windows around t1
     //      (the viewport prior ≤4 pages + the 1m ±500-bar single request);
     //      _vpAdoptWarm scans ALL warm slots, finest tf first.
+    //
+    // V422 — OI/CVD PROFILE (kind:'flow', юзер: «добавь как эксперимент такой
+    // же инструмент как вольюм профиль на рэндже, но для открытого интереса
+    // или cvd (можно поменять в настройках индикатора)»): the SAME band, drag
+    // machinery, cache discipline and reconcile hooks, but the histogram
+    // aggregates CoinGlass flow deltas per price:
+    //   • metric 'oi'  — Open Interest: rows carry a LEVEL (close = OI at the
+    //     bar END, V361-phase-verified) → diffed into per-bar Δ (a row's Δ
+    //     belongs to the bar it OPENS);
+    //   • metric 'cvd' — taker buy−sell delta per bar (rows carry buy/sell).
+    //   Source: window.__cgV267, AGGREGATED over Binance+Bybit+OKX+Bitget+Gate
+    //   (the single-venue OI history is known-broken — V358); OI goes through
+    //   klineRowsRebuilt (the V358 hole-rebuild), CVD through klineRows. The
+    //   CG interval mirrors the kline window's own tf (CG_INTERVALS map), so
+    //   flow rows and candles share the grid; one extra REST request per
+    //   fetch window, cached with the SAME req-coverage semantics as the
+    //   kline cache (reqStart/reqEnd/rightOpen). Compute: each candle in the
+    //   range sums its bar Δs, the sum is spread over the candle's [low..high]
+    //   span with the VP overlap weighting into 84 SIGNED bins; POC = the
+    //   strongest |Δ| bin; no Value Area (undefined for signed data). A flow
+    //   band never uses the chart-candle approximation (no flow data lives in
+    //   chart candles) — out-of-cache drags keep the last exact profile marked
+    //   «≈» until the throttled exact re-run lands (approx is forbidden as
+    //   data).
+    //
+    // V423 — UNIFIED FLOW PROFILE (юзер: «Сделай теперь лучше общий индикатор:
+    // и вольюм и ои и cvd (только там надо и перп и спот свд). Переключать так
+    // же как сейчас в ои варианте. И когда переключаем, то запоминай в кэше
+    // данные, чтобы когда переключим обратно то не грузить заново то же, что
+    // было»): the band becomes the ONE tool for FOUR modes, cycled by the same
+    // ⇄ action-panel button:
+    //   • mode 'volume'   — the classic Volume Profile of the band's range
+    //     (the SAME _vpComputeCols as the VProf tool: Value Area 70%, POC,
+    //     min/max) computed from the SHARED kline cache slots — 0 CoinGlass;
+    //   • mode 'oi'       — CoinGlass OI Δ (aggregate top5, perp);
+    //   • mode 'cvd-perp' — taker buy−sell Δ, futures (aggregated_buy_sell_
+    //     coin);
+    //   • mode 'cvd-spot' — taker buy−sell Δ, SPOT (aggregated_spot_buy_sell_
+    //     coin — flowSymbol's spec.market:'spot' branch, live-verified V334).
+    //   THE CACHE CONTRACT (the user's main ask): EVERY mode keeps its own
+    //   cache. The volume mode rides the kline cache slots (shared with the
+    //   other modes — klines are needed by every flow compute anyway); each
+    //   flow mode owns a slot in obj._flowCaches[modeKey] ('oi' | 'cvd-fut' |
+    //   'cvd-spot'). Switching modes NEVER drops a cache: a return toggle
+    //   whose window is still covered serves 0-network (only an uncovered
+    //   window re-fetches, and only the missing mode's series). _vpFlowCovers
+    //   picks the CURRENT mode's slot — a cache of another mode can never
+    //   serve. A mode-keyed landing cannot pollute a foreign slot even
+    //   in-flight (the seq guard drops a superseded landing entirely).
+    //   The flow gates all become mode-aware: mode 'volume' runs the FULL
+    //   VProf pipeline (multi-slot wiggle dedup, chart-TF «≈» approximation
+    //   mid-drag, exact recompute on settle) and needs NO CoinGlass stage.
 
     var _VP_TFS = [
         ['1m', 60000], ['3m', 180000], ['5m', 300000], ['15m', 900000],
@@ -159437,6 +159755,43 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
     // candles to add). New candles formed later are picked up by the next
     // genuine out-of-window movement or ↻ recalc.
     var _VP_RIGHT_OPEN_MS = 30 * 86400000;
+
+    // V422 flow (OI/CVD) profile constants: the CoinGlass module + the
+    // AGGREGATED top-5 venue preset (see the module header), the negative
+    // cache after a failed flow fetch, and the CG interval per kline tf
+    // (mirror of CG_INTERVALS; '1M' klines map to weekly CG rows).
+    var _VP_CG_IV = { '1m': 'm1', '3m': 'm3', '5m': 'm5', '15m': 'm15', '30m': 'm30',
+        '1h': 'h1', '2h': 'h2', '4h': 'h4', '6h': 'h6', '12h': 'h12', '1d': 'h24',
+        '1w': '1w', '1M': '1w' };
+    var _VP_FLOW_AGG = ['Binance', 'Bybit', 'OKX', 'Bitget', 'Gate'];
+    var _VP_FLOW_FAIL_MS = 15000;
+
+    // V423 unified flow modes: the ⇄ cycle order, the per-mode cache key
+    // (the CoinGlass series identity: 'oi' → oi_um_kline, 'cvd-fut' →
+    // aggregated_buy_sell_coin, 'cvd-spot' → aggregated_spot_buy_sell_coin)
+    // and the short display tags (POC label + error pills).
+    var _VP_MODE_CYCLE = ['volume', 'oi', 'cvd-perp', 'cvd-spot'];
+    var _VP_MODE_KEYS = { volume: 'volume', oi: 'oi', 'cvd-perp': 'cvd-fut', 'cvd-spot': 'cvd-spot' };
+    var _VP_MODE_TAGS = { oi: 'OI', 'cvd-fut': 'CVD', 'cvd-spot': 'CVDs' };
+
+    /** mode → cache key. A legacy/unknown value falls to 'oi' (the V422
+     *  default); 'cvd' (the V422 coarse metric) was always the perp delta. */
+    function _vpModeKeyOf(mode) {
+        return _VP_MODE_KEYS[mode] || 'oi';
+    }
+
+    /** The object's current flow mode key: 'volume' for a classic VP band
+     *  (kind 'volume', and for a flow band whose mode IS volume). */
+    function _vpModeKey(obj) {
+        if (!obj || obj.kind !== 'flow') return 'volume';
+        return _vpModeKeyOf(obj.mode);
+    }
+
+    /** The object's CURRENT mode's flow cache (or null). */
+    function _vpFlowCacheGet(obj) {
+        var mk = _vpModeKey(obj);
+        return (obj && obj._flowCaches && mk !== 'volume') ? (obj._flowCaches[mk] || null) : null;
+    }
 
     var _VP_BYBIT_IV = {
         '1m': '1', '3m': '3', '5m': '5', '15m': '15', '30m': '30',
@@ -159855,6 +160210,221 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
         return best;
     }
 
+    // ── V422: the flow (OI/CVD) pipeline — CoinGlass deltas mapped onto the
+    // same fine kline grid as the volume profile. ─────────────────────────
+
+    /** The CoinGlass interval for a kline tf (mirror of CG_INTERVALS). */
+    function _vpCgIv(tf) { return _VP_CG_IV[tf] || 'm5'; }
+
+    /** OI rows carry a LEVEL (close = OI at the bar END) → per-bar Δ, a row's
+     *  Δ attributed to the bar it OPENS (V361 phase-verified). CVD rows are
+     *  already per-bar deltas (flowPoints output). */
+    function _vpFlowPointsOf(metric, pts) {
+        if (metric !== 'oi') return pts;
+        var out = [];
+        for (var i = 1; i < pts.length; i++) {
+            out.push({ timestamp: pts[i].timestamp, value: pts[i].value - pts[i - 1].value });
+        }
+        return out;
+    }
+
+    /** Does the object's CURRENT MODE flow cache serve [x1..x2]? Same
+     *  req-coverage semantics as _vpCovers (the probed window + rightOpen
+     *  slack). V423: the cache is picked BY MODE from obj._flowCaches — a
+     *  cache of another mode can never serve (the old metric-identity check
+     *  became structural: each mode owns its own map slot). */
+    function _vpFlowCovers(obj, x1, x2) {
+        var fc = _vpFlowCacheGet(obj);
+        if (!fc || !fc.pts || !fc.pts.length) return false;
+        if (isFinite(fc.reqStart) && isFinite(fc.reqEnd)) {
+            if (fc.reqStart > x1) return false;   // the first in-range Δ needs its pre-window row
+            if (x2 <= fc.reqEnd) return true;
+            return !!fc.rightOpen && x2 <= fc.reqEnd + _VP_RIGHT_OPEN_MS;
+        }
+        return fc.covStart <= x1 && x2 <= fc.covEnd;
+    }
+    function _vpFlowCacheFind(obj, x1, x2) {
+        return _vpFlowCovers(obj, x1, x2) ? _vpFlowCacheGet(obj) : null;
+    }
+
+    /** The flow profile over the kline cache + flow deltas: each candle in
+     *  [x1..x2] sums the Δs of the CG rows stamped inside [open, open+tf)
+     *  (both arrays ascending — one merge walk); the candle's Δ is spread
+     *  over its [low..high] span into 84 SIGNED bins (the SAME overlap
+     *  weighting as the volume profile). POC = the strongest |Δ| bin.
+     *  Flow rows falling into kline-grid gaps (no candle) are dropped —
+     *  their Δ has no price extent to live on. */
+    function _vpComputeFlowCols(c, fc, x1, x2) {
+        if (!c || !c.n || !fc || !fc.pts || !fc.pts.length) return null;
+        var tfMs = c.tfMs, pts = fc.pts, pn = pts.length, n = c.n;
+        var flows = new Array(n), fi = 0, i, j, fv, any = false;
+        for (i = 0; i < n; i++) {
+            var t0 = c.t[i], t1 = t0 + tfMs, f = 0;
+            while (fi < pn && pts[fi].timestamp < t0) fi++;
+            j = fi;
+            while (j < pn && pts[j].timestamp < t1) {
+                fv = Number(pts[j].value);
+                if (isFinite(fv)) f += fv;
+                j++;
+            }
+            fi = j;   // candles are disjoint + ascending — one walk
+            flows[i] = f;
+            if (f !== 0) any = true;
+        }
+        if (!any) return null;
+        var lo = Infinity, hi = -Infinity, kept = 0, tv, lv, hv;
+        for (i = 0; i < n; i++) {
+            tv = c.t[i];
+            if (!(tv + tfMs > x1 && tv <= x2)) continue;
+            lv = c.l[i]; hv = c.h[i];
+            if (!isFinite(lv) || !isFinite(hv)) continue;
+            if (lv < lo) lo = lv;
+            if (hv > hi) hi = hv;
+            kept++;
+        }
+        if (!kept || !(hi > lo)) return null;
+        var binH = (hi - lo) / _VP_BINS;
+        var bins = new Array(_VP_BINS);
+        for (i = 0; i < _VP_BINS; i++) bins[i] = 0;
+        var sumPos = 0, sumNeg = 0, net = 0, f2, cl, ch, k;
+        for (i = 0; i < n; i++) {
+            tv = c.t[i];
+            if (!(tv + tfMs > x1 && tv <= x2)) continue;
+            f2 = flows[i];
+            if (!f2) continue;
+            cl = c.l[i]; ch = c.h[i];
+            if (!(ch > cl)) {
+                // zero-span candle — the whole Δ into its single price bin
+                k = Math.min(_VP_BINS - 1, Math.max(0, Math.floor((cl - lo) / binH)));
+                bins[k] += f2;
+            } else {
+                var span = ch - cl;
+                var i0 = Math.min(_VP_BINS - 1, Math.max(0, Math.floor((cl - lo) / binH)));
+                var i1 = Math.min(_VP_BINS - 1, Math.max(0, Math.floor((ch - lo) / binH)));
+                for (var b = i0; b <= i1; b++) {
+                    var b0 = lo + b * binH, b1 = b0 + binH;
+                    var ov = Math.min(ch, b1) - Math.max(cl, b0);
+                    if (ov > 0) bins[b] += f2 * ov / span;
+                }
+            }
+            if (f2 > 0) sumPos += f2; else sumNeg += f2;
+            net += f2;
+        }
+        var poc = 0, pocAbs = -1;
+        for (i = 0; i < _VP_BINS; i++) {
+            var a = Math.abs(bins[i]);
+            if (a > pocAbs) { pocAbs = a; poc = i; }
+        }
+        if (!(pocAbs > 0)) return null;
+        return {
+            pLo: lo, pHi: hi, bins: bins,
+            pocPrice: lo + (poc + 0.5) * binH,
+            pocVal: bins[poc],
+            sumPos: sumPos, sumNeg: sumNeg, net: net,
+            nBars: kept,
+        };
+    }
+
+    /** V422: the CoinGlass stage — fetches the flow (OI/CVD) series for the
+     *  kline window (the SAME window: flow reqStart/reqEnd mirror the kline
+     *  cache's, so the wiggle gates align). V423: the mode decides the
+     *  series — OI (rebuilt aggregate) / perp CVD / SPOT CVD — and the
+     *  landing stores into the MODE'S OWN slot of obj._flowCaches (юзер:
+     *  «запоминай в кэше данные, чтобы когда переключим обратно то не
+     *  грузить заново») — a foreign mode's slot is never touched, so the
+     *  return toggle serves 0-network. obj._flowFailAt (15s negative cache)
+     *  on failure. A silent run never touches the profile/errors; cacheOnly
+     *  fills the cache and leaves the stored snapshot alone (restore
+     *  warm-up). */
+    function _vpRunFlow(obj, api, opts, tf, tfMs, winStart, reqEnd) {
+        opts = opts || {};
+        var cg = (typeof window !== 'undefined') ? window.__cgV267 : null;
+        if (!cg || typeof cg.klineRows !== 'function' || typeof cg.flowSymbol !== 'function'
+            || typeof cg.flowPoints !== 'function') {
+            if (!opts.silent) {
+                obj._loading = false; _vpStopPaceObj(obj);
+                obj._err = 'OI/CVD: no CoinGlass module'; _vpRepaint(api);
+            }
+            return;
+        }
+        if (!obj._flowPair) {
+            if (!opts.silent) {
+                obj._loading = false; _vpStopPaceObj(obj);
+                obj._err = 'OI/CVD: no symbol'; _vpRepaint(api);
+            }
+            return;
+        }
+        if (Date.now() - (obj._flowFailAt || 0) < _VP_FLOW_FAIL_MS
+            && !opts.forceFlow && !opts.force) {
+            if (!opts.silent) { obj._loading = false; _vpStopPaceObj(obj); }
+            return;
+        }
+        // V423: the mode → CoinGlass series spec. 'cvd-spot' is the ONLY
+        // spot consumer here (market:'spot' — flowSymbol routes to the
+        // aggregated_spot_buy_sell_coin aggregate); OI and cvd-perp stay
+        // on the futures market.
+        var modeKey = _vpModeKey(obj);                       // 'oi' | 'cvd-fut' | 'cvd-spot'
+        var metric = (modeKey === 'oi') ? 'oi' : 'cvd';
+        var market = (modeKey === 'cvd-spot') ? 'spot' : 'fut';
+        var tag = _VP_MODE_TAGS[modeKey] || 'OI';
+        var spec = { metric: metric, market: market, exchanges: _VP_FLOW_AGG.slice(), pair: obj._flowPair };
+        var seq = ++obj._flowSeq;
+        var load;
+        try {
+            // OI: the V358 hole-rebuild (aggregate OI history is broken);
+            // CVD (perp + spot): a plain aggregated fetch (the series is live).
+            if (metric === 'oi' && typeof cg.klineRowsRebuilt === 'function') {
+                load = cg.klineRowsRebuilt(spec, _vpCgIv(tf), winStart, reqEnd);
+            } else {
+                load = cg.klineRows(cg.flowSymbol(spec), _vpCgIv(tf), winStart, reqEnd);
+            }
+        } catch (e) {
+            if (!opts.silent) {
+                obj._loading = false; _vpStopPaceObj(obj);
+                obj._err = 'OI/CVD: bad source'; _vpRepaint(api);
+            }
+            return;
+        }
+        load.then(function (rows) {
+            if (seq !== obj._flowSeq) return;   // superseded (mode toggled / newer fetch)
+            if (!opts.silent && obj._loading) { obj._loading = false; _vpStopPaceObj(obj); }
+            var pts = [];
+            try { pts = cg.flowPoints(metric, rows || []) || []; } catch (_) { pts = []; }
+            if (metric === 'oi') pts = _vpFlowPointsOf('oi', pts);
+            if (!pts.length) {
+                if (!opts.silent) {
+                    obj._err = 'OI/CVD: no ' + tag + ' data (' + obj._flowPair + ', '
+                        + (modeKey === 'cvd-spot' ? 'spot ' : '') + 'aggregated)';
+                    _vpRepaint(api);
+                }
+                return;
+            }
+            obj._flowFailAt = 0;
+            // V423: the landing writes the MODE'S OWN slot (modeKey is part
+            // of the cache identity, structurally — the map pick in
+            // _vpFlowCovers can never serve it under another mode). The map
+            // is defensive-initialized: an exotic flow-band object that
+            // skipped the constructor can never throw here.
+            if (!obj._flowCaches) obj._flowCaches = {};
+            obj._flowCaches[modeKey] = {
+                modeKey: modeKey, metric: metric, market: market,
+                pts: pts, tf: tf, tfMs: tfMs,
+                covStart: winStart, covEnd: reqEnd,
+                reqStart: winStart, reqEnd: reqEnd,
+                rightOpen: (reqEnd - pts[pts.length - 1].timestamp) > tfMs / 2,
+                fetchedAt: Date.now(),
+            };
+            if (opts.cacheOnly) return;
+            if (!opts.silent) { obj._err = null; }
+            _vpApplyFromCache(obj, api, opts, obj._cache);
+        }).catch(function () {
+            if (seq !== obj._flowSeq) return;
+            if (!opts.silent && obj._loading) { obj._loading = false; _vpStopPaceObj(obj); }
+            obj._flowFailAt = Date.now();
+            if (!opts.silent) { obj._err = 'OI/CVD: fetch failed'; _vpRepaint(api); }
+        });
+    }
+
     /** Recompute obj.profile from a cache slot for the CURRENT range (the
      *  drag hot path — sub-ms, no allocation beyond the 84 bins). V421: the
      *  slot is passed by the callers (the multi-slot scan picks the finest
@@ -159867,9 +160437,23 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
         if (!c || !c.n) return false;
         var x1 = Math.min(obj.x1, obj.x2), x2 = Math.max(obj.x1, obj.x2);
         if (!isFinite(x1) || !isFinite(x2) || !(x2 > x1)) return false;
-        var prof = _vpComputeCols(c.t, c.h, c.l, c.v, c.n, c.tfMs, x1, x2);
+        // V422: the flow variant computes from the kline cache + the flow
+        // deltas; without a flow cache the caller is expected to stage the
+        // CoinGlass fetch first (this returns false with NO side effects —
+        // the adopt path relies on that). V423: a flow band in mode
+        // 'volume' computes the CLASSIC volume profile from the same kline
+        // cache (no CoinGlass involvement at all).
+        var prof;
+        var mk = _vpModeKey(obj);
+        if (mk !== 'volume') {
+            var fc = _vpFlowCacheGet(obj);
+            if (!fc || !fc.pts || !fc.pts.length) return false;
+            prof = _vpComputeFlowCols(c, fc, x1, x2);
+        } else {
+            prof = _vpComputeCols(c.t, c.h, c.l, c.v, c.n, c.tfMs, x1, x2);
+        }
         if (!prof) {
-            obj._err = 'no candles in the range';
+            obj._err = (mk !== 'volume') ? 'no flow data in the range' : 'no candles in the range';
             obj.profile = null;
             if (!opts || !opts.live) _vpRepaint(api);
             return true;
@@ -159882,6 +160466,14 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
         prof.exchange = c.exchange;
         prof.approx = !!c.approx;
         prof.ts = c.fetchedAt;
+        // V423: the profile carries BOTH identities — mode (the full
+        // volume/oi/cvd-perp/cvd-spot key, drives the POC tag) and the
+        // coarse metric (drives the volume-vs-flow render branch: the
+        // volume branch draws VA/POC/OUT, the flow branch the signed bars).
+        if (obj.kind === 'flow') {
+            prof.mode = mk;   // 'volume' | 'oi' | 'cvd-fut' | 'cvd-spot'
+            prof.metric = (mk === 'volume') ? 'volume' : (mk === 'oi' ? 'oi' : 'cvd');
+        }
         obj.profile = prof;
         obj._err = null;
         if (!opts || !opts.live) _vpRepaint(api);
@@ -159935,6 +160527,26 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
         // (the object normalizes at endDrag) — work on the normalized span,
         // only a degenerate zero-width / non-finite range bails.
         if (!obj || !isFinite(obj.x1) || !isFinite(obj.x2) || obj.x1 === obj.x2) return;
+        // V422-symfix COIN-SWITCH GUARD: the orchestrator reports the NEW
+        // symbol to the source info BEFORE _connectAdapter re-stamps the
+        // adapter — a run started in that window would profile the OUTGOING
+        // coin's klines for the incoming coin's band (the histogram lands at
+        // the wrong price scale — the «профиль исчез при смене монеты» bug).
+        // A snapshot that already matches the incoming coin keeps painting;
+        // anything else retries when the switch completes (source:connected
+        // normally, the bounded timer as the fallback). recalc (force) waits
+        // like everything else — a forced refresh of the WRONG coin is still
+        // wrong data.
+        var ad0 = _vpAdapter(api);
+        var plan0 = _vpFetchPlan(ad0);
+        var srcSym0 = _vpSrcSym();
+        if (plan0 && plan0.sym && srcSym0 && plan0.sym !== srcSym0) {
+            var snapOk0 = obj.profile && obj.profile.sym === srcSym0
+                && Math.round(obj.profile.x1) === Math.round(Math.min(obj.x1, obj.x2))
+                && Math.round(obj.profile.x2) === Math.round(Math.max(obj.x1, obj.x2));
+            if (!snapOk0) _vpTransRetry(obj, api);
+            return;
+        }
         // V417: an exact fetch for this object is already in flight — let it
         // land (its stale-window guard re-runs for the moved range) instead
         // of superseding it and blind-waiting another throttle cycle.
@@ -159948,11 +160560,17 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
         if (!opts.force && !opts.silent && !opts.cacheOnly) {
             var ex1 = Math.min(obj.x1, obj.x2), ex2 = Math.max(obj.x1, obj.x2);
             var c0 = _vpCacheFind(obj, ex1, ex2);
+            // V422: a flow band needs BOTH caches — the kline slot alone
+            // must not silence the run while the CoinGlass stage is due.
+            // V423: mode 'volume' inside a flow band needs ONLY the kline
+            // cache (no CoinGlass stage exists for it).
+            var flowReady = (obj.kind !== 'flow') || _vpModeKey(obj) === 'volume'
+                || !!_vpFlowCacheFind(obj, ex1, ex2);
             // The detail guard: a slot COARSER than the current span's pick
             // must not silence the fetch — the shrink deserves its finer
             // window (the drag hooks may serve it live, but a fetch-worthy
             // rest state upgrades to the pick's tf).
-            if (c0 && c0.tfMs <= _vpTfMs(_vpPickTf(ex2 - ex1))) {
+            if (c0 && flowReady && c0.tfMs <= _vpTfMs(_vpPickTf(ex2 - ex1))) {
                 obj._cache = c0;
                 _vpApplyFromCache(obj, api, opts, c0);
                 return;
@@ -159966,7 +160584,55 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
         // second anchor) may already hold this exact window — adopt it and
         // paint with ZERO network in the commit tick. ↻ recalc (force) never
         // adopts — an explicit refresh must actually re-request.
-        if (!opts.force && _vpAdoptWarm(obj, api, opts)) return;
+        // V422 flow: the adopt fills the KLINE cache only — the CoinGlass
+        // stage may still be due; it runs against the adopted slot's OWN
+        // req-window (the two caches' coverage gates stay aligned).
+        if (!opts.force && _vpAdoptWarm(obj, api, opts)) {
+            // V423: volume mode (classic kind or the flow band's VP mode) is
+            // DONE after the adopt — no CoinGlass stage exists for it.
+            if (obj.kind !== 'flow' || _vpModeKey(obj) === 'volume') return;
+            var wc = obj._cache;
+            if (_vpFlowCacheFind(obj, x1, x2)) {
+                _vpApplyFromCache(obj, api, opts, wc);   // adopt's own apply no-oped (no flow cache then)
+                return;
+            }
+            if (wc && wc.n) {
+                obj._flowPair = wc.sym || obj._flowPair;
+                if (!opts.silent) {
+                    obj._loading = true;
+                    obj._loadingSeq = seq;
+                    _vpRepaint(api);
+                    _vpPaceObj(obj, api);
+                }
+                _vpRunFlow(obj, api, opts, wc.tf, wc.tfMs, wc.reqStart, wc.reqEnd);
+            }
+            return;
+        }
+        // V422: a flow band whose KLINE window is already resident (the
+        // metric ⇄ toggle, a flow-only miss, a throttled drag run) — skip
+        // the kline wire entirely; only the CoinGlass stage fetches.
+        // ↻ recalc (force) keeps its full re-request. V423: volume mode is
+        // excluded — its kline cache IS the data; the full path (or the
+        // wiggle-dedup above) owns it.
+        if (obj.kind === 'flow' && _vpModeKey(obj) !== 'volume' && !opts.force) {
+            var cK = _vpCacheFind(obj, x1, x2);
+            if (cK && cK.tfMs <= _vpTfMs(_vpPickTf(span))) {
+                obj._cache = cK;
+                obj._flowPair = cK.sym || obj._flowPair;
+                if (_vpFlowCacheFind(obj, x1, x2)) {
+                    _vpApplyFromCache(obj, api, opts, cK);
+                    return;
+                }
+                if (!opts.silent) {
+                    obj._loading = true;
+                    obj._loadingSeq = seq;
+                    _vpRepaint(api);
+                    _vpPaceObj(obj, api);
+                }
+                _vpRunFlow(obj, api, opts, cK.tf, cK.tfMs, cK.reqStart, cK.reqEnd);
+                return;
+            }
+        }
         var tf = _vpPickTf(span);
         var tfMs = _vpTfMs(tf);
         var padMs = _vpPadMs(span, tfMs);
@@ -160004,17 +160670,23 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
                 }
                 return;
             }
-            if (!opts.silent) { obj._loading = false; _vpStopPaceObj(obj); }
+            // V423: volume mode (incl. the flow band's VP mode) has NO flow
+            // stage — _loading clears right here, at the kline landing.
+            if (!opts.silent) { if (obj.kind !== 'flow' || _vpModeKey(obj) === 'volume') { obj._loading = false; _vpStopPaceObj(obj); } }
             if (!rows || !rows.length) {
                 if (!opts.silent || !obj.profile) {
                     obj._err = 'no klines for the range';
                     if (!opts.silent) obj.profile = null;
                     _vpRepaint(api);
                 }
+                // V422: flow keeps _loading through the CoinGlass stage — but
+                // there is no stage when the klines came back empty.
+                if (!opts.silent && obj.kind === 'flow') { obj._loading = false; _vpStopPaceObj(obj); }
                 return;
             }
             var cols = _vpToCols(rows);
             var plan = _vpFetchPlan(adapter);
+            if (obj.kind === 'flow') obj._flowPair = ((plan && plan.sym) || obj._flowPair);   // V422
             // V417: the PROBED window — _vpFetchPages clips the request to
             // the page budget (wins.length < _VP_MAX_PAGES); mirror the clip
             // so the coverage check only claims what was actually requested.
@@ -160035,7 +160707,15 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
                 approx: !!(plan && plan.approx),
                 fetchedAt: Date.now(),
             });
-            if (opts.cacheOnly) return;   // restore warm-up: snapshot untouched
+            if (opts.cacheOnly) {
+                // V422: the restore warm-up fills the flow cache too (the
+                // snapshot itself stays untouched). V423: only for a FLOW
+                // mode — the volume mode has no CoinGlass stage to warm.
+                if (obj.kind === 'flow' && _vpModeKey(obj) !== 'volume') {
+                    _vpRunFlow(obj, api, opts, tf, tfMs, winStart, reqEnd);
+                }
+                return;   // restore warm-up: snapshot untouched
+            }
             // V417: the band may have MOVED while the fetch was in flight —
             // a window that no longer covers the current range must not
             // paint a truncated profile (approximate values are forbidden):
@@ -160043,7 +160723,23 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
             // the seq bump above terminate the chain).
             var cx1 = Math.min(obj.x1, obj.x2), cx2 = Math.max(obj.x1, obj.x2);
             if (!_vpCovers(obj._cache, cx1, cx2)) {
+                // V422: flow keeps _loading through the flow stage — a re-run
+                // must own it cleanly (the in-flight guard would otherwise
+                // deadlock on the stuck flag).
+                if (!opts.silent && obj.kind === 'flow') { obj._loading = false; _vpStopPaceObj(obj); }
                 if (!opts.silent) _vpRun(obj, api);   // V421: the re-run passes the wiggle-dedup first — a range the stored window covers serves 0-network instead of chaining another fetch
+                return;
+            }
+            // V422: flow — stage the CoinGlass fetch for THIS window (the
+            // band spinner keeps running; the flow landing clears it).
+            // V423: volume mode falls straight to the volume apply.
+            if (obj.kind === 'flow' && _vpModeKey(obj) !== 'volume') {
+                if (_vpFlowCovers(obj, cx1, cx2)) {
+                    if (!opts.silent) { obj._loading = false; _vpStopPaceObj(obj); }
+                    _vpApplyFromCache(obj, api, opts, obj._cache);
+                    return;
+                }
+                _vpRunFlow(obj, api, opts, tf, tfMs, winStart, reqEnd);
                 return;
             }
             _vpApplyFromCache(obj, api, opts, obj._cache);
@@ -160483,9 +161179,107 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
         return true;
     }
 
+    /** V422-symfix: the chart's REPORTED symbol (source info) in the
+     *  fetch-plan form. During a coin switch the adapter LAGS the source
+     *  info: the orchestrator calls updateSourceInfo (→ the bucket swap →
+     *  __volProfileReconcile) BEFORE _connectAdapter re-stamps the adapter,
+     *  so at restore time the plan still names the OUTGOING coin — matching
+     *  the snapshot against it alone misjudged a band that exactly matched
+     *  the INCOMING coin as stale and fetched the WRONG coin's klines (the
+     *  histogram then landed at the wrong price scale and simply vanished
+     *  off-screen — «профиль исчезает при смене монеты и обратно, пока
+     *  вручную не обновишь»). Ratio/quote-unit charts derive base+USDT like
+     *  the plan's ratio branch, so BTC/PAXG still reports BTCUSDT. */
+    function _vpSrcSym() {
+        try {
+            var ch = (typeof window !== 'undefined') ? window._chart : null;
+            var si = ch && ch.api && ch.api.getSourceInfo && ch.api.getSourceInfo();
+            var s = String((si && si.symbol) || '').toUpperCase();
+            if (!s) return '';
+            if (s.indexOf('/') >= 0) {
+                var base = s.split('/')[0].split('-')[0].split('_')[0]
+                    .replace(/(PERP|USDT|USDC|USD)+$/, '');
+                return base ? base + 'USDT' : '';
+            }
+            return s;
+        } catch (_) { return ''; }
+    }
+
+    /** V422-symfix: the post-switch pass for ONE band — the adapter now
+     *  reports the incoming coin, so a matching snapshot silently warms its
+     *  drag cache (0 network for the paint itself; the snapshot stays) and
+     *  a stale band re-runs for the CURRENT coin. Shared by the
+     *  source:connected handler and the transition retry timer. */
+    function _vpTransReconcile(obj, api) {
+        try {
+            if (!obj || obj.type !== 'volprofile') return;
+            if (!isFinite(obj.x1) || !isFinite(obj.x2) || obj.x1 === obj.x2) return;
+            if (_vpRangeKey(obj) === 'match') {
+                obj._vpTransTries = 0;
+                // V423: only a FLOW mode warms the CoinGlass stage.
+                if (!obj._cache || (obj.kind === 'flow' && _vpModeKey(obj) !== 'volume'
+                    && !_vpFlowCacheFind(obj, Math.min(obj.x1, obj.x2), Math.max(obj.x1, obj.x2)))) {
+                    _vpRun(obj, api, { silent: true, cacheOnly: true });
+                }
+                return;
+            }
+            _vpRun(obj, api);
+        } catch (_) {}
+    }
+
+    /** V422-symfix: bounded retry while the adapter catches up with the
+     *  reported symbol (the fallback for a page where the bus hook is not
+     *  reachable — source:connected normally wins long before this fires). */
+    function _vpTransRetry(obj, api) {
+        try {
+            if (obj._vpTransTimer) clearTimeout(obj._vpTransTimer);
+            obj._vpTransTries = (obj._vpTransTries || 0) + 1;
+            if (obj._vpTransTries > 12) { obj._vpTransTries = 0; return; }
+            obj._vpTransTimer = setTimeout(function () {
+                obj._vpTransTimer = null;
+                _vpTransReconcile(obj, api);
+            }, 700);
+        } catch (_) {}
+    }
+
+    /** V422-symfix: once — re-reconcile EVERY live band when a source switch
+     *  completes (source:connected fires right after _connectAdapter stamped
+     *  the new symbol, BEFORE the candles land — the band's own kline fetch
+     *  is REST and does not wait for the chart data). This is what makes a
+     *  coin round-trip end in the same state as a fresh reload: the painted
+     *  snapshot is joined by a re-warmed drag cache, and a band restored
+     *  without a snapshot fetches the RIGHT coin now. */
+    var _vpBusHooked = false;
+    function _vpHookBus() {
+        if (_vpBusHooked) return;
+        _vpBusHooked = true;
+        try {
+            var ch = (typeof window !== 'undefined') ? window._chart : null;
+            var bus = ch && ch.bus;
+            if (bus && typeof bus.on === 'function') {
+                bus.on('source:connected', function () {
+                    try {
+                        var a = _vpApi(null);
+                        var ov = a && a.overlay;
+                        var objs = (ov && typeof ov.getAllObjects === 'function')
+                            ? ov.getAllObjects() : [];
+                        for (var i = 0; i < objs.length; i++) {
+                            var o = objs[i];
+                            if (!o || o.type !== 'volprofile') continue;
+                            if (o._vpTransTimer) { clearTimeout(o._vpTransTimer); o._vpTransTimer = null; }
+                            o._vpTransTries = 0;
+                            _vpTransReconcile(o, a);
+                        }
+                    } catch (_) {}
+                });
+            }
+        } catch (_) { _vpBusHooked = false; }
+    }
+
     function _vpRangeKey(obj) {
         try {
             var p = obj && obj.profile;
+            if (!p) return 'stale';
             // The profile's symbol is the FETCH-PLAN symbol (a ratio/quote-unit
             // chart like BTC/PAXG profiles BTCUSDT) — compare against the same
             // derivation, not the raw adapter symbol, or every ratio-chart
@@ -160497,7 +161291,26 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
                 var plan = ad ? _vpFetchPlan(ad) : null;
                 curSym = String((plan && plan.sym) || (ad && ad.symbol) || '');
             } catch (_) {}
-            return (p && curSym && p.sym === curSym
+            // V422-symfix: the REPORTED symbol counts too — the adapter lags
+            // it for the whole restore window of a coin switch.
+            var srcSym = _vpSrcSym();
+            var symOk = (curSym && p.sym === curSym) || (srcSym && p.sym === srcSym);
+            return (symOk
+                // V422: the flow metric is part of the snapshot's identity —
+                // a restore with a mismatched metric must refetch, not paint
+                // the other metric's histogram. V423: the MODE is the full
+                // identity (volume/oi/cvd-perp/cvd-spot) — a perp snapshot
+                // must not paint under the spot mode; pre-V423 snapshots
+                // (metric only) compare the coarse metric DERIVED FROM THE
+                // MODE (self-contained — no reader-side getter needed):
+                // 'oi' ↔ oi, 'cvd' ↔ either cvd mode.
+                && (!p.mode || !obj.kind || obj.kind !== 'flow'
+                    || p.mode === _vpModeKeyOf(obj.mode))
+                && (!p.mode && p.metric
+                    ? (obj.kind === 'flow' && obj.mode
+                        ? p.metric === ((_vpModeKeyOf(obj.mode) === 'oi') ? 'oi' : 'cvd')
+                        : (!obj.metric || p.metric === obj.metric))
+                    : true)
                 && Math.round(p.x1) === Math.round(obj.x1)
                 && Math.round(p.x2) === Math.round(obj.x2)) ? 'match' : 'stale';
         } catch (_) { return 'stale'; }
@@ -160506,13 +161319,30 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
     /** onObjectAdded hook — fresh draw or restore: fetch only when needed. */
     window.__volProfileReconcile = function (api, obj) {
         try {
+            _vpHookBus();
             if (!obj || !isFinite(obj.x1) || !isFinite(obj.x2) || !(obj.x2 > obj.x1)) return;
             if (_vpRangeKey(obj) === 'match') {
                 // Restored: the stored snapshot fits — draw with 0 network
                 // AND silently warm the drag cache in the background so the
                 // FIRST drag after a reload already recomputes from fine
                 // candles (cacheOnly: the snapshot keeps its original ts).
-                if (!obj._cache) _vpRun(obj, api, { silent: true, cacheOnly: true });
+                // V422: flow bands warm BOTH caches (klines + CoinGlass).
+                // V423: only a FLOW mode warms the CoinGlass stage — the
+                // volume mode needs no more than the kline warm-up.
+                // V422-symfix: the warm-up must run against an adapter that
+                // ALREADY reports the snapshot's symbol — mid-switch the plan
+                // still names the outgoing coin and would fill the cache with
+                // the WRONG coin's klines. The paint itself needs nothing (the
+                // snapshot rides in the config); the warm-up is deferred to
+                // the source:connected pass (or the bounded retry timer).
+                var plan = _vpFetchPlan(_vpAdapter(api));
+                var symOk = !!(plan && plan.sym && obj.profile && plan.sym === obj.profile.sym);
+                if (symOk && (!obj._cache || (obj.kind === 'flow' && _vpModeKey(obj) !== 'volume'
+                    && !_vpFlowCacheFind(obj, Math.min(obj.x1, obj.x2), Math.max(obj.x1, obj.x2))))) {
+                    _vpRun(obj, api, { silent: true, cacheOnly: true });
+                } else if (!symOk) {
+                    _vpTransRetry(obj, api);
+                }
                 return;
             }
             _vpRun(obj, api);
@@ -160524,6 +161354,59 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
      *  must actually re-request the window). */
     window.__volProfileRecalc = function (obj) {
         try { _vpRun(obj, null, { force: true }); } catch (_) {}
+    };
+
+    /** V422: ⇄ the metric (OI ⇄ CVD) — the per-band setting on the action
+     *  panel (юзер: «…для открытого интереса или cvd (можно поменять
+     *  в настройках индикатора)»).
+     *  V423 UNIFIED CYCLE (юзер: «Сделай теперь лучше общий индикатор: и
+     *  вольюм и ои и cvd (только там надо и перп и спот свд). Переключать
+     *  так же как сейчас в ои варианте. И когда переключаем, то запоминай
+     *  в кэше данные, чтобы когда переключим обратно то не грузить заново
+     *  то же, что было»): the tap advances volume → oi → cvd-perp →
+     *  cvd-spot → volume (the glyph always shows the CURRENT mode). The
+     *  caches are NEVER dropped — each mode keeps its own slot
+     *  (obj._flowCaches[modeKey] + the shared kline slots), so a return
+     *  toggle serves the profile 0-network. Only the seq is bumped (a
+     *  landing of the OLD mode must not paint) and the negative cache is
+     *  cleared (a fresh mode deserves its own try). recalc (↻) still
+     *  refetches everything.
+     *  V424 ONE TOOL (юзер: «Я ж сказал объединить в один, а не два
+     *  оставить. Вольюм по умолчанию туда»): the legacy classic
+     *  kind:'volume' bands (the pre-unification VProf tool) join the SAME
+     *  cycle — their FIRST ⇄ tap CONVERTS the band: kind → 'flow', the
+     *  violet identity colors (the flow band look), then advances from
+     *  'volume' (→ 'oi'). The button now shows on every VolProfileObject
+     *  band, so old bands are the unified tool too — не два инструмента. */
+    window.__volProfileToggleMetric = function (obj) {
+        try {
+            if (!obj || (obj.kind !== 'flow' && obj.kind !== 'volume')) return;
+            // V424: the classic → flow conversion (first ⇄ tap on an old
+            // VProf band). Restyle to the violet flow identity — the same
+            // look a band created by the unified Flow tool carries.
+            if (obj.kind !== 'flow') {
+                obj.kind = 'flow';
+                if (obj.style) {
+                    obj.style.lineColor = '#bc8cff';
+                    obj.style.fillColor = '#bc8cff';
+                }
+            }
+            var i = _VP_MODE_CYCLE.indexOf(obj.mode);
+            if (i < 0) i = 1;   // a legacy/unknown mode → start from 'oi'
+            obj.mode = _VP_MODE_CYCLE[(i + 1) % _VP_MODE_CYCLE.length];
+            obj._flowSeq = (obj._flowSeq || 0) + 1;
+            obj._flowFailAt = 0;
+            obj.profile = null;   // the old mode's histogram must not linger under the new one
+            obj._err = null;
+            // A mid-flight fetch of the OLD mode must not block the new
+            // run's in-flight guard (a fast 4-way tap cycle would otherwise
+            // leave the band blank until the next drag — the old landing is
+            // seq-dropped anyway, and the new run re-owns _loading).
+            obj._loading = false;
+            _vpStopPaceObj(obj);
+            _vpRun(obj, null, { forceFlow: true });
+            _vpRepaint(null);
+        } catch (_) {}
     };
 
     /** V414 drag hook — fires on EVERY drag frame (from
@@ -160540,6 +161423,30 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
             // the normalized span; only a degenerate zero-width band bails.
             if (!obj || !isFinite(obj.x1) || !isFinite(obj.x2) || obj.x1 === obj.x2) return;
             var x1 = Math.min(obj.x1, obj.x2), x2 = Math.max(obj.x1, obj.x2);
+            // V422 flow branch: no chart-candle approximation exists for
+            // OI/CVD (the flow series lives only in CoinGlass). Inside BOTH
+            // caches the exact profile recomputes 0-network; outside, the
+            // last exact profile stays on screen marked «≈» (stale, honest —
+            // approx is forbidden as DATA, a staleness FLAG is not a number)
+            // while the throttled exact re-run catches up.
+            // V423: mode 'volume' is EXCLUDED — it is the classic VP with
+            // the full VProf pipeline below (multi-slot + chart approx).
+            if (obj.kind === 'flow' && _vpModeKey(obj) !== 'volume') {
+                var cf = _vpCacheFind(obj, x1, x2);
+                if (cf && _vpFlowCacheFind(obj, x1, x2)) {
+                    obj._cache = cf;
+                    _vpApplyFromCache(obj, null, { live: true }, cf);
+                    return;
+                }
+                if (obj.profile) obj.profile.approx = true;
+                if (!obj._dragFetchTimer) {
+                    obj._dragFetchTimer = setTimeout(function () {
+                        obj._dragFetchTimer = null;
+                        _vpRun(obj, null);   // the run's wiggle-dedup + resident-kline branches serve whatever is cached
+                    }, _VP_DRAG_FETCH_MS);
+                }
+                return;
+            }
             // V421: the multi-slot scan — any covering window serves (the
             // finest first), not just the last fetch's slot; a wiggle across
             // a TF-ladder boundary flips between two resident windows with
@@ -160575,6 +161482,17 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
             // rightOpen/pad-floor coverage of V421 applies) — a wiggle that
             // stayed inside ANY resident window ends 0-network here.
             var c = _vpCacheFind(obj, x1, x2);
+            // V422: flow — BOTH caches must cover for a 0-network endDrag.
+            // V423: mode 'volume' is excluded — the kline slot alone serves.
+            if (obj.kind === 'flow' && _vpModeKey(obj) !== 'volume') {
+                if (c && _vpFlowCacheFind(obj, x1, x2)) {
+                    obj._cache = c;
+                    _vpApplyFromCache(obj, null, null, c);   // repaints (endDrag doesn't)
+                    return;
+                }
+                _vpRun(obj, null);   // the resident-kline branch skips the kline wire when only the flow stage is due
+                return;
+            }
             if (c) {
                 obj._cache = c;
                 _vpApplyFromCache(obj, null, null, c);   // repaints (endDrag doesn't)
@@ -160591,6 +161509,13 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
     window.__volProfilePadMs = _vpPadMs;
     window.__volProfileCovers = _vpCovers;
     window.__volProfileCacheFind = _vpCacheFind;   // V421: multi-slot scan
+    window.__volProfileFlowCompute = _vpComputeFlowCols;   // V422: the signed flow bins
+    window.__volProfileFlowCovers = _vpFlowCovers;   // V422 coverage; V423: the CURRENT mode's slot
+    // V423 test hooks: the current mode's flow cache + the mode helpers.
+    window.__volProfileFlowState = function (obj) { return obj ? _vpFlowCacheGet(obj) : null; };
+    window.__volProfileModeKey = _vpModeKey;
+    window.__volProfileModeKeyOf = _vpModeKeyOf;
+    window.__volProfileModeCycle = function () { return _VP_MODE_CYCLE.slice(); };
     window.__volProfileWarmState = function () { return _vpWarm; };
     window.__volProfileWarmTapsState = function () { return _vpWarmTaps; };
     /** V419 test hook: cancel THIS module instance's pending first-tap stage
