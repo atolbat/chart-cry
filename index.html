@@ -48,6 +48,7 @@
     <!-- V405 COIN-SCOPED SAVE + OPTIMIZER PARAM TRAIL ROUND (юзер: «Добавь возможность сохранять стратегию для текущей монеты только. / И ещё, когда оптимайз идет, нужно писать с каких параметров до каких апрооетимтзированл. От есть прошлые задания значение кроме текущих»): ① СОХРАНЕНИЕ СТРАТЕГИИ ТОЛЬКО ДЛЯ ТЕКУЩЕЙ МОНЕТЫ — в диалог «Save strategy» (V385) добавлен чекбокс «Only for <SYM> (hidden on other symbols)» (SYM = текущий символ getData(); чекбокс скрыт, когда данных графика нет): галочка пишет в custom-запись ce_dsl_custom_v1 новое поле coin (глобальные записи БЕЗ coin живут как раньше — полная обратная совместимость); матч «обновить существующий» стал СКОУП-АВЕРНЫМ (имя без учёта регистра + совпадение coin-тега) — глобальная «My strat» и монетная «My strat» сосуществуют без дублей-конфликтов; тост честно пишет «saved to Custom examples (BTCUSDT only): …». В Examples-меню монетная запись видна ТОЛЬКО на своём символе (фильтр в buildExamplesMenu по текущему getData().symbol) и несёт ЖЁЛТЫЙ бейдж с тикером (title «saved only for …»); на других монетах группа Custom просто не показывает её. ПОПУТНЫЙ ФИКС ЛАТЕНТНОГО БАГА ИНДЕКСОВ: раньше data-custom/data-del/data-ren несли индекс В ОТСЕЧЁННОМ списке (поиск-фильтр), а обработчики адресовали ПОЛНЫЙ custom[] — с активным поиском ✕/✎/клик попадали в ЧУЖУЮ запись; теперь cl хранит {c, idx} с индексом полного массива — фильтры не сдвигают адресацию. ② ЖИВАЯ ТРАЕКТОРИЯ ПАРАМЕТРОВ ОПТИМАЙЗЕРА («когда оптимайз идет, писать с каких параметров до каких оптимизировано; прошлые значения кроме текущих»): на Optimize-табе под прогресс-баром появился dashed-блок «params · start → best · score N» — на старте рана замораживаются СТАРТОВЫЕ значения (@param-дефолты драфта, extractParameterSpace .default, порядок объявления _paramDeclOrder), каждый throttled-тик onProgress (p.bestParams/p.bestScore движка уже нёс их) перерисовывает чипы «k = старт → лучший-на-данный-момент» (стрелка появляется только когда лучшее значение уже отличается от стартового; до первого улучшения — просто стартовые значения); блок живёт до конца рана — при успешном финише скрывается (Best-карточка несёт то же), при СТОПЕ/ошибке ОСТАЁТСЯ с последним «start → best» («до каких оптимизировано» видно даже у прерванного рана). Чипы финальной Best-карточки теперь тоже несут старт: «f2_p = <старт→>best [min…max ·step] mfi (entry)» — прошлые значения рядом с текущими, диапазон и функция-применение из V404 на месте; сенситивити-строки не тронуты. ③ МУЛЬТИКОИН СВИП в ту же сторону: start-значения замораживаются на старте свипа (swStartVals), колонка params таблицы показывает «k:старт→лучший» для КАЖДОЙ монеты против ОДНОЙ и той же базы (k=v, когда лучшее == стартовое), CSV получил отдельную колонку params_start_vals (params_in_decl_order остался k=v — машиночитаемо), startVals едут в чекпоинт ce_dsl_sweep_v1 — рестор таблицы после перезагрузки показывает ту же траекторию (для пре-V405 записей — фолбэк в дефолты текущего драфта). ④ версия v405 (марки-модуль debug/exports, sweep-rec v405). РЕГРЕСС: check_blocks 13/13; e2e verify_v405: save-dialog с чекбоксом → монетная запись с бейджем видна на своём символе и скрыта на другом (глобальная — видна везде), тост со скоупом; оптимизация → живой трейл «start → best» появляется во время рана, Best-чипы несут «старт → лучш», apply работает; свип-фейк: params-колонка «k:старт→лучший», CSV-колонка params_start_vals; 0 pageerror. -->
     <!-- V413 VOLUME PROFILE TOOL (юзер: «Добавь инструмент volume profile для рэнджа. То есть, мы на графике выбираем рэндж, справа от него рисуешь вольюм профиль с пок линией, и вольюм эреа. Только тебе надо будет использовать более детализированный тф чем на графике. Иными словами, один рест запрос это обычно 1000 свечей, так что делай максимально возможную детализацию, учитывая это ограничение, чтобы уложиться в один запрос быстро»): ① ИНСТРУМЕНТ Volume Profile (mode volprofile, кнопка в группе Shapes рядом с RPnL): два тапа ставят границы диапазона на главной панели → создаётся VolProfileObject — вертикальная полоса диапазона + СПРАВА от неё горизонтальная гистограмма объёма по ЦЕНЕ (84 бина, объём свечи размазан равномерно по её спану low..high с весом перекрытия), линия POC (бин максимального объёма, янтарная, сплошная) и Value Area 70% (VAH/VAL пунктиром; бины внутри VA — синие ярче, вне — серые; зона VA подсвечена янтарным по всей ширине диапазона). ② МАКСИМАЛЬНАЯ ДЕТАЛИЗАЦИЯ В ОДИН ЗАПРОС: лестница ТФ от 1m вверх ['1m','3m','5m','15m','30m','1h','2h','4h','6h','12h','1d','1w','1M'] — первый ТФ, чей диапазон влезает в ОДНУ страницу klines (floor(span/tf)+2 ≤ 1000: +1 инклюзивность сетки, +1 свеча пред-окна) — 7 дней → 15m (673 бара), 30 дней → 1h (721), 40 дней → 1h (961), 200 дней → 6h; запрос ОДИН (start=x1−tf, end=x2, limit=1000; свечи фильтруются пересечением [open, open+tf) с [x1..x2]). ③ ИСТОЧНИК = текущий адаптер графика: Bybit linear→spot (isPerp), Binance fapi→api (restBase), остальные биржи → Binance perp→spot с символом графика, ratio/quote-unit графики (BTC/PAXG) → базовый актив ×USDT через Binance. ④ ЖИЗНЕННЫЙ ЦИКЛ: пилюля на бэнде «⏳ volume profile… → tf · Nb · POC цена» (слот-стеккинг __stratPillSlots как у RPnL), ↻ recalc в экшн-панели (🗑/🔒/↻), драг краёв/тела → endDrag → дебаунс 350мс → перефетч с новым ТФ под новый спан; профиль СЕРИАЛИЗУЕТСЯ в объекте (toConfig/fromConfig) → рестарт/пресеты/undo рисуют мгновенно без сети; рестор валидирует профиль по диапазону+символу (не совпал — тихий перефетч); объект тикер-скопирован. Модуль ce-vol-profile-v413 внизу файла (fetch/compute/reconcile + тест-хуки __volProfilePickTf/__volProfileCompute). РЕГРЕСС: check_blocks, node-юниты математики (бины/POC/VA/детализация ТФ + парсер Bybit/Binance), live-запросы Bybit/Binance, boot без pageerror. -->
     <!-- V414 VOLUME PROFILE — правки по фидбеку (юзер: «Неплохо, убери сверху инфолэйбл на этом инструменте и добавь мин и макс на рэндже. Уменьши в 2 раза размер шрифта. И еще, мб надо грузить больше свечей. Если мы перемещаем инструмент или тянем один из концов его, то инфо и сам профиль должен изменяться и обновляться максимально быстро даже в жестких сценариях»): ① ПИЛЮЛЯ «tf · Nb · POC» сверху бэнда УДАЛЕНА (и «⏳ volume profile…» тоже) — остался только ⚠-пилюля ошибки (полупрозрачная, шрифт 11px → 5.5px); инфо о POC и так на линии POC. ② МИН/МАКС РЭНДЖА: на полосе у уровня цены рисуются подписи «max …» (high рэнджа) и «min …» (low рэнджа) с бледными пунктирными направляющими через бэнд — едут вместе с драгом (это prof.pHi/prof.pLo). ③ ШРИФТЫ ВСЕГО ТУЛА В 2 РАЗА МЕНЬШЕ: подписи линий 10px → 5px, пилюля ошибки 11px → 5.5px, min/max — 5.5px bold. ④ БОЛЬШЕ СВЕЧЕЙ: лестница ТФ теперь упирается в ≤4 страницы klines (floor(span/tf)+2 ≤ 4000) → 7д → 3m (3362 бара), 30д → 15m (2882), 200д → 2h (2402); окно фетчится ≤4 REST-запросами — страница 0 пробивает базу последовательно (её свечи переиспользуются), остальные страницы идут ПАРАЛЛЕЛЬНО на победившей базе (1 ретрай на страницу; пустой хвостовой диапазон за «сейчас» допустим); окно расширено на ±35% спана (в пределах бюджета страниц) → кэш покрывает драги. ⑤ МГНОВЕННЫЙ ДРАГ: свечи кэшируются в объекте (obj._cache, колонки t/h/l/v, НЕ сериализуется) — КАЖДЫЙ кадр драга (__volProfileLiveUpdate из _updateDrag_volProfile) пересчитывает профиль+мин/макс из кэша за суб-миллисекунду, 0 сети; вышли за кэш → мгновенная аппроксимация из свечей САМОГО графика (prof.approx → «≈» у POC) + троттл-рефетч 300мс; endDrag (__volProfileRangeChanged) без дебаунса: покрыто кэшем → точный локальный пересчёт, иначе немедленный перефетч с новым ТФ. ⑥ РЕСТОР: совпавший снапшот рисуется как раньше (0 сети) и в фоне тихо греет кэш (silent+cacheOnly, ts снапшота не трогается). Тест-хуки: __volProfilePickTf/__volProfileCompute/__volProfileTfMs/__volProfilePadMs. -->
+    <!-- V421 VOLUME PROFILE — edge-wiggle refetch storm fixed (юзер: «я перемещу рэндж, затем тягая правый край медленно влево-вправо — каждый раз он догружает данные, которые могли бы быть в кэше. И когда рэндж заканчивается справа от последней свечи — постоянно пытается грузить»). ЧЕТЫРЕ КОРНЯ, ЧЕТЫРЕ ФИКСА: ① НУЛЕВОЙ ПРАВЫЙ ЗАПАС НА ВЕРХУ ВМЕСТИМОСТИ ТФ: _vpPadMs давал pad=0 для спана ∈ [3998·tf, 3999·tf) (бюджет 4000 бар исчерпан) → reqEnd == x2 ТОЧНО → покрытие имело НОЛЬ правого слэка и ЛЮБОЕ движение края вправо (пиксель = свеча) рвало _vpCovers → «≈» + троттл-рефетч, чьё новое окно снова имело нулевой запас → дрыгание края перегружало на каждом реверсе. Теперь winEnd = max(x2+pad, x2+tf) — окно всегда просит ≥1 свечу справа (клип-зеркало reqEnd ≤ winStart+4000·tf ≥ x2 по контракту пика не нарушается). ② ОДНОСЛОТНЫЙ КЭШ + ФЛИП ПИКА У ГРАНИЦЫ ЛЕСТНИЦЫ ТФ: obj._cache был ОДИН слот — у границы лестницы (напр. ~2.78д: 1m↔3m) микро-дрыг спана флипает пик, фетч каждого направления ВЫТЕСНЯЛ окно другого → бесконечный туда-сюда. Теперь obj._cacheSlots — до 4 resident-окон на объект (_vpCacheStore upsert+evict, _vpCacheFind — мельчайшее покрывающее первым); obj._cache остаётся последним использованным слотом (совместимость тестов). LiveUpdate/RangeChanged/ерпроверка _vpRun сканируют ВСЕ слоты — дрыг через границу ТФ обслуживается 0-сети с ЛЮБОГО реверса. ③ WIGGLE-DEDUP В _VP_RUN: 300мс-троттл-фетч стрелял ПОСЛЕ выхода края из окна, но к моменту выстрела юзер часто уже вернул край внутрь — фетч всё равно уходил. Теперь non-force/non-silent/non-cacheOnly ран СНАЧАЛА ищет покрывающий слот (_vpCacheFind) и обслуживает 0-сети (это также терминирует цепочку «landing не покрыл → re-run → фетч» — re-run теперь сначала проверяет слоты); recalc (force) и рестор-прогрев (silent/cacheOnly) не обслуживаются. ④ ПУСТАЯ СТРАНИЦА = ЧЕСТНАЯ ГРАНИЦА ДАННЫХ, А НЕ СБОЙ: _vpParse возвращал [] (успешный пустой ответ биржи за «сейчас») как null — неотличимо от траспортного сбоя → V415-правило «пустой хвост допускается, пустая середина вуидирует окно» вуидировало КАЖДЫЙ фетч окна, чья пустота за «now» раскладывалась на ≥2 страницы (край, утопленный глубоко в будущую пустоту: [полная, частичная-на-now, ПУСТАЯ-середина, пустая] → return null → _err → каждое движение = новая попытка = «постоянно пытается грузить»). Теперь пустая страница допускается на ЛЮБОЙ позиции ПОСЛЕ конца данных (после частичной страницы — биржа отдаёт полные страницы пока есть данные, <limit = конец внутри неё — или цепочки уже допущенных пустых); сбойная (null) страница — прежние семантики V415 (хвост ок, середина вуид); пустая середина, в которую данные «должны дотянуться» (нет частичной перед ней) — вуид (WAF-сторм не маскируется). + RIGHT-OPEN ПОКРЫТИЕ: фетч, прощупавший ≥tf/2 правее последней свечи и получивший пусто, ДОКАЗАЛ «данных там нет» → кэш rightOpen=true покрывает ЛЮБОЙ рост x2 вправо до +30 дней (_VP_RIGHT_OPEN_MS) без сети — профиль для x2 ≥ covEnd численно ИДЕНТИЧЕН (свечей там нет); правый край в пустоте справа от последней свечи больше не грузит вовсе; новые свечи подхватит следующий настоящий выход за окно или ↻ recalc. rightOpen выставляется и в тап-прогревах (_vpWarm/_vpWarmSlot) → adopt бэндов у «now» тоже 0-сети. РЕГРЕСС: check_blocks; test_vol_profile_v421.js НОВЫЙ (нулево-запасный спан: фетч → дрыг ±2tf → 1 фетч на флип, потом 0; rightOpen: край за «now» — 0 запросов при любом дрыге; многостраничная пустота за «now» — фетч НЕ вуидируется; wiggle-dedup таймера; 4-слотовый eviction; V415 WAF-семантика: сбойная середина вуидирует, WAF-пустая середина без частичной вуидирует); v414/v417/v418/v419 прогнаны. -->
     <!-- V420 TOOL FAVORITES — long-press threshold raised to 600ms (юзер: «Слишком недолгое зажатие требуется для фаворитес. Сделай ок 0.6с»): тач-зажатие на кнопке инструмента (путь открытия меню ★ Add/✕ Remove from favorites) срабатывало через 500мс — слишком легко: обычный тап по тулзе при выборе инструмента часто открывал меню случайно. Порог теперь 600мс (~0.6с) — намеренное зажатие отличается от тапа; slop 10px без изменений (сдвиг пальца дальше 10px всё так же отменяет таймер — скролл бара не открывает меню); ПКМ-путь (contextmenu) не тронут; swallow-логика «хвостового» клика пресса, открывшего меню, не тронута. -->
     <!-- V419 VOLUME PROFILE — favorites placement + VISIBLE first-tap loading with an EDGE-anchored full-depth warm ladder (юзер: «Неплохо, но фаворитес должно быть после первых закрепленных кнопок, что не двигаются. А фаворитес должны скроллиться, как остальные. И еще, после того как первый раз я ставлю точку рэнджа в инструменте, те свечи не начинают подгружаться явно. Поскольку я жду после второй точки долго»). ① FAVORITES ПОСЛЕ ЗАКРЕПЛЁННЫХ КНОПОК + СКРОЛЛ: V418 вставлял группу favorites ПЕРВЫМ ребёнком попапа — перед sticky-парой магнитов (.pinned-left, sticky left:0, z-index:2), из-за чего фавориты шли ПЕРЕД «первыми закреплёнными кнопками, что не двигаются», а при скролле липкая пара с её непрозрачным фоном наезжала СВЕРХУ (фавориты выглядели приклеенными). Теперь shell (favGrp + favSep, пустые — скрыты) аппендится СРАЗУ ПОСЛЕ сепаратора закреплённой пары (magnetGrp → sep → favGrp → favSep → обычные группы): пара магнитов остаётся самым первым (нескроллящимся) элементом бара, favorites — ОБЫЧНАЯ скроллящаяся группа, ведёт скроллируемые тулзы и уезжает ПОД закреплённую пару при скролле, как все остальные группы. ② ЗАГРУЗКА СТАНОВИТСЯ ВИДИМОЙ С ПЕРВОГО ТАПА: V418 прогревал молча — юзер видел НИЧЕГО до коммита. Три канвас-спиннера (анимированная дуга __vpDrawSpinner, без пилюль): ① коммитнутый бэнд рисует дугу наверху бэнда, пока obj._loading (фетч на проводе; кадры даёт пер-объектный пейсер _vpPaceObj в _vpRun — 150мс, кап 600 тиков); ② превью с ОДНИМ якорем (на таче p2 остаётся привязанным к кроссхэйру — бэнд вырожден, t2≈t1, юзер выбирает вторую точку) рисует спиннер у точки, пока tap-лестница в работе (__vpTapWarmBusy — busy-слоты ИЛИ пэндинг таймеры); для невырожденного бэнда ③ спиннер у верха бэнда; Модульный пейсер _vpPaceSpin (150мс) держит кадры, пока что-то в полёте (кап 90с от зависшего запроса). ③ РЕДИЗАЙН КАСКАДА ПЕРВОГО ТАПА — ОДНОСТОРОННИЕ ОКНА ПОЛНОЙ ГЛУБИНЫ: первый тап — это КРАЙ будущего бэнда ([t1..t2], t1 ровно один конец), поэтому симметричное окно вокруг t1 покрывает edge-anchored бэнд лишь до ПОЛОВИНЫ глубины — спаны (depth/2, depth] (в т.ч. протестированный юзером ~6.6d бэнд при 3m-глубине 8.33d) снова падали на полный 4-страничный фетч. Теперь каждый ранг — окно, приколотое К КРАЮ t1 на ПОЛНУЮ глубину spanMax(r) = (budget−1)·tf − 1 (ровно ≤4 страниц на своём ТФ): right = [t1−tf, t1+spanMax], left = [t1−spanMax−tf, t1]; гарды adopt'а выполняются по построению (reqStart = t1−tf ≤ x1−tf+1; reqEnd ⊇ бэнд). 1m и 3m ранги стартяруют ОБЕ стороны (слоты 1,2 и 3,4 — интрадей/мультидей семьи, на таче нет подсказки направления); 5m и 15m — одну сторону, выбранную при старте по кроссхэйру (_vpTapSideHint: мышь едет ко второй точке на десктопе; RIGHT по умолчанию — рэндж обычно начинают со старого края). Стаггер 0/500/1200/1900 мс — второй тап обычно через 0.3–2с, к этому времени ранги его спана уже стоят; за ±41.6 дней — проводной фетч как фолбэк (точность не жертвуется нигде). Итого ЛЮБОЙ edge-anchored бэнд с пиком 1m/3m/5m/15m (спаны ≤41.6d) на «своей» стороне адаптируется 0-сети в тик коммита. Ген-гард: новый первый тап суперсидит пэндинг таймеры прошлого; пэндинг стадии НЕ отменяются коммитом (поздний драг края подхватит приземлившийся ранг — 0-сети рефетч на лету). ④ ЛАТЕНТНЫЙ ФИКС: посадка суперсиженного фетча в _vpRun раньше оставляла obj._loading = true НАВСЕГДА (ранний return по seq без сброса) — вешало спиннер навечно и блокировало все не-force раны; теперь _loadingSeq помнит, КТО включил _loading, и суперсайд-лэндинг сбрасывает его только если это был он. Попутно __vpPreviewWarmStatus в busy-ветке зеркалит _vpCovers ТОЧНО (w.tfMs вместо pick'а бэнда). РЕГРЕСС: check_blocks; test_vol_profile_v419.js (новый: односторонние окна 1m/3m full-depth обе стороны, 5m/15m side-hint, дедуп, ген-гард, __vpPreviewWarmStatus covered/warming, спиннер-хуки, adopt юзер-кейса 6.6d 0-сети в ОБЕ стороны, суперсайд-лэндинг снимает _loading); test_vol_profile_v417/v418 прогнаны. -->
     <!-- V418 VOLUME PROFILE — two live-reported misses fixed + TOOL FAVORITES (юзер: «Лэйбл кроссхэйра при перетаскивании границы все еще виден. Когда устанавливаю первую границу рэнджа тапом ниче не загружается - после второй точки я все так же долго жду появления. Еще добавь в инструменты такое, ч обы первыми шли фаворитес инструменты, а добавить их туда можно если зажать по кнопке инструменту или пкм и появляется всплывающее меню чтобы добавить или удалить оттуда»). ① КРОССХЭЙР ПРИ ДРАГЕ КРАЯ БЭНДА (ТАЧ) НАКОНЕЦ СКРЫТ: V417 скрывал input на старте драга (TrendLineTool.startDrag → hideInput + _startOverlayDrag), но тач-путь DrawRecognizer.handleMove на КАЖДОМ кадре драга endpoint'а (V79b-endpoint-crosshair) ПЕРЕПОКАЗЫВАЛ кроссхэйр на позиции тянемого края — setDate/price пилюли снова выскакивали поверх бэнда. Теперь V79b-решоу НЕ выполняется для VolProfileObject (гейт по obj.type/instanceof; dirty/requestRender там не нужны — updateDrag сам их делает); для всех остальных объектов эндпоинт-кроссхэйр работает как раньше; endDrag возвращает showInput. ② ЗАГРУЗКА С ПЕРВОГО ТАПА: V417-прогрев стартовал ТОЛЬКО с кадров превью (_renderVolProfilePreview → __volProfileWarm), а тач-юзер, ставящий ВТОРУЮ точку ТАПОМ (без драга между тапами), не порождает ни одного кадра превью — к коммиту ничего не прогрето, и юзер ждал полный 4-страничный фетч. Новый __volProfileWarmTap(api, t1) зовётся РАЗ из TrendLineTool.onCommit в момент постановки ПЕРВОГО якоря (тап И клик) и заполняет два слота _vpWarmTaps в ОБЕ стороны от t1: слот 0 — вьюпорт-приор (ТФ по видимому спану, тот же ±35% пад + ≤4-страничный контракт, окно центрировано на t1 ±span/2) — бэнд шириной ≈ вьюпорт адаптируется 0-сети; слот 1 — 1m ±500 бар (ОДИН запрос, собственное предложение юзера) — мельчайший ТФ проходит tf-гард для ЛЮБОГО пика бэнда и покрывает ±8.3ч интрадей-рэнджей; дедуп по точному окну+символу — повторный тап на том же месте ничего не перезапрашивает. Коммит (_vpAdoptWarm) сканирует ВСЕ прогревы (превью-chase + оба тап-слота), мельчайший подходящий ТФ первым; гарды прежние: покрытие прощупанного окна, tf ≤ пика бэнда, символ плана фетча; ↻ recalc (force) по-прежнему бьёт мимо adopt. ③ FAVORITES ИНСТРУМЕНТОВ в палитре тулзов: первая группа попапа = избранные инструменты ('ce_tool_favs_v1', упорядоченный список, localStorage; пустая — группа скрыта); зажатие (тач, 500мс, slop 10px) или ПКМ (contextmenu, preventDefault нативного меню) на ЛЮБОЙ кнопке инструмента → маленькое всплывающее меню «★ Add to favorites / ✕ Remove from favorites» (+ подпись инструмента); кнопки favorites — дубликаты с data-role="btn-favtool-*" (НЕ btn-tool-* — гард от двойной проводки статичной querySelectorAll-обвязки ToolbarController), клик по дублю ре-файрит .click() оригинала (его слушатель владеет setMode/setActiveTool), capture-фаза на попапе зеркалит класс active на дубликаты; «хвостовой» клик пресса, открывшего меню, глотается (по mode — группа могла перестроиться), остальные тапы не задеты; тулз-кнопки регистрируются в TOOL_META при построении групп — favorites перестраиваются из реестра. РЕГРЕСС: check_blocks; test_vol_profile_v418.js (новый: tap-слоты 1m±500/вьюпорт-приор, дедуп, мультислот-adopt мельчайший-первым, гарды tf/coverage/sym/busy, семантика V417 не тронута); LIVE Bybit/Binance. -->
@@ -52943,6 +52944,7 @@ class VolProfileObject extends OverlayBase {
         this._fetchSeq = 0;     // stale-async guard (drag/resize vs in-flight)
         this._dragFetchTimer = null;   // V414: throttled mid-drag re-fetch
         this._cache = null;     // V414: { t,h,l,v,n, tf, tfMs, covStart, covEnd, sym, exchange, approx, fetchedAt }
+        this._cacheSlots = null;   // V421: up to 4 resident windows — the wiggle/flip dedup (see _vpCacheStore)
         this._lastFetchKey = null;  // dedupe: symbol|tf|x1|x2
     }
 
@@ -159428,6 +159430,13 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
     var _VP_TIMEOUT_MS = 10000;
     var _VP_DRAG_FETCH_MS = 300;  // mid-drag out-of-cache re-fetch throttle
     var _VP_PAGE_RETRY_MS = 140;  // one retry for a failed page
+    // V421: a fetch that PROBED ≥tf/2 past its last returned candle proved
+    // «no data exists there» (past-«now» tail / delist head) — the cache is
+    // marked rightOpen and covers rightward band growth up to this slack
+    // without any re-fetch (the profile numbers are IDENTICAL: there are no
+    // candles to add). New candles formed later are picked up by the next
+    // genuine out-of-window movement or ↻ recalc.
+    var _VP_RIGHT_OPEN_MS = 30 * 86400000;
 
     var _VP_BYBIT_IV = {
         '1m': '1', '3m': '3', '5m': '5', '15m': '15', '30m': '30',
@@ -159512,7 +159521,13 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
                          { url: 'https://api.binance.com/api/v3/klines', kind: 'binance' }] };
     }
 
-    /** Parse one kline page → [{_x, open, high, low, close, vol}] (ascending). */
+    /** Parse one kline page → [{_x, open, high, low, close, vol}] (ascending).
+     *  V421: a SUCCESSFUL page with zero candles returns [] (NOT null) — the
+     *  caller must distinguish «the exchange answered: no data here» (an
+     *  honest empty — the window reaches past the data end) from a transport
+     *  failure (null). The old empty→null conflation made a past-«now» page
+     *  look like a failed page and triggered the retry + the middle-page
+     *  void. */
     function _vpParse(page, kind) {
         var rows = null;
         if (kind === 'bybit') {
@@ -159532,7 +159547,7 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
             out.push({ _x: t, open: o, high: h, low: l, close: c,
                        vol: isFinite(v) ? v : 0 });
         }
-        return out.length ? out : null;
+        return out;   // V421: [] = an honest empty page (was null)
     }
 
     /** One kline page URL (Bybit v5 / Binance spot+fapi shapes). */
@@ -159565,9 +159580,19 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
     /** V414: the whole fetch window as ≤_VP_MAX_PAGES page requests. Page 0
      *  probes the bases sequentially (primary market first — its candles are
      *  REUSED, not re-fetched); the remaining pages then run IN PARALLEL on
-     *  the winning base (one bounded retry per page). An empty tail page
-     *  (the window reaching past "now") is tolerated; a failed middle page
-     *  invalidates the whole window. Merged + deduped by open time. */
+     *  the winning base (one bounded retry per page). V421 page semantics:
+     *  an HONEST EMPTY page (the exchange answered 200 with zero candles —
+     *  the window reaches past the data end) is tolerated wherever it sits
+     *  AFTER the data end — i.e. after a partial page or a chain of already-
+     *  tolerated empties. The old tail-only rule voided a band edge dragged
+     *  deep past «now»: its window tiled the emptiness into several MIDDLE
+     *  pages, every fetch voided, every movement retried — endless loading
+     *  (юзер: «постоянно пытается грузить»). A FAILED page (null — transport
+     *  / WAF / rate-limit) keeps the V415 semantics: the tail one is
+     *  tolerated, a middle failure voids the whole window (an honest error
+     *  beats a silently truncated profile). An empty page with data reaching
+     *  INTO it (no partial before it) also voids — the data cannot resume
+     *  past a hole that wide. Merged + deduped by open time. */
     function _vpFetchPages(adapter, tf, winStart, winEnd) {
         var plan = _vpFetchPlan(adapter);
         if (!plan) return Promise.resolve(null);
@@ -159581,7 +159606,7 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
             if (i >= plan.bases.length) return Promise.resolve(null);
             return _vpFetchPage(plan.bases[i], plan, ivBybit, tf, wins[0][0], wins[0][1], 1)
                 .then(function (rows) {
-                    return rows ? { b: plan.bases[i], rows: rows } : tryBase(i + 1);
+                    return (rows && rows.length) ? { b: plan.bases[i], rows: rows } : tryBase(i + 1);
                 });
         };
         return tryBase(0).then(function (won) {
@@ -159593,12 +159618,23 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
             }
             return Promise.all(rest).then(function (pages) {
                 var all = won.rows;
+                // V421: prevPartial — the data end is inside the previous
+                // page (the exchange returns FULL pages until the data ends,
+                // so <limit rows = the end reached inside it). Every empty
+                // page after that point is genuinely past the data end.
+                var prevPartial = all.length < _VP_PAGE;
                 for (var j = 0; j < pages.length; j++) {
-                    if (!pages[j]) {
-                        if (j === pages.length - 1) break;   // empty tail page — fine
-                        return null;
+                    var pg = pages[j];
+                    if (!pg) {
+                        if (j === pages.length - 1) break;   // failed tail page — fine
+                        return null;                          // failed middle — void
                     }
-                    all = all.concat(pages[j]);
+                    if (!pg.length) {
+                        if (!prevPartial) return null;        // empty middle the data reaches into — void
+                        continue;                             // honest empty past the data end — tolerate
+                    }
+                    all = all.concat(pg);
+                    prevPartial = pg.length < _VP_PAGE;
                 }
                 return all;
             });
@@ -159757,22 +159793,77 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
      *  locally, and the profile over [x1..now+] is still EXACT (no data
      *  exists past «now»). Left edge: the candle straddling x1 opens in
      *  (x1−tf, x1] — it must be ≥ reqStart. Caches without the req fields
-     *  (none since V417, kept for safety) fall back to the candle edges. */
+     *  (none since V417, kept for safety) fall back to the candle edges.
+     *  V421 rightOpen: the fetch probed ≥tf/2 past its last candle and the
+     *  exchange came back EMPTY there — no data exists past covEnd, so the
+     *  compute for ANY x2 ≥ covEnd uses exactly the same candles (the
+     *  numbers are identical): the cache covers rightward band growth up to
+     *  _VP_RIGHT_OPEN_MS without a re-fetch (the wiggle of the band edge in
+     *  the emptiness right of the last candle no longer reloads — юзер:
+     *  «когда я перемещаю край инструмента справа от последней свечи, он
+     *  постоянно пытается грузить»). */
     function _vpCovers(c, x1, x2) {
         if (!c || !c.n) return false;
         if (isFinite(c.reqStart) && isFinite(c.reqEnd)) {
-            return c.reqStart <= x1 - c.tfMs + 1 && x2 <= c.reqEnd;
+            if (c.reqStart > x1 - c.tfMs + 1) return false;
+            if (x2 <= c.reqEnd) return true;
+            return !!c.rightOpen && x2 <= c.covEnd + _VP_RIGHT_OPEN_MS;
         }
         return c.covStart <= x1 && x2 <= c.covEnd + c.tfMs;
     }
 
-    /** Recompute obj.profile from the cached candles for the CURRENT range
-     *  (the drag hot path — sub-ms, no allocation beyond the 84 bins).
+    /** V421: multi-slot per-object drag cache. The single obj._cache slot
+     *  thrashed on edge wiggles near a TF-ladder boundary: a ±few-candle
+     *  span change flips the pick (1m↔3m…), each direction's fetch REPLACED
+     *  the other's window, and the wiggle reloaded on every reversal (юзер:
+     *  «дрыгаю край влево вправо относительно одной точки, но каждый раз он
+     *  догружает данные, которые могли бы быть в кэше»). Now an object keeps
+     *  up to 4 windows; the wiggle finds BOTH sides' windows resident and
+     *  serves 0-network from either. obj._cache stays the LAST USED slot
+     *  (the profile's source — tests read it). */
+    function _vpCacheStore(obj, c) {
+        obj._cache = c;
+        try {
+            var slots = obj._cacheSlots;
+            if (!slots) slots = obj._cacheSlots = [];
+            for (var i = 0; i < slots.length; i++) {
+                var s = slots[i];
+                if (s && s.tf === c.tf && s.sym === c.sym
+                    && s.reqStart === c.reqStart && s.reqEnd === c.reqEnd) {
+                    slots[i] = c;
+                    return;
+                }
+            }
+            slots.push(c);
+            while (slots.length > 4) slots.shift();
+        } catch (_) {}
+    }
+    /** V421: the finest covering slot for [x1..x2] (obj._cache is always
+     *  among the candidates — objects built before _cacheSlots existed). */
+    function _vpCacheFind(obj, x1, x2) {
+        var best = null;
+        var slots = (obj && obj._cacheSlots) || null;
+        if (slots) {
+            for (var i = 0; i < slots.length; i++) {
+                var s = slots[i];
+                if (s && s.n && _vpCovers(s, x1, x2) && (!best || s.tfMs < best.tfMs)) best = s;
+            }
+        }
+        if (!best && obj && obj._cache && obj._cache.n && _vpCovers(obj._cache, x1, x2)) {
+            best = obj._cache;
+        }
+        return best;
+    }
+
+    /** Recompute obj.profile from a cache slot for the CURRENT range (the
+     *  drag hot path — sub-ms, no allocation beyond the 84 bins). V421: the
+     *  slot is passed by the callers (the multi-slot scan picks the finest
+     *  covering one); omitted → obj._cache (the last used slot).
      *  opts.live suppresses the repaint: a drag frame repaints through its
      *  own requestRender, and double-dirtying the viewport per frame is
      *  exactly the «жесткий сценарий» slowdown to avoid. */
-    function _vpApplyFromCache(obj, api, opts) {
-        var c = obj._cache;
+    function _vpApplyFromCache(obj, api, opts, c) {
+        c = c || obj._cache;
         if (!c || !c.n) return false;
         var x1 = Math.min(obj.x1, obj.x2), x2 = Math.max(obj.x1, obj.x2);
         if (!isFinite(x1) || !isFinite(x2) || !(x2 > x1)) return false;
@@ -159847,6 +159938,26 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
         // V417: an exact fetch for this object is already in flight — let it
         // land (its stale-window guard re-runs for the moved range) instead
         // of superseding it and blind-waiting another throttle cycle.
+        // V421 WIGGLE-DEDUP (before the in-flight guard so a covering slot
+        // paints instantly even while a stale fetch is still flying): the
+        // 300ms throttled fetch fires after the edge LEFT the cached window,
+        // but by the fire time the user has often wiggled it back in — the
+        // covering slot serves 0-network and the pointless re-fetch dies
+        // (юзер: «каждый раз он догружает данные, которые могли бы быть в
+        // кэше»). recalc (force) / silent restore warm-ups never serve.
+        if (!opts.force && !opts.silent && !opts.cacheOnly) {
+            var ex1 = Math.min(obj.x1, obj.x2), ex2 = Math.max(obj.x1, obj.x2);
+            var c0 = _vpCacheFind(obj, ex1, ex2);
+            // The detail guard: a slot COARSER than the current span's pick
+            // must not silence the fetch — the shrink deserves its finer
+            // window (the drag hooks may serve it live, but a fetch-worthy
+            // rest state upgrades to the pick's tf).
+            if (c0 && c0.tfMs <= _vpTfMs(_vpPickTf(ex2 - ex1))) {
+                obj._cache = c0;
+                _vpApplyFromCache(obj, api, opts, c0);
+                return;
+            }
+        }
         if (!opts.force && obj._loading) return;
         var seq = ++obj._fetchSeq;
         var x1 = Math.min(obj.x1, obj.x2), x2 = Math.max(obj.x1, obj.x2);
@@ -159860,7 +159971,17 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
         var tfMs = _vpTfMs(tf);
         var padMs = _vpPadMs(span, tfMs);
         var winStart = Math.max(0, x1 - padMs - tfMs);   // −tf: the pre-window candle
-        var winEnd = x2 + padMs;
+        // V421: the window END never rides EXACTLY on the band edge. At the
+        // top of a tf's capacity (span ∈ [3998·tf, 3999·tf)) the page budget
+        // leaves _vpPadMs ZERO pad → reqEnd == x2 → the coverage check had
+        // ZERO right slack and ANY rightward edge movement (one pixel = one
+        // candle) broke it → approx + throttled re-fetch whose new window
+        // again had zero slack → the wiggle reloaded on every reversal. The
+        // floor of one tf (within the same page budget — the clip mirror
+        // below still caps reqEnd at winStart+4000·tf ≥ x2 by the pick
+        // contract) gives every window at least one candle of slack.
+        var winEnd = Math.max(x2 + padMs, x2 + tfMs);
+        var reqEnd = Math.min(winEnd, winStart + _VP_MAX_PAGES * _VP_PAGE * tfMs);
         var adapter = _vpAdapter(api);
         if (!opts.silent) {
             obj._loading = true;
@@ -159897,17 +160018,23 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
             // V417: the PROBED window — _vpFetchPages clips the request to
             // the page budget (wins.length < _VP_MAX_PAGES); mirror the clip
             // so the coverage check only claims what was actually requested.
-            obj._cache = {
+            // V421 rightOpen: the probed window reached ≥tf/2 past the last
+            // returned candle and came back empty — no data exists past
+            // covEnd (the V421 empty-page tolerance guarantees the empties
+            // were genuine, not a WAF-masked failure); the cache covers any
+            // rightward band growth up to _VP_RIGHT_OPEN_MS (see _vpCovers).
+            _vpCacheStore(obj, {
                 t: cols.t, h: cols.h, l: cols.l, v: cols.v, n: cols.n,
                 tf: tf, tfMs: tfMs,
                 covStart: cols.t[0], covEnd: cols.t[cols.n - 1],
                 reqStart: winStart,
-                reqEnd: Math.min(winEnd, winStart + _VP_MAX_PAGES * _VP_PAGE * tfMs),
+                reqEnd: reqEnd,
+                rightOpen: (reqEnd - (cols.t[cols.n - 1] + tfMs)) > tfMs / 2,
                 sym: plan ? plan.sym : '',
                 exchange: _vpExchangeOf(adapter),
                 approx: !!(plan && plan.approx),
                 fetchedAt: Date.now(),
-            };
+            });
             if (opts.cacheOnly) return;   // restore warm-up: snapshot untouched
             // V417: the band may have MOVED while the fetch was in flight —
             // a window that no longer covers the current range must not
@@ -159916,10 +160043,10 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
             // the seq bump above terminate the chain).
             var cx1 = Math.min(obj.x1, obj.x2), cx2 = Math.max(obj.x1, obj.x2);
             if (!_vpCovers(obj._cache, cx1, cx2)) {
-                if (!opts.silent) _vpRun(obj, api);
+                if (!opts.silent) _vpRun(obj, api);   // V421: the re-run passes the wiggle-dedup first — a range the stored window covers serves 0-network instead of chaining another fetch
                 return;
             }
-            _vpApplyFromCache(obj, api, opts);
+            _vpApplyFromCache(obj, api, opts, obj._cache);
         }).catch(function () {
             if (seq !== obj._fetchSeq) {
                 if (!opts.silent && obj._loadingSeq === seq) {
@@ -160071,6 +160198,10 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
                 var cols = _vpToCols(rows);
                 w.t = cols.t; w.h = cols.h; w.l = cols.l; w.v = cols.v; w.n = cols.n;
                 w.covStart = cols.t[0]; w.covEnd = cols.t[cols.n - 1];
+                // V421: the chase window probed past the data end (the empty
+                // tail the tolerance proved genuine) — mark rightOpen so the
+                // commit/adopt covers a band edge riding past «now».
+                w.rightOpen = (w.reqEnd - (w.covEnd + w.tfMs)) > w.tfMs / 2;
                 // Chase: the cursor moved while the fetch was in flight —
                 // re-fire for the CURRENT preview span (the window-equality
                 // check inside terminates the chain once it catches up).
@@ -160205,6 +160336,7 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
             var cols = _vpToCols(rows);
             w.t = cols.t; w.h = cols.h; w.l = cols.l; w.v = cols.v; w.n = cols.n;
             w.covStart = cols.t[0]; w.covEnd = cols.t[cols.n - 1];
+            w.rightOpen = (w.reqEnd - (w.covEnd + w.tfMs)) > w.tfMs / 2;   // V421
         }).catch(function () { w.busy = false; });
     }
 
@@ -160337,16 +160469,17 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
         var plan = _vpFetchPlan(_vpAdapter(api));
         var sym = plan ? plan.sym : '';
         if (!sym || w.sym !== sym) return false;
-        obj._cache = {
+        _vpCacheStore(obj, {
             t: w.t, h: w.h, l: w.l, v: w.v, n: w.n,
             tf: w.tf, tfMs: w.tfMs,
             covStart: w.covStart, covEnd: w.covEnd,
             reqStart: w.reqStart, reqEnd: w.reqEnd,
+            rightOpen: !!w.rightOpen,
             sym: sym, exchange: w.exchange, approx: w.approx,
             fetchedAt: Date.now(),
-        };
+        });
         if (opts && opts.cacheOnly) return true;
-        _vpApplyFromCache(obj, api, opts);
+        _vpApplyFromCache(obj, api, opts, obj._cache);
         return true;
     }
 
@@ -160407,16 +160540,21 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
             // the normalized span; only a degenerate zero-width band bails.
             if (!obj || !isFinite(obj.x1) || !isFinite(obj.x2) || obj.x1 === obj.x2) return;
             var x1 = Math.min(obj.x1, obj.x2), x2 = Math.max(obj.x1, obj.x2);
-            var c = obj._cache;
-            if (_vpCovers(c, x1, x2)) {
-                _vpApplyFromCache(obj, null, { live: true });
+            // V421: the multi-slot scan — any covering window serves (the
+            // finest first), not just the last fetch's slot; a wiggle across
+            // a TF-ladder boundary flips between two resident windows with
+            // ZERO network on every reversal.
+            var c = _vpCacheFind(obj, x1, x2);
+            if (c) {
+                obj._cache = c;
+                _vpApplyFromCache(obj, null, { live: true }, c);
                 return;
             }
             _vpApproxFromChart(obj, x1, x2);
             if (!obj._dragFetchTimer) {
                 obj._dragFetchTimer = setTimeout(function () {
                     obj._dragFetchTimer = null;
-                    _vpRun(obj, null);
+                    _vpRun(obj, null);   // V421: the run's wiggle-dedup re-checks the slots at fire time
                 }, _VP_DRAG_FETCH_MS);
             }
         } catch (_) {}
@@ -160433,9 +160571,13 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
             // inverted band keeps updating instead of freezing.
             if (!isFinite(obj.x1) || !isFinite(obj.x2) || obj.x1 === obj.x2) return;
             var x1 = Math.min(obj.x1, obj.x2), x2 = Math.max(obj.x1, obj.x2);
-            var c = obj._cache;
-            if (_vpCovers(c, x1, x2)) {
-                _vpApplyFromCache(obj, null);   // repaints (endDrag doesn't)
+            // V421: the multi-slot scan (the finest covering window; the
+            // rightOpen/pad-floor coverage of V421 applies) — a wiggle that
+            // stayed inside ANY resident window ends 0-network here.
+            var c = _vpCacheFind(obj, x1, x2);
+            if (c) {
+                obj._cache = c;
+                _vpApplyFromCache(obj, null, null, c);   // repaints (endDrag doesn't)
                 return;
             }
             _vpRun(obj, null);
@@ -160448,6 +160590,7 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
     window.__volProfileTfMs = _vpTfMs;
     window.__volProfilePadMs = _vpPadMs;
     window.__volProfileCovers = _vpCovers;
+    window.__volProfileCacheFind = _vpCacheFind;   // V421: multi-slot scan
     window.__volProfileWarmState = function () { return _vpWarm; };
     window.__volProfileWarmTapsState = function () { return _vpWarmTaps; };
     /** V419 test hook: cancel THIS module instance's pending first-tap stage
