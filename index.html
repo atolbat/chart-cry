@@ -1,4 +1,14 @@
 <!DOCTYPE html>
+<!-- V431 (юзер: «Получившийся таблица ее влезает в ширину телефона. Еще когда активируем стратегию, то ее по имени надо вбивать, что тупо - почему не всплывающее меню, как в эдиторе... проверь инвент, все ли норм там возможности используются, впечатление, что cross_up есть, а crossed_up нет. Еще когда инвент происходит, то пишет статистику в лайв режиме только частичную... не могу вбить rolling median никак. Добавь в дсл еще облако из линий. В инвенте тоже должно быть. Еще в эдиторе некоторые стратегии показывают дропдаун 100% но нет ликвидаций»):
+① АКТИВ-ТАБЛИЦА НА ТЕЛЕФОНЕ — СТОЯЧИЕ КАРТОЧКИ ВМЕСТО 6-КОЛОНОЧНОГО ГРИДА: десктопная сетка (20px|strategy|signal|40px|state|168px ≈ 780px минимум) в телефон (~390px) не влезала — был горизонтальный скролл (V430), юзер его отклонил. @media (max-width: 720px): шапка скрывается, строка перестраивается в 4 строки (sig-рельса слева | имя+×lev на первой, тело сигнала/пробуждение на всю ширину, состояние, кнопки с wrap) через c-* классы ячеек (добавлены в _bgRowHtml/_bgSleepRowHtml); e2e: rowW 353 ≤ 390, scrollWidth == clientWidth (0 скролла), шапка hidden.
+② АКТИВАЦИЯ ИЗ ВСПЛЫВАЮЩЕГО МЕНЮ — «по имени вбивать что тупо»: в шапке Active-таба вторая кнопка «📚 Saved…» — попап в стиле примеров редактора (поиск + ВСЕ сохранённые стратегии с чипами coin/tf, без фильтра по скоупу — чужой скоуп честно спит); клик → диалог вотчера с КОДОМ/именем/скоупом из СОХРАНЁННОЙ записи (пресет в _openAddBgDialog(preset): код берётся из записи, а не из редактора; левередж резолвится из её же leverage(N)); ноль печатания.
+③ ИНВЕНТ-АУДИТ («все ли возможности используются») — РАНТАЙМ-АУДИТ labFnTokensOf против KNOWN_FUNCTION_NAMES: 79/157 → 138/162 имен испускается; РАНЬШЕ БЫЛИ НЕДОСТУПНЫ ~80 семейств. Новая фабрика LAB_V431_SIGNALS/FILTERS (+53 шаблона): price × {wma,hma,dema,tema,t3,alma,zlema,kama} edge+state (crossed_up/down получили реальное покрытие — раньше только 3 рукописных шаблона, отсюда «cross_up есть, crossed_up нет»), осцилляторные level-кроссы (cci/willr/mfi/fisher/tsi/stc/stoch_rsi/rvi/vi/dpo/cmf/mom/zscore) на естественных серединах шкал, потоки (obv/ad направление, rvol спайк), режимы (hurst/entropy/squeeze/chop), каналы (kc/aroon), 14 свечных паттернов (бул/беар пары + контекст-нейтральные), структура (breakout/breakdown/higher_high/lower_low/zig_dir/zig_pct/дивергенции с lookback), CLOUD-семейство и фильтры (change/pct_change/count/between/near/bars_since). ВСЕ generic-адаптеры (и старые LAB_GENERIC_* тоже, 41 шт) теперь ВКЛЮЧЕНЫ ПО УМОЛЧАНИЮ — инвент рисует из полного DSL-поверхности; «Use fns» сужает поверх. Найден и убит TDZ-краш вставки (merge до const) — в браузере уронил бы весь движок при загрузке. Остаток «missing» (24: abs/sqrt/all_of/...) — математика/комбинаторы-ингредиенты, сигналов из них не бывает; force-fns честно репортит «no template».
+④ ЛАЙВ-СТАТИСТИКА НА ПОЛНОМ РЭНДЖЕ («на полном рэнже только когда остановлю»): у лайв-пиллей приоритет был у e.stats (поисковое окно train/test), а e.full.shape был бит (e.full.stats от несуществующего поля) — пили показывали частичные числа даже у топ-строк. Теперь: (а) drawBoard предпочитает e.full и помечает источник — «PnL» для полных, «PnL ≈» с тултипом для поисковых; _statSig включает источник (перерисовка когда full доехал); (б) движковый LIVE SWEEP в progress(): один бюджетный _fullStatsOnData на ≥500мс тик для старшей строки без full — весь борд (≤13 строк) честен за секунды посреди рана; (в) финальный rescore теперь публикует свои полные статы и как e.full (маркировка «full» не врёт на финальном борде); node-тест: 120 evals → 12/12 строк с full, посты несут full.
+⑤ USE FNS — «rolling median не воспринимает»: нормализация имён (пробелы/дефисы→_, «Rolling Median»→rolling_median) + алиасы-синонимы (rolling_median/rollingmedian/med→median, rolling_std/std/stddev→stdev, bollinger/bbands→bb, keltner→kc, stochrsi→stoch_rsi, adl→ad, awesome_oscillator→ao, linear_regression→linreg, moving_average→sma, divergence→bullish_divergence, cloud→in_cloud, …30 записей). median() движка и ЕСТЬ rolling median.
+⑥ DSL-ОБЛАКО ИЗ ЛИНИЙ: cloud_top(a,b)/cloud_bot(a,b) — края облака как серии (ПО БАРАМ max/min — порядок аргументов не важен, как пара Сенкоу); in_cloud(x,a,b) / above_cloud(x,a,b) / below_cloud(x,a,b) — состояние линии/цены ВНУТРИ/ВЫШЕ/НИЖЕ облака (x — цена или любая другая линия); краевые триггеры композируются с кроссами: cross_up(c, cloud_top(ema(c,12), ema(c,36))). Реализация: скалярный диспетчер (cloudEdge/cloudPos — NaN-честность как у кроссов) + векторные кернелы в _buildSeriesVec (тот же _nsArgArray путь) + KNOWN_FUNCTION_NAMES (подсветка/валидация) + шпаргалка редактора + пример «Price vs Cloud» (EXAMPLES.cloud + EXAMPLE_META, ☁️ Advanced) — node-тест: 6 облачных кейсов торгуют на реальном движке, пример парсится с @param.
+⑦ ЛИКВИДАЦИИ/«DD 100% без ликвидаций»: КОРЕНЬ — шорты с lev ≤ 1 были иммунны (ранний return lev<=1), а 1× шорт на удвоении цены съедает весь изолированный марджин: эквити ≤ 0 → «Max DD 100%» и НОЛЬ ликвидаций. checkLiquidation: шорт ликвидируется при ЛЮБОМ lev по leverage-агностичной формуле P = entry×(1+1/lev) (1× = +100% от входа; de-levered vol-target позиция — по своей эффективной), лонг — по-прежнему только lev>1 (уровень ≤0, крах ограничен нулём актива). node-тесты: 1× шорт удвоение → LIQ=1; 3× шорт → LIQ; 1× лонг крах −99.7% → LIQ=0, DD 99%; 10× шорт +34% → LIQ. UI: LIQ-пилля объясняет 1× («only a SHORT can be liquidated»), редактор при DD ≥99.9% без ликвидаций добавляет честную строку «account wiped by ACCUMULATED compounding losses (no single position touched its liquidation level)».
+РЕГРЕСС: node --check всех script-блоков; node-наборы test_cloud_v431 (6/6 trades), test_liq_v431 (4/4), test_v431_engine (алиасы, cloud force-info, live-sweep 12/12 full, форсед-раны 9 семейств); e2e verify_v431.js 18/18 (пикер: меню/префилл имени+скоупа/код из СОХРАНЁННОЙ при другом коде редактора/lev из кода; мобильная таблица: шапка hidden, rowW 353≤390, 0 скролла, c-* классы; облако: пример торгует, подсветка знает cloud_top); ВЕСЬ набор v430 перенесён и зелёный (бэйдж ▲1▼0 + bars-ago точные, грид-таблица, диалог-секции, 💤-секция, sym-only скоп, перезагрузка 3 ватчеров, newest-wins; 0 pageerror).
+-->
 <!-- V430 (юзер: «Не вижу бэйджа нигде. И еще в списке указано дата и время, но скорее надо еще указывать сколько баров назад сигнал. Сделай таблицу получше - она не очень вмещает все данные нормально, каша. То же и с меню активации стратегии там, не очень удобно»):
 ① БЭЙДЖ НАХОДИМ: «не вижу нигде» = две причины. (а) Пилюля зажигается ТОЛЬКО на живой сигнал, а в режиме «current bar» это последний бар — сигнал в списке был, но давно («last ▲ … · 17 bars ago»), на графике тихо; поэтому (б) в списке теперь честно видно, почему бэйдж молчит, а сам бэйдж стал находимым: 9.5px (было 8), opacity .95, ярче фон/бордер + тень, и ПУЛЬС (2 волны, 1.15с) пока сигнал сидит на самом текущем баре (counts().fresh = bars-ago 0); при отсутствии живых сигналов пилюля по-прежнему ПОЛНОСТЬЮ скрыта («если нет, то ничего не указывает»). Robustness: без богатого layout-снапшота бэйдж теперь ПРЯЧЕТСЯ, а не вспыхивает в углу контейнера; позиция клампится в хост-бокс; в тултипе — «N bars ago / current bar» на строку.
 ② «СКОЛЬКО БАРОВ НАЗАД» — ТОЧНО (точные-only): _evalOne сохраняет ВАЛЮТНЫЕ индексы последних сигналов в стейт (st.longIdx/shortIdx/barIdx по сетке этого эвала); activity() возвращает longAgo/shortAgo: tf≠'1M' — (curT − sigT)/tfStep, целое число ТФ-шагов (оба на одной сетке — точно), '1M' — разность сохранённых индексов (календарные месяцы разной длины, часовой quotient врал бы). В списке: живой сигнал «▲ LONG · MM-DD HH:MM · current bar|N bars ago», НЕживой — «last ▲ LONG · … · N bars ago · outside the window» (тускло) — сразу видно, почему бэйдж тихий; в тултипе бэйджа то же.
@@ -1084,6 +1094,29 @@
         .ind-dsl-bg-err { color: #f0883e; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
         .ind-dsl-bg-btns { display: flex; align-items: center; gap: 4px; justify-content: flex-end; flex-wrap: nowrap; }
         .ind-dsl-bg-btns .ind-dsl-btn.tiny { flex-shrink: 0; }
+        /* V431 — phone-width Active table: the desktop 6-column grid
+           (≈780px minimum with the 168px actions column) does NOT fit a
+           phone, and a horizontal scroll of a data table was rejected by
+           the user («не влезает в ширину телефона»). Each row becomes a
+           STACKED CARD instead: sig dot on the left rail, name+lev on the
+           first line, the signal body / wake condition full-width, then
+           the state line and the action buttons — no scroll, no clipping.
+           Cell placement rides on the c-* classes the row generators add. */
+        @media (max-width: 720px) {
+            .ind-dsl-bgtable { overflow-x: visible; }
+            .ind-dsl-bgthead { display: none; }
+            .ind-dsl-bgrow, .ind-dsl-bgrow-sleep {
+                grid-template-columns: 16px minmax(0, 1fr) auto;
+                gap: 4px 8px;
+                padding: 8px 8px;
+            }
+            .ind-dsl-bgrow > .c-sig, .ind-dsl-bgrow-sleep > .c-sig { grid-column: 1; grid-row: 1 / span 4; align-self: start; }
+            .ind-dsl-bgrow > .c-name, .ind-dsl-bgrow-sleep > .c-name { grid-column: 2; grid-row: 1; min-width: 0; }
+            .ind-dsl-bgrow > .c-lev, .ind-dsl-bgrow-sleep > .c-lev { grid-column: 3; grid-row: 1; justify-self: end; }
+            .ind-dsl-bgrow > .c-body, .ind-dsl-bgrow-sleep > .c-body { grid-column: 2 / span 2; grid-row: 2; }
+            .ind-dsl-bgrow > .c-state, .ind-dsl-bgrow-sleep > .c-state { grid-column: 2 / span 2; grid-row: 3; }
+            .ind-dsl-bgrow > .c-btns, .ind-dsl-bgrow-sleep > .c-btns { grid-column: 2 / span 2; grid-row: 4; justify-content: flex-start; flex-wrap: wrap; }
+        }
         .ind-dsl-bgdlg-field { display: flex; align-items: center; gap: 7px; margin-bottom: 8px; }
         .ind-dsl-bgdlg-field > span { flex-shrink: 0; width: 76px; font-size: 10px; color: #8b949e; text-transform: uppercase; letter-spacing: .4px; }
         .ind-dsl-bgdlg-field input, .ind-dsl-bgdlg-field select { flex: 1; min-width: 0; background: #0d1117; border: 1px solid #30363d; border-radius: 4px; color: #e6edf3; padding: 4px 7px; font-size: 11px; font-family: ui-monospace, Menlo, monospace; }
@@ -92078,6 +92111,7 @@ class ChartFactory {
                                 '<div class="ind-dsl-line">actions: buy(x%) · short(x%) · close() · close_short() · sell(x%) · set_sl / set_tp · leverage(N)</div>' +
                                 '<div class="ind-dsl-line">90+ fns: rsi ema sma wma vwma macd bb kc atr adx cci mfi obv vwap stoch supertrend donchian aroon tsi stc rvi …</div>' +
                                 '<div class="ind-dsl-line">cross_up / cross_down / crossed_up · divergence · is_hammer / is_engulfing_bull / gap_up … · hour() day() weekday()</div>' +
+                                '<div class="ind-dsl-line">cloud (two lines = a band): cloud_top(a, b) / cloud_bot(a, b) · in_cloud(x, a, b) / above_cloud / below_cloud — cross_up(c, cloud_top(ema(c, 12), ema(c, 36)))</div>' +
                                 '<div class="ind-dsl-line">state: pos.side pos.size pos.avgPrice bal trades · MTF: rsi(14, "4h") · modifiers: cooldown(…) once when(…) every(…) dca(…)</div>' +
                             '</div>' +
                             '<div class="ind-dsl-out"></div>' +
@@ -92277,6 +92311,11 @@ class ChartFactory {
                     '</div>' +
                     ((st.liquidations || st.forcedExits) ?
                         '<div class="ind-dsl-status">⚠ liquidations: ' + (st.liquidations | 0) + ' · end-of-test settles: ' + (st.forcedExits | 0) + '</div>' : '') +
+                    // V431 - honest explanation for the DD-100%-no-liq card:
+                    // 1x LONGS cannot be liquidated at all, and any account
+                    // can also be wiped GRADUALLY by compounding losses.
+                    ((st.maxDrawdown || 0) >= 99.9 && !(st.liquidations | 0) && (st.totalTrades | 0) > 0 ?
+                        '<div class="ind-dsl-status">⚠ Max DD ≈100% with no liquidation - the account was wiped by ACCUMULATED compounding losses across ' + (st.totalTrades | 0) + ' trades (no single position ever touched its liquidation level; at 1× a long cannot be liquidated)</div>' : '') +
                     '<canvas class="ind-dsl-spark" height="72"></canvas>' +
                     '<div class="ind-dsl-trades">' +
                         '<div class="ind-dsl-trow head"><span class="c-n">#</span><span class="c-t">time</span><span class="c-side">side</span><span class="c-p">price</span><span class="c-a">amount</span><span class="c-pnl">pnl %</span></div>' +
@@ -131403,6 +131442,13 @@ const KNOWN_FUNCTION_NAMES = new Set([
   // State (latched) cross — true from the cross bar until the OPPOSITE
   // cross; lets a && partner confirm within the whole post-cross window.
   'crossed_up','crossed_down','crossed',
+  // V431 — CLOUD: two lines form a band (top = the higher line, bottom =
+  // the lower one, PER BAR — order-free, like Ichimoku's Senkou pair).
+  // State triggers: a line or the price INSIDE / ABOVE / BELOW the cloud;
+  // edge triggers compose with the cross family:
+  //   cross_up(c, cloud_top(ema(c,12), ema(c,36)))   — breakout up
+  //   cross_down(c, cloud_bot(kc(20).upper, kc(20).lower)) — breakdown
+  'cloud_top','cloud_bot','in_cloud','above_cloud','below_cloud',
   'sum','avg','min','max','stdev','highest','lowest',
   'change','pct_change','bars_since','count','all','any',
   'all_of','any_of','none_of','xor','iff','if',
@@ -136540,6 +136586,40 @@ class StrategyRunner {
   }
 
   // ============================================================
+  // V431 — CLOUD: two lines form a band; the band is ORDER-FREE —
+  // per bar the top is the HIGHER of the two lines and the bottom the
+  // LOWER one (a falling fast line above a slow line is still the top),
+  // exactly the Ichimoku-senkou pairing without the ordering pitfall.
+  //   cloud_top(a, b) / cloud_bot(a, b)   — the band edges as series;
+  //   in_cloud(x, a, b)                   — x between the edges (inclusive);
+  //   above_cloud(x, a, b) / below_cloud  — x strictly over / under the band.
+  // x may be the price (c) or ANY other line (rsi(14) inside the BB cloud…).
+  // Edge triggers compose with the cross family — cross_up(c, cloud_top(...))
+  // fires on the breakout THROUGH the ceiling, cross_down(c, cloud_bot(…))
+  // on the breakdown through the floor. NaN anywhere → NaN / false —
+  // the same warmup honesty the cross family keeps.
+  // ============================================================
+  cloudEdge(aExpr, bExpr, which) {
+    const bar = this.currentBar;
+    const a = this.resolveSeriesValue(aExpr, bar);
+    const b = this.resolveSeriesValue(bExpr, bar);
+    if (isNaN(a) || isNaN(b)) return NaN;
+    return which === 'top' ? Math.max(a, b) : Math.min(a, b);
+  }
+
+  cloudPos(xExpr, aExpr, bExpr, mode) {
+    const bar = this.currentBar;
+    const x = this.resolveSeriesValue(xExpr, bar);
+    const a = this.resolveSeriesValue(aExpr, bar);
+    const b = this.resolveSeriesValue(bExpr, bar);
+    if (isNaN(x) || isNaN(a) || isNaN(b)) return false;
+    const top = Math.max(a, b), bot = Math.min(a, b);
+    if (mode === 'above') return x > top;
+    if (mode === 'below') return x < bot;
+    return x >= bot && x <= top;
+  }
+
+  // ============================================================
   // STATE (LATCHED) CROSS — crossed_up(a, b) / crossed_down(a, b)
   //
   // EDGE vs STATE — the two semantics a strategy may need:
@@ -137896,6 +137976,44 @@ class StrategyRunner {
       return true;
     }
 
+    // V431 — CLOUD kernels: exact scalar cloudEdge/cloudPos semantics,
+    // one pass over materialized arg series (the same _nsArgArray path
+    // the cross kernel takes — Lab candidates hit this per bar otherwise).
+    if (name === 'cloud_top' || name === 'cloud_bot') {
+      const a0 = args && args[0], b0 = args && args[1];
+      if (!a0 || !b0) return false;
+      let A = this._nsArgArray(a0);
+      let B = this._nsArgArray(b0);
+      if (!A) { A = new Array(n); for (let i = 0; i < n; i++) A[i] = this._nsArgFallback(a0, i); }
+      if (!B) { B = new Array(n); for (let i = 0; i < n; i++) B[i] = this._nsArgFallback(b0, i); }
+      const wantTop = name === 'cloud_top';
+      for (let i = 0; i < n; i++) {
+        const a = A[i], b = B[i];
+        if (a !== a || b !== b) { out[i] = NaN; continue; }
+        out[i] = wantTop ? (a > b ? a : b) : (a > b ? b : a);
+      }
+      return true;
+    }
+    if (name === 'in_cloud' || name === 'above_cloud' || name === 'below_cloud') {
+      const x0 = args && args[0], a0 = args && args[1], b0 = args && args[2];
+      if (!x0 || !a0 || !b0) return false;
+      let X = this._nsArgArray(x0);
+      let A = this._nsArgArray(a0);
+      let B = this._nsArgArray(b0);
+      if (!X) { X = new Array(n); for (let i = 0; i < n; i++) X[i] = this._nsArgFallback(x0, i); }
+      if (!A) { A = new Array(n); for (let i = 0; i < n; i++) A[i] = this._nsArgFallback(a0, i); }
+      if (!B) { B = new Array(n); for (let i = 0; i < n; i++) B[i] = this._nsArgFallback(b0, i); }
+      for (let i = 0; i < n; i++) {
+        const x = X[i], a = A[i], b = B[i];
+        if (x !== x || a !== a || b !== b) { out[i] = false; continue; }
+        const top = a > b ? a : b, bot = a > b ? b : a;
+        out[i] = name === 'above_cloud' ? (x > top)
+          : name === 'below_cloud' ? (x < bot)
+          : (x >= bot && x <= top);
+      }
+      return true;
+    }
+
     // V401 — VECTORIZED DIVERGENCE (bullish_divergence / bearish_divergence).
     // The scalar dispatch is O(lookback) PER BAR (window scan) and paid it
     // on every bar of every candidate that used a divergence family — the
@@ -138646,6 +138764,24 @@ class StrategyRunner {
         break;
       case 'crossed_down':
         result = this.crossedState(args[0], args[1], 'down');
+        break;
+
+      // ---- V431: cloud — two lines form a band (order-free) ----
+
+      case 'cloud_top':
+        result = this.cloudEdge(args[0], args[1], 'top');
+        break;
+      case 'cloud_bot':
+        result = this.cloudEdge(args[0], args[1], 'bot');
+        break;
+      case 'in_cloud':
+        result = this.cloudPos(args[0], args[1], args[2], 'in');
+        break;
+      case 'above_cloud':
+        result = this.cloudPos(args[0], args[1], args[2], 'above');
+        break;
+      case 'below_cloud':
+        result = this.cloudPos(args[0], args[1], args[2], 'below');
         break;
 
       // ---- Aggregation ----
@@ -141151,11 +141287,15 @@ class StrategyRunner {
   }
 
   // ============================================================
-  // LIQUIDATION (leverage > 1 only)
-  // A long is liquidated when the bar trades down to the liquidation
-  // price entry × (1 − 1/leverage); a short when it trades UP to
-  // entry × (1 + 1/leverage). The exchange force-closes there and
-  // the wallet loses the whole margin.
+  // LIQUIDATION — isolated margin force-close.
+  // V431: SHORTS liquidate at ANY leverage. A short's margin is wiped
+  // when the price trades UP to entry × (1 + 1/lev) — at 1× that is a
+  // DOUBLING (the old `lev <= 1` immunity let a 1× short that doubled
+  // against it ride the loss past −100% of the wallet: equity hit ≤ 0
+  // and the card showed «Max DD 100%» with ZERO liquidations — exactly
+  // the reported bug). LONGS still need lev > 1: their liquidation level
+  // entry × (1 − 1/lev) is ≤ 0 at 1×, and a long's worst case is bounded
+  // by the asset going to zero, not by a margin call.
   // ============================================================
 
   checkLiquidation(candle) {
@@ -141165,10 +141305,13 @@ class StrategyRunner {
     // strategy de-levered to 1× mid-trade is immune to liquidation
     // even if a later order would open at 10×.
     const lev = pos.leverage || this.leverage;
-    if (lev <= 1 || pos.cost <= 0) return;
+    if (pos.cost <= 0) return;
 
     if (pos.side === 'short') {
-      const liqPrice = pos.avgPrice * (1 + 1 / lev);
+      // V431 — leverage-agnostic isolated-margin formula (lev > 0):
+      // loss = notional × (P/entry − 1) ≥ margin = notional / lev
+      // ⟺ P = entry × (1 + 1/lev). At 1× that is +100% from entry.
+      const liqPrice = pos.avgPrice * (1 + 1 / Math.max(lev, 0.01));
       if (candle.high >= liqPrice) {
         // V411 — first liquidation's verifiable numbers (stats.liqFirst)
         if (!this.liqFirst) {
@@ -141184,7 +141327,7 @@ class StrategyRunner {
     }
 
     const liqPrice = pos.avgPrice * (1 - 1 / lev);
-    if (liqPrice <= 0) return;
+    if (lev <= 1 || liqPrice <= 0) return;
 
     if (candle.low <= liqPrice) {
       // V411 — first liquidation's verifiable numbers (stats.liqFirst)
@@ -143251,6 +143394,36 @@ exit: c < vwls(c, len) && pos.side == "long"
 //   vwlr() bends toward the high-volume candles.
 `,
 
+  cloud: `// Price vs the Cloud — two MAs form a band (Ichimoku-style)
+// cloud_top / cloud_bot = the higher/lower of the two lines PER BAR
+// (order-free: a falling fast line above the slow one is still the top).
+// State triggers: in_cloud / above_cloud / below_cloud; edge triggers
+// compose with the cross family against the band edges.
+@param fast = 12 [5, 30, 1]
+@param slow = 36 [15, 80, 1]
+@param size = 100 [10, 100, 10]
+
+// breakout UP through the cloud ceiling → long; fall back INSIDE → exit
+entry: cross_up(c, cloud_top(ema(c, fast), ema(c, slow))) && pos.side == "flat"
+  => buy(size%) sl(4%) tp(14%)
+
+exit: in_cloud(c, ema(c, fast), ema(c, slow)) && pos.side == "long"
+  => close()
+
+// breakdown DOWN through the cloud floor → short; back INSIDE → exit
+entry: cross_down(c, cloud_bot(ema(c, fast), ema(c, slow))) && pos.side == "flat"
+  => short(size%) sl(4%) tp(14%)
+
+exit: in_cloud(c, ema(c, fast), ema(c, slow)) && pos.side == "short"
+  => close()
+
+// other bands work the same way — e.g. the Bollinger cloud:
+//   entry: cross_up(c, bb(20, 2).upper)        — through the upper band
+//   exit:  in_cloud(c, bb(20, 2).upper, bb(20, 2).lower)
+// or a Keltner cloud: cloud_top(kc(20, 2).upper, kc(20, 2).mid)
+// and line-vs-cloud triggers: above_cloud(rsi(14), c, ema(c, 20))
+`,
+
 };
 
 // ============================================================
@@ -143283,6 +143456,7 @@ const EXAMPLE_META = {
   smartDca:        { label: 'Smart DCA',        icon: '🧠', group: 'DCA' },
   donchian:        { label: 'Donchian 20/10',   icon: '📏', group: 'Breakouts' },
   squeezeBreakout: { label: 'BB Squeeze',       icon: '🗜️', group: 'Breakouts' },
+  cloud:       { label: 'Price vs Cloud',       icon: '☁️', group: 'Advanced' },
   adxTrend:        { label: 'ADX Trend',        icon: '🧭', group: 'Trend' },
   threeBar:        { label: '3-Bar Reversal',   icon: '🕯️', group: 'Patterns' },
   ternarySize:     { label: 'Dynamic Size',     icon: '⚖️', group: 'Advanced' },
@@ -146644,7 +146818,7 @@ const LAB_FILTERS = [
 const LAB_GENERIC_SIGNALS = [
   // ---- price-like: cross against the close / stack against siblings ----
   {
-    id: 'gen_vwlr_price', label: 'Price × VWLR', family: 'trend', fn: 'vwlr', generic: true, disabled: true,
+    id: 'gen_vwlr_price', label: 'Price × VWLR', family: 'trend', fn: 'vwlr', generic: true,
     params: { p: [8, 60, 2] },
     gen(p, side) {
       const up   = `cross_up(c, vwlr(c, ${p.p}))`;
@@ -146653,7 +146827,7 @@ const LAB_GENERIC_SIGNALS = [
     },
   },
   {
-    id: 'gen_vwls_price', label: 'Price × VWLS', family: 'trend', fn: 'vwls', generic: true, disabled: true,
+    id: 'gen_vwls_price', label: 'Price × VWLS', family: 'trend', fn: 'vwls', generic: true,
     params: { p: [8, 60, 2] },
     gen(p, side) {
       const up   = `cross_up(c, vwls(c, ${p.p}))`;
@@ -146662,7 +146836,7 @@ const LAB_GENERIC_SIGNALS = [
     },
   },
   {
-    id: 'gen_avwap_cross', label: 'Price × anchored VWAP', family: 'meanrev', fn: 'avwap', generic: true, disabled: true,
+    id: 'gen_avwap_cross', label: 'Price × anchored VWAP', family: 'meanrev', fn: 'avwap', generic: true,
     params: { anchor: ['w', 'm', 'y'] },
     gen(p, side) {
       const up   = `cross_up(c, avwap("${p.anchor}"))`;
@@ -146671,7 +146845,7 @@ const LAB_GENERIC_SIGNALS = [
     },
   },
   {
-    id: 'gen_ichi_cross', label: 'Tenkan × Kijun cross', family: 'trend', fn: 'ichimoku', generic: true, disabled: true,
+    id: 'gen_ichi_cross', label: 'Tenkan × Kijun cross', family: 'trend', fn: 'ichimoku', generic: true,
     params: { conv: [7, 15, 1], base: [18, 34, 2], sb: [30, 60, 4] },
     gen(p, side) {
       const i = `ichimoku(${p.conv}, ${p.base}, ${p.sb})`;
@@ -146682,7 +146856,7 @@ const LAB_GENERIC_SIGNALS = [
   },
   {
     // Alligator stack: lips over teeth over jaw — the classic alignment.
-    id: 'gen_alli_stack', label: 'Alligator stack', family: 'trend', fn: 'alligator', generic: true, disabled: true,
+    id: 'gen_alli_stack', label: 'Alligator stack', family: 'trend', fn: 'alligator', generic: true,
     params: { a: [3, 8, 1], b: [6, 12, 1], c: [10, 20, 2] },
     gen(p, side, hp) {
       const H = hp || ((k, v) => v);
@@ -146697,7 +146871,7 @@ const LAB_GENERIC_SIGNALS = [
 
   // ---- zero-centered oscillators: cross of zero / signal line ----
   {
-    id: 'gen_ppo_cross', label: 'PPO cross', family: 'momentum', fn: 'ppo', generic: true, disabled: true,
+    id: 'gen_ppo_cross', label: 'PPO cross', family: 'momentum', fn: 'ppo', generic: true,
     params: { fast: [6, 15, 1], slow: [12, 35, 1], sig: [5, 15, 1] },
     gen(p, side, hp) {
       const H = hp || ((k, v) => v);
@@ -146709,7 +146883,7 @@ const LAB_GENERIC_SIGNALS = [
     },
   },
   {
-    id: 'gen_bop_zero', label: 'BOP zero cross', family: 'momentum', fn: 'bop', generic: true, disabled: true,
+    id: 'gen_bop_zero', label: 'BOP zero cross', family: 'momentum', fn: 'bop', generic: true,
     params: { p: [2, 20, 2] },
     gen(p, side) {
       const up   = `cross_up(bop(${p.p}), 0)`;
@@ -146718,7 +146892,7 @@ const LAB_GENERIC_SIGNALS = [
     },
   },
   {
-    id: 'gen_eom_zero', label: 'EOM zero cross', family: 'volume', fn: 'eom', generic: true, disabled: true,
+    id: 'gen_eom_zero', label: 'EOM zero cross', family: 'volume', fn: 'eom', generic: true,
     params: { p: [10, 30, 2] },
     gen(p, side) {
       const up   = `cross_up(eom(${p.p}), 0)`;
@@ -146727,7 +146901,7 @@ const LAB_GENERIC_SIGNALS = [
     },
   },
   {
-    id: 'gen_fi_zero', label: 'Force Index zero cross', family: 'volume', fn: 'force_index', generic: true, disabled: true,
+    id: 'gen_fi_zero', label: 'Force Index zero cross', family: 'volume', fn: 'force_index', generic: true,
     params: { p: [5, 25, 2] },
     gen(p, side) {
       const up   = `cross_up(force_index(${p.p}), 0)`;
@@ -146736,7 +146910,7 @@ const LAB_GENERIC_SIGNALS = [
     },
   },
   {
-    id: 'gen_sqz_zero', label: 'Squeeze momentum zero', family: 'momentum', fn: 'sqzmom', generic: true, disabled: true,
+    id: 'gen_sqz_zero', label: 'Squeeze momentum zero', family: 'momentum', fn: 'sqzmom', generic: true,
     params: { p: [10, 30, 2] },
     gen(p, side) {
       const up   = `cross_up(sqzmom(${p.p}), 0)`;
@@ -146745,7 +146919,7 @@ const LAB_GENERIC_SIGNALS = [
     },
   },
   {
-    id: 'gen_kvo_cross', label: 'KVO cross', family: 'volume', fn: 'kvo', generic: true, disabled: true,
+    id: 'gen_kvo_cross', label: 'KVO cross', family: 'volume', fn: 'kvo', generic: true,
     params: { fast: [20, 40, 2], slow: [45, 70, 5], sig: [8, 16, 2] },
     gen(p, side, hp) {
       const H = hp || ((k, v) => v);
@@ -146757,7 +146931,7 @@ const LAB_GENERIC_SIGNALS = [
     },
   },
   {
-    id: 'gen_wt_cross', label: 'WaveTrend cross', family: 'momentum', fn: 'wavetrend', generic: true, disabled: true,
+    id: 'gen_wt_cross', label: 'WaveTrend cross', family: 'momentum', fn: 'wavetrend', generic: true,
     params: { chan: [8, 14, 1], avg: [18, 26, 2], sm: [3, 7, 1] },
     gen(p, side) {
       const w = `wavetrend(${p.chan}, ${p.avg}, ${p.sm})`;
@@ -146767,7 +146941,7 @@ const LAB_GENERIC_SIGNALS = [
     },
   },
   {
-    id: 'gen_wt_rev', label: 'WaveTrend reversion', family: 'meanrev', fn: 'wavetrend', generic: true, disabled: true,
+    id: 'gen_wt_rev', label: 'WaveTrend reversion', family: 'meanrev', fn: 'wavetrend', generic: true,
     params: { chan: [8, 14, 1], avg: [18, 26, 2], sm: [3, 7, 1], lo: [10, 40, 2], hi: [15, 50, 2] },
     gen(p, side, hp) {
       const H = hp || ((k, v) => v);
@@ -146779,7 +146953,7 @@ const LAB_GENERIC_SIGNALS = [
     },
   },
   {
-    id: 'gen_stochf_cross', label: 'Fast Stochastic cross', family: 'momentum', fn: 'stochf', generic: true, disabled: true,
+    id: 'gen_stochf_cross', label: 'Fast Stochastic cross', family: 'momentum', fn: 'stochf', generic: true,
     params: { k: [5, 20, 1], d: [3, 10, 1] },
     gen(p, side, hp) {
       const H = hp || ((k, v) => v);
@@ -146793,7 +146967,7 @@ const LAB_GENERIC_SIGNALS = [
 
   // ---- bounded oscillators: zone reversion ----
   {
-    id: 'gen_rp_rev', label: 'Range position reversion', family: 'meanrev', fn: 'range_pos', generic: true, disabled: true,
+    id: 'gen_rp_rev', label: 'Range position reversion', family: 'meanrev', fn: 'range_pos', generic: true,
     params: { n: [10, 40, 2], lo: [0.05, 0.3, 0.05], hi: [0.6, 0.9, 0.05] },
     gen(p, side, hp) {
       const H = hp || ((k, v) => v);
@@ -146804,7 +146978,7 @@ const LAB_GENERIC_SIGNALS = [
     },
   },
   {
-    id: 'gen_rp_break', label: 'Range position break', family: 'breakout', fn: 'range_pos', generic: true, disabled: true,
+    id: 'gen_rp_break', label: 'Range position break', family: 'breakout', fn: 'range_pos', generic: true,
     params: { n: [10, 50, 2], lo: [0.02, 0.15, 0.01], hi: [0.85, 0.98, 0.01] },
     gen(p, side, hp) {
       const H = hp || ((k, v) => v);
@@ -146817,7 +146991,7 @@ const LAB_GENERIC_SIGNALS = [
 
   // ---- positive-unbounded: threshold pass / exhaustion ----
   {
-    id: 'gen_atrp_burst', label: 'ATR% burst', family: 'breakout', fn: 'atr_pct', generic: true, disabled: true,
+    id: 'gen_atrp_burst', label: 'ATR% burst', family: 'breakout', fn: 'atr_pct', generic: true,
     params: { p: [10, 30, 2], v: [1.5, 8, 0.5], v2: [0.4, 4, 0.2] },
     gen(p, side) {
       return side === 'long'
@@ -146828,7 +147002,7 @@ const LAB_GENERIC_SIGNALS = [
   {
     // Mass index exhaustion: MI crosses back down through the 26.5 zone
     // — the classic reversal-likely signal (Donald Dorsey).
-    id: 'gen_mass_rev', label: 'Mass index exhaustion', family: 'meanrev', fn: 'mass_index', generic: true, disabled: true,
+    id: 'gen_mass_rev', label: 'Mass index exhaustion', family: 'meanrev', fn: 'mass_index', generic: true,
     params: { p: [8, 20, 1], v: [25.5, 27.5, 0.5] },
     gen(p, side) {
       const up   = `cross_down(mass_index(${p.p}), ${p.v})`;
@@ -146839,7 +147013,7 @@ const LAB_GENERIC_SIGNALS = [
 
   // ---- cumulative volume indices: slope gates ----
   {
-    id: 'gen_nvi_slope', label: 'NVI slope', family: 'volume', fn: 'nvi', generic: true, disabled: true,
+    id: 'gen_nvi_slope', label: 'NVI slope', family: 'volume', fn: 'nvi', generic: true,
     params: { n: [4, 20, 1] },
     gen(p, side) {
       return side === 'long'
@@ -146848,7 +147022,7 @@ const LAB_GENERIC_SIGNALS = [
     },
   },
   {
-    id: 'gen_pvi_slope', label: 'PVI slope', family: 'volume', fn: 'pvi', generic: true, disabled: true,
+    id: 'gen_pvi_slope', label: 'PVI slope', family: 'volume', fn: 'pvi', generic: true,
     params: { n: [4, 20, 1] },
     gen(p, side) {
       return side === 'long'
@@ -146859,29 +147033,29 @@ const LAB_GENERIC_SIGNALS = [
 ];
 
 const LAB_GENERIC_FILTERS = [
-  { id: 'gen_vwlr_side', label: 'VWLR side', family: 'trend', fn: 'vwlr', generic: true, disabled: true,
+  { id: 'gen_vwlr_side', label: 'VWLR side', family: 'trend', fn: 'vwlr', generic: true,
     params: { p: [8, 60, 2] },
     cond(p, side) {
       return side === 'long' ? `c > vwlr(c, ${p.p})` : `c < vwlr(c, ${p.p})`;
     } },
-  { id: 'gen_vwls_side', label: 'VWLS side', family: 'trend', fn: 'vwls', generic: true, disabled: true,
+  { id: 'gen_vwls_side', label: 'VWLS side', family: 'trend', fn: 'vwls', generic: true,
     params: { p: [8, 60, 2] },
     cond(p, side) {
       return side === 'long' ? `c > vwls(c, ${p.p})` : `c < vwls(c, ${p.p})`;
     } },
-  { id: 'gen_avwap_side', label: 'Anchored VWAP side', family: 'meanrev', fn: 'avwap', generic: true, disabled: true,
+  { id: 'gen_avwap_side', label: 'Anchored VWAP side', family: 'meanrev', fn: 'avwap', generic: true,
     params: { anchor: ['w', 'm', 'y'] },
     cond(p, side) {
       return side === 'long' ? `c > avwap("${p.anchor}")` : `c < avwap("${p.anchor}")`;
     } },
-  { id: 'gen_ichi_side', label: 'Kijun side', family: 'trend', fn: 'ichimoku', generic: true, disabled: true,
+  { id: 'gen_ichi_side', label: 'Kijun side', family: 'trend', fn: 'ichimoku', generic: true,
     params: { conv: [7, 15, 1], base: [18, 34, 2], sb: [30, 60, 4] },
     cond(p, side) {
       return side === 'long'
         ? `c > ichimoku(${p.conv}, ${p.base}, ${p.sb}).kijun`
         : `c < ichimoku(${p.conv}, ${p.base}, ${p.sb}).kijun`;
     } },
-  { id: 'gen_alli_side', label: 'Alligator side', family: 'trend', fn: 'alligator', generic: true, disabled: true,
+  { id: 'gen_alli_side', label: 'Alligator side', family: 'trend', fn: 'alligator', generic: true,
     params: { a: [3, 8, 1], b: [6, 12, 1], c: [10, 20, 2] },
     cond(p, side, hp) {
       const H = hp || ((k, v) => v);
@@ -146890,7 +147064,7 @@ const LAB_GENERIC_FILTERS = [
       const g = `alligator(${p.a}, ${b}, ${c})`;
       return side === 'long' ? `${g}.lips > ${g}.jaw` : `${g}.lips < ${g}.jaw`;
     } },
-  { id: 'gen_ppo_side', label: 'PPO hist side', family: 'momentum', fn: 'ppo', generic: true, disabled: true,
+  { id: 'gen_ppo_side', label: 'PPO hist side', family: 'momentum', fn: 'ppo', generic: true,
     params: { fast: [6, 15, 1], slow: [12, 35, 1], sig: [5, 15, 1] },
     cond(p, side, hp) {
       const H = hp || ((k, v) => v);
@@ -146899,21 +147073,21 @@ const LAB_GENERIC_FILTERS = [
         ? `ppo(${p.fast}, ${sl}, ${p.sig}).hist > 0`
         : `ppo(${p.fast}, ${sl}, ${p.sig}).hist < 0`;
     } },
-  { id: 'gen_bop_side', label: 'BOP pressure side', family: 'momentum', fn: 'bop', generic: true, disabled: true,
+  { id: 'gen_bop_side', label: 'BOP pressure side', family: 'momentum', fn: 'bop', generic: true,
     params: { p: [2, 20, 2], v: [0.05, 0.4, 0.05] },
     cond(p, side) {
       return side === 'long' ? `bop(${p.p}) > ${p.v}` : `bop(${p.p}) < -${p.v}`;
     } },
-  { id: 'gen_eom_side', label: 'EOM side', family: 'volume', fn: 'eom', generic: true, disabled: true,
+  { id: 'gen_eom_side', label: 'EOM side', family: 'volume', fn: 'eom', generic: true,
     params: { p: [10, 30, 2] },
     cond(_p, side) { return side === 'long' ? 'eom(14) > 0' : 'eom(14) < 0'; } },
-  { id: 'gen_fi_side', label: 'Force Index side', family: 'volume', fn: 'force_index', generic: true, disabled: true,
+  { id: 'gen_fi_side', label: 'Force Index side', family: 'volume', fn: 'force_index', generic: true,
     params: { p: [5, 25, 2] },
     cond(p, side) { return side === 'long' ? `force_index(${p.p}) > 0` : `force_index(${p.p}) < 0`; } },
-  { id: 'gen_sqz_side', label: 'Squeeze momentum side', family: 'momentum', fn: 'sqzmom', generic: true, disabled: true,
+  { id: 'gen_sqz_side', label: 'Squeeze momentum side', family: 'momentum', fn: 'sqzmom', generic: true,
     params: { p: [10, 30, 2] },
     cond(p, side) { return side === 'long' ? `sqzmom(${p.p}) > 0` : `sqzmom(${p.p}) < 0`; } },
-  { id: 'gen_kvo_side', label: 'KVO line side', family: 'volume', fn: 'kvo', generic: true, disabled: true,
+  { id: 'gen_kvo_side', label: 'KVO line side', family: 'volume', fn: 'kvo', generic: true,
     params: { fast: [20, 40, 2], slow: [45, 70, 5], sig: [8, 16, 2] },
     cond(p, side, hp) {
       const H = hp || ((k, v) => v);
@@ -146922,21 +147096,21 @@ const LAB_GENERIC_FILTERS = [
         ? `kvo(${p.fast}, ${sl}, ${p.sig}).line > 0`
         : `kvo(${p.fast}, ${sl}, ${p.sig}).line < 0`;
     } },
-  { id: 'gen_wt_side', label: 'WaveTrend side', family: 'momentum', fn: 'wavetrend', generic: true, disabled: true,
+  { id: 'gen_wt_side', label: 'WaveTrend side', family: 'momentum', fn: 'wavetrend', generic: true,
     params: { chan: [8, 14, 1], avg: [18, 26, 2], sm: [3, 7, 1] },
     cond(p, side) {
       return side === 'long'
         ? `wavetrend(${p.chan}, ${p.avg}, ${p.sm}).wt1 > 0`
         : `wavetrend(${p.chan}, ${p.avg}, ${p.sm}).wt1 < 0`;
     } },
-  { id: 'gen_stochf_side', label: 'Fast Stochastic side', family: 'momentum', fn: 'stochf', generic: true, disabled: true,
+  { id: 'gen_stochf_side', label: 'Fast Stochastic side', family: 'momentum', fn: 'stochf', generic: true,
     params: { k: [5, 20, 1], v: [40, 60, 5] },
     cond(p, side) {
       return side === 'long'
         ? `stochf(${p.k}, 3).k > ${p.v}`
         : `stochf(${p.k}, 3).k < ${100 - p.v}`;
     } },
-  { id: 'gen_rp_side', label: 'Range position side', family: 'momentum', fn: 'range_pos', generic: true, disabled: true,
+  { id: 'gen_rp_side', label: 'Range position side', family: 'momentum', fn: 'range_pos', generic: true,
     params: { n: [10, 40, 2], v: [0.5, 0.8, 0.05] },
     cond(p, side) {
       const vm = Math.round((1 - p.v) * 100) / 100;
@@ -146944,35 +147118,314 @@ const LAB_GENERIC_FILTERS = [
         ? `range_pos(${p.n}) > ${p.v}`
         : `range_pos(${p.n}) < ${vm}`;
     } },
-  { id: 'gen_atrp_hot', label: 'ATR% hot', family: 'volatility', fn: 'atr_pct', generic: true, disabled: true,
+  { id: 'gen_atrp_hot', label: 'ATR% hot', family: 'volatility', fn: 'atr_pct', generic: true,
     params: { p: [10, 30, 2], v: [1.5, 8, 0.5] },
     cond(p) { return `atr_pct(${p.p}) > ${p.v}`; } },
-  { id: 'gen_atrp_cold', label: 'ATR% cold', family: 'volatility', fn: 'atr_pct', generic: true, disabled: true,
+  { id: 'gen_atrp_cold', label: 'ATR% cold', family: 'volatility', fn: 'atr_pct', generic: true,
     params: { p: [10, 30, 2], v: [0.3, 2, 0.1] },
     cond(p) { return `atr_pct(${p.p}) < ${p.v}`; } },
-  { id: 'gen_mass_high', label: 'Mass index high', family: 'volatility', fn: 'mass_index', generic: true, disabled: true,
+  { id: 'gen_mass_high', label: 'Mass index high', family: 'volatility', fn: 'mass_index', generic: true,
     params: { p: [8, 20, 1], v: [26, 30, 0.5] },
     cond(p) { return `mass_index(${p.p}) > ${p.v}`; } },
-  { id: 'gen_nvi_up', label: 'NVI rising', family: 'volume', fn: 'nvi', generic: true, disabled: true,
+  { id: 'gen_nvi_up', label: 'NVI rising', family: 'volume', fn: 'nvi', generic: true,
     params: { n: [4, 20, 1] },
     cond(p) { return `rising(nvi(), ${p.n})`; } },
-  { id: 'gen_pvi_up', label: 'PVI rising', family: 'volume', fn: 'pvi', generic: true, disabled: true,
+  { id: 'gen_pvi_up', label: 'PVI rising', family: 'volume', fn: 'pvi', generic: true,
     params: { n: [4, 20, 1] },
     cond(p) { return `rising(pvi(), ${p.n})`; } },
-  { id: 'gen_corr_pos', label: 'Volume correlation up', family: 'stats', fn: 'correlation', generic: true, disabled: true,
+  { id: 'gen_corr_pos', label: 'Volume correlation up', family: 'stats', fn: 'correlation', generic: true,
     params: { p: [10, 40, 2], v: [0, 0.6, 0.1] },
     cond(p) { return `correlation(c, v, ${p.p}) > ${p.v}`; } },
-  { id: 'gen_corr_neg', label: 'Volume correlation low', family: 'stats', fn: 'correlation', generic: true, disabled: true,
+  { id: 'gen_corr_neg', label: 'Volume correlation low', family: 'stats', fn: 'correlation', generic: true,
     params: { p: [10, 40, 2], v: [-0.8, 0, 0.1] },
     cond(p) { return `correlation(c, v, ${p.p}) < ${p.v}`; } },
 ];
 
+
+// ============================================================
+// V431 — COVERAGE BATCH. Generated adapters for every popular family
+// the hand-written catalog could not emit. Both cross semantics get
+// real coverage (the user's example: cross_up vs crossed_up — the
+// state family previously had only 3 hand-written templates):
+//   price × {wma,hma,dema,tema,t3,alma,zlema,kama} edge + latched state;
+//   oscillator level crosses (cci/willr/mfi/fisher/tsi/stc/stoch_rsi/
+//   rvi/vi/dpo/cmf/mom/zscore) on each scale's natural mid;
+//   cumulative flow direction (obv/ad) + volume spike (rvol);
+//   regime gates (hurst/entropy/squeeze/chop) and channel breaks
+//   (kc/aroon); 14 candle patterns (bull/bear pairs + context-neutral);
+//   structure (breakout/breakdown/higher_high/lower_low/zig turns/
+//   divergences with a lookback param);
+//   the CLOUD family (twin-EMA / Bollinger / Keltner bands: cross the
+//   cloud_top/cloud_bot edges, in_cloud/above_cloud/below_cloud states);
+//   and three filter templates (change/pct_change/count).
+// Every adapter uses plain string concatenation (no nested template
+// literals) and the catalog's gen/cond shapes, so spec sampling, MTF
+// constraints, dedup and the board pipeline treat them like any other
+// template.
+// ============================================================
+const LAB_V431_SIGNALS = [];
+const LAB_V431_FILTERS = [];
+(function () {
+  const pushS = (o) => LAB_V431_SIGNALS.push(Object.assign({ generic: true }, o));
+  const pushF = (o) => LAB_V431_FILTERS.push(Object.assign({ generic: true }, o));
+  const mir = (up, dn, side) => (side === 'long' ? { entry: up, exit: dn } : { entry: dn, exit: up });
+
+  // ---- price × MA: edge cross + latched state ----
+  for (const spec of [
+    ['wma',   'wma(c, ',   [5, 60, 5]],
+    ['hma',   'hma(c, ',   [10, 60, 5]],
+    ['dema',  'dema(c, ',  [10, 60, 5]],
+    ['tema',  'tema(c, ',  [10, 60, 5]],
+    ['t3',    't3(c, ',    [10, 60, 5]],
+    ['alma',  'alma(c, ',  [10, 60, 5]],
+    ['zlema', 'zlema(c, ', [10, 60, 5]],
+    ['kama',  'kama(c, ',  [10, 60, 5]],
+  ]) {
+    const fn = spec[0], head = spec[1], rng = spec[2];
+    const line = (p) => head + p + ')';
+    pushS({ id: 'g41_' + fn + '_px', label: 'Price × ' + fn.toUpperCase(), family: 'trend', fn: fn,
+      params: { p: rng },
+      gen(p, side) {
+        return mir('cross_up(c, ' + line(p.p) + ')', 'cross_down(c, ' + line(p.p) + ')', side);
+      } });
+    pushS({ id: 'g41_' + fn + '_st', label: fn.toUpperCase() + ' state', family: 'trend', fn: fn,
+      params: { p: rng },
+      gen(p, side) {
+        return mir('crossed_up(c, ' + line(p.p) + ')', 'crossed_down(c, ' + line(p.p) + ')', side);
+      } });
+  }
+
+  // ---- oscillators: level cross on each scale's natural mid ----
+  for (const spec of [
+    ['cci',       'cci(',              '',  ')', 0,   { p: [10, 40, 5] },  'momentum'],
+    ['willr',     'willr(',            '',  ')', -50, { p: [10, 28, 2] },  'momentum'],
+    ['mfi',       'mfi(',              '',  ')', 50,  { p: [10, 30, 5] },  'volume'],
+    ['fisher',    'fisher(',           '',  ').fisher', 0, { p: [5, 15, 5] }, 'momentum'],
+    ['tsi',       'tsi(25, 13)',       '',  '',  0,   {},                  'momentum'],
+    ['stc',       'stc(',              '',  ')', 50,  { p: [10, 40, 10] }, 'momentum'],
+    ['stoch_rsi', 'stoch_rsi(',        '',  ').k', 50, { p: [14, 14, 1] }, 'momentum'],
+    ['rvi',       'rvi(',              '',  ').rvi', 0, { p: [10, 10, 1] }, 'momentum'],
+    ['vi',        'vi(',               '',  ').plus', 1, { p: [14, 14, 1] }, 'trend'],
+    ['dpo',       'dpo(',              '',  ')', 0,   { p: [14, 56, 7] },  'trend'],
+    ['cmf',       'cmf(',              '',  ')', 0,   { p: [10, 30, 5] },  'volume'],
+    ['mom',       'mom(',              '',  ')', 0,   { p: [10, 30, 5] },  'momentum'],
+    ['zscore',    'zscore(c, ',        '',  ')', 0,   { p: [10, 40, 5] },  'meanrev'],
+  ]) {
+    const fn = spec[0], head = spec[1], tail = spec[3], mid = spec[4], rng = spec[5], fam = spec[6];
+    const line = (p) => head + (rng.p ? p.p : '') + tail;
+    pushS({ id: 'g41_' + fn + '_lvl', label: fn.toUpperCase() + ' level cross', family: fam, fn: fn,
+      params: Object.assign({}, rng),
+      gen(p, side) {
+        return mir('cross_up(' + line(p) + ', ' + mid + ')', 'cross_down(' + line(p) + ', ' + mid + ')', side);
+      } });
+  }
+
+  // ---- cumulative flows: direction states + volume spike ----
+  pushS({ id: 'g41_obv_dir', label: 'OBV direction', family: 'volume', fn: 'obv',
+    params: { p: [3, 12, 1] },
+    gen(p, side) { return mir('rising(obv(), ' + p.p + ')', 'falling(obv(), ' + p.p + ')', side); } });
+  pushS({ id: 'g41_ad_dir', label: 'A/D direction', family: 'volume', fn: 'ad',
+    params: { p: [3, 12, 1] },
+    gen(p, side) { return mir('rising(ad(), ' + p.p + ')', 'falling(ad(), ' + p.p + ')', side); } });
+  pushS({ id: 'g41_rvol_spike', label: 'Volume spike push', family: 'volume', fn: 'rvol',
+    params: { p: [20, 20, 1], k: [1.5, 2.5, 0.25] },
+    gen(p, side) {
+      return side === 'long'
+        ? { entry: 'rvol(' + p.p + ') > ' + p.k + ' && is_green()', exit: 'is_red() && rvol(' + p.p + ') > ' + p.k }
+        : { entry: 'rvol(' + p.p + ') > ' + p.k + ' && is_red()', exit: 'is_green() && rvol(' + p.p + ') > ' + p.k };
+    } });
+
+  // ---- regime gates ----
+  pushS({ id: 'g41_hurst_on', label: 'Hurst regime turns trending', family: 'trend', fn: 'hurst',
+    params: { p: [20, 100, 10] },
+    gen(p, side) { return mir('cross_up(hurst(' + p.p + '), 0.55)', 'cross_down(hurst(' + p.p + '), 0.5)', side); } });
+  pushS({ id: 'g41_entropy_order', label: 'Entropy order return', family: 'trend', fn: 'entropy',
+    params: { p: [15, 60, 5] },
+    gen(p, side) {
+      return side === 'long'
+        ? { entry: 'cross_down(entropy(' + p.p + '), 3.2) && c > ema(c, 20)', exit: 'cross_up(entropy(' + p.p + '), 3.8)' }
+        : { entry: 'cross_down(entropy(' + p.p + '), 3.2) && c < ema(c, 20)', exit: 'cross_up(entropy(' + p.p + '), 3.8)' };
+    } });
+  pushS({ id: 'g41_squeeze_fire', label: 'Squeeze fires', family: 'volatility', fn: 'squeeze',
+    params: { p: [14, 28, 7] },
+    gen(p, side) {
+      return side === 'long'
+        ? { entry: 'cross_down(squeeze(), 0.5) && sqzmom(' + p.p + ') > 0', exit: 'sqzmom(' + p.p + ') < 0' }
+        : { entry: 'cross_down(squeeze(), 0.5) && sqzmom(' + p.p + ') < 0', exit: 'sqzmom(' + p.p + ') > 0' };
+    } });
+  pushS({ id: 'g41_chop_release', label: 'Chop releases into trend', family: 'volatility', fn: 'chop',
+    params: { p: [10, 30, 5] },
+    gen(p, side) {
+      return side === 'long'
+        ? { entry: 'cross_down(chop(' + p.p + '), 38) && c > ema(c, 20)', exit: 'cross_up(chop(' + p.p + '), 55)' }
+        : { entry: 'cross_down(chop(' + p.p + '), 38) && c < ema(c, 20)', exit: 'cross_up(chop(' + p.p + '), 55)' };
+    } });
+
+  // ---- channel breaks: Keltner + Aroon ----
+  pushS({ id: 'g41_kc_break', label: 'Keltner channel break', family: 'breakout', fn: 'kc',
+    params: { p: [14, 40, 6], m: [1.5, 2.5, 0.5] },
+    gen(p, side) {
+      const k = 'kc(' + p.p + ', ' + p.m + ')';
+      return side === 'long'
+        ? { entry: 'cross_up(c, ' + k + '.upper)', exit: 'cross_down(c, ' + k + '.mid)' }
+        : { entry: 'cross_down(c, ' + k + '.lower)', exit: 'cross_up(c, ' + k + '.mid)' };
+    } });
+  pushS({ id: 'g41_aroon_cross', label: 'Aroon up/down cross', family: 'trend', fn: 'aroon',
+    params: { p: [14, 40, 6] },
+    gen(p, side) {
+      const a = 'aroon(' + p.p + ')';
+      return mir('cross_up(' + a + '.up, ' + a + '.down)', 'cross_down(' + a + '.up, ' + a + '.down)', side);
+    } });
+
+  // ---- candle patterns: bull/bear pairs + context-neutral shapes ----
+  for (const pair of [
+    ['is_morning_star', 'is_evening_star', 'Star reversal'],
+    ['is_piercing', 'is_dark_cloud', 'Piercing / dark cloud'],
+    ['is_bullish_harami', 'is_bearish_harami', 'Harami'],
+    ['is_three_white_soldiers', 'is_three_black_crows', 'Soldiers / crows'],
+    ['is_tweezer_bottom', 'is_tweezer_top', 'Tweezer'],
+    ['gap_up', 'gap_down', 'Gap'],
+  ]) {
+    const bull = pair[0], bear = pair[1], label = pair[2];
+    pushS({ id: 'g41_' + bull, label: label + ' (bull)', family: 'structure', fn: bull, params: {},
+      gen(_p, side) {
+        return side === 'long' ? { entry: bull + '()', exit: bear + '()' } : { entry: bear + '()', exit: bull + '()' };
+      } });
+    pushS({ id: 'g41_' + bear, label: label + ' (bear)', family: 'structure', fn: bear, params: {},
+      gen(_p, side) {
+        return side === 'long' ? { entry: bull + '()', exit: bear + '()' } : { entry: bear + '()', exit: bull + '()' };
+      } });
+  }
+  for (const spec of [
+    ['is_doji', 'Doji with trend'], ['is_marubozu', 'Marubozu with trend'],
+    ['is_inside_bar', 'Inside bar'], ['is_outside_bar', 'Outside bar'],
+  ]) {
+    pushS({ id: 'g41_' + spec[0] + '_ctx', label: spec[1], family: 'structure', fn: spec[0], params: { p: [20, 60, 10] },
+      gen(p, side) {
+        return side === 'long'
+          ? { entry: spec[0] + '() && c > ema(c, ' + p.p + ')', exit: 'c < ema(c, ' + p.p + ')' }
+          : { entry: spec[0] + '() && c < ema(c, ' + p.p + ')', exit: 'c > ema(c, ' + p.p + ')' };
+      } });
+  }
+
+  // ---- structure + zigzag turns + divergences (lookback variant) ----
+  pushS({ id: 'g41_breakout', label: 'N-bar breakout', family: 'breakout', fn: 'breakout',
+    params: { n: [10, 60, 5] },
+    gen(p, side) { return mir('breakout(' + p.n + ')', 'breakdown(' + p.n + ')', side); } });
+  pushS({ id: 'g41_breakdown', label: 'N-bar breakdown', family: 'breakout', fn: 'breakdown',
+    params: { n: [10, 60, 5] },
+    gen(p, side) { return mir('breakout(' + p.n + ')', 'breakdown(' + p.n + ')', side); } });
+  pushS({ id: 'g41_hh_ll', label: 'Higher-high trend', family: 'structure', fn: 'higher_high', params: {},
+    gen(_p, side) {
+      return side === 'long'
+        ? { entry: 'higher_high() && c > ema(c, 20)', exit: 'lower_low()' }
+        : { entry: 'lower_low() && c < ema(c, 20)', exit: 'higher_high()' };
+    } });
+  pushS({ id: 'g41_ll_hh', label: 'Lower-low trend', family: 'structure', fn: 'lower_low', params: {},
+    gen(_p, side) {
+      return side === 'long'
+        ? { entry: 'higher_high() && c > ema(c, 20)', exit: 'lower_low()' }
+        : { entry: 'lower_low() && c < ema(c, 20)', exit: 'higher_high()' };
+    } });
+  pushS({ id: 'g41_zig_turn', label: 'Zigzag swing turn', family: 'structure', fn: 'zig_dir',
+    params: { dev: [1, 4, 0.5] },
+    gen(p, side) { return mir('cross_up(zig_dir(' + p.dev + '), 0)', 'cross_down(zig_dir(' + p.dev + '), 0)', side); } });
+  pushS({ id: 'g41_zigpct_turn', label: 'Zigzag % swing turn', family: 'structure', fn: 'zig_pct',
+    params: { dev: [1, 6, 0.5] },
+    gen(p, side) { return mir('cross_up(zig_pct(' + p.dev + '), 0)', 'cross_down(zig_pct(' + p.dev + '), 0)', side); } });
+  pushS({ id: 'g41_div_rsi_bull', label: 'RSI divergence (lookback)', family: 'structure', fn: 'bullish_divergence',
+    params: { p: [20, 60, 10] },
+    gen(p, side) {
+      return mir('bullish_divergence(rsi(14), ' + p.p + ')', 'bearish_divergence(rsi(14), ' + p.p + ')', side);
+    } });
+  pushS({ id: 'g41_div_rsi_bear', label: 'RSI divergence (lookback)', family: 'structure', fn: 'bearish_divergence',
+    params: { p: [20, 60, 10] },
+    gen(p, side) {
+      return mir('bullish_divergence(rsi(14), ' + p.p + ')', 'bearish_divergence(rsi(14), ' + p.p + ')', side);
+    } });
+
+  // ---- V431 CLOUD family: two lines form a band ----
+  pushS({ id: 'g41_cloud_ema', label: 'Price × twin-EMA cloud', family: 'trend', fn: 'in_cloud',
+    params: { f: [5, 21, 2], s: [21, 80, 5] },
+    gen(p, side) {
+      const S = Math.max(p.s, p.f + 5);
+      return side === 'long'
+        ? { entry: 'cross_up(c, cloud_top(ema(c, ' + p.f + '), ema(c, ' + S + ')))', exit: 'in_cloud(c, ema(c, ' + p.f + '), ema(c, ' + S + '))' }
+        : { entry: 'cross_down(c, cloud_bot(ema(c, ' + p.f + '), ema(c, ' + S + ')))', exit: 'in_cloud(c, ema(c, ' + p.f + '), ema(c, ' + S + '))' };
+    } });
+  pushS({ id: 'g41_cloud_bb', label: 'Price × Bollinger cloud', family: 'meanrev', fn: 'above_cloud',
+    params: { p: [15, 40, 5], m: [1.5, 2.5, 0.5] },
+    gen(p, side) {
+      const b = 'bb(' + p.p + ', ' + p.m + ')';
+      return side === 'long'
+        ? { entry: 'cross_up(c, ' + b + '.upper)', exit: 'in_cloud(c, ' + b + '.upper, ' + b + '.lower)' }
+        : { entry: 'cross_down(c, ' + b + '.lower)', exit: 'in_cloud(c, ' + b + '.upper, ' + b + '.lower)' };
+    } });
+  pushS({ id: 'g41_cloud_above', label: 'Above-cloud trend state', family: 'trend', fn: 'above_cloud',
+    params: { f: [5, 21, 2], s: [21, 80, 5] },
+    gen(p, side) {
+      const S = Math.max(p.s, p.f + 5);
+      const cl = 'ema(c, ' + p.f + '), ema(c, ' + S + ')';
+      return side === 'long'
+        ? { entry: 'above_cloud(c, ' + cl + ') && crossed_up(c, cloud_top(' + cl + '))', exit: 'in_cloud(c, ' + cl + ')' }
+        : { entry: 'below_cloud(c, ' + cl + ') && crossed_down(c, cloud_bot(' + cl + '))', exit: 'in_cloud(c, ' + cl + ')' };
+    } });
+  pushS({ id: 'g41_cloud_below', label: 'Below-cloud trend state', family: 'trend', fn: 'below_cloud',
+    params: { f: [5, 21, 2], s: [21, 80, 5] },
+    gen(p, side) {
+      const S = Math.max(p.s, p.f + 5);
+      const cl = 'ema(c, ' + p.f + '), ema(c, ' + S + ')';
+      return side === 'long'
+        ? { entry: 'above_cloud(c, ' + cl + ') && crossed_up(c, cloud_top(' + cl + '))', exit: 'in_cloud(c, ' + cl + ')' }
+        : { entry: 'below_cloud(c, ' + cl + ') && crossed_down(c, cloud_bot(' + cl + '))', exit: 'in_cloud(c, ' + cl + ')' };
+    } });
+  pushS({ id: 'g41_cloud_kc', label: 'Price × Keltner cloud', family: 'trend', fn: 'below_cloud',
+    params: { p: [14, 40, 6], m: [1.5, 2.5, 0.5] },
+    gen(p, side) {
+      const k = 'kc(' + p.p + ', ' + p.m + ')';
+      return side === 'long'
+        ? { entry: 'cross_up(c, ' + k + '.upper)', exit: 'in_cloud(c, ' + k + '.upper, ' + k + '.lower)' }
+        : { entry: 'cross_down(c, ' + k + '.lower)', exit: 'in_cloud(c, ' + k + '.upper, ' + k + '.lower)' };
+    } });
+
+  // ---- a few missing FILTER templates (the && partners) ----
+  pushF({ id: 'g41f_change_dir', label: 'N-bar momentum side', family: 'momentum', fn: 'change',
+    params: { n: [5, 30, 5] },
+    cond(p, side) { return side === 'long' ? 'change(c, ' + p.n + ') > 0' : 'change(c, ' + p.n + ') < 0'; } });
+  pushF({ id: 'g41f_pctchg', label: 'N-bar % move side', family: 'momentum', fn: 'pct_change',
+    params: { n: [5, 30, 5] },
+    cond(p, side) { return side === 'long' ? 'pct_change(c, ' + p.n + ') > 0' : 'pct_change(c, ' + p.n + ') < 0'; } });
+  pushF({ id: 'g41f_upcount', label: 'N of last M bars same color', family: 'stats', fn: 'count',
+    params: { n: [10, 30, 5], k: [4, 8, 1] },
+    cond(p, side) {
+      return side === 'long'
+        ? 'count(is_green(), ' + p.n + ') >= ' + p.k
+        : 'count(is_red(), ' + p.n + ') >= ' + p.k;
+    } });
+  pushF({ id: 'g41f_between', label: 'Line inside a range', family: 'stats', fn: 'between',
+    params: { lo: [20, 45, 5], hi: [55, 80, 5] },
+    cond(p) {
+      const lo = Math.min(p.lo, p.hi - 5), hi = Math.max(p.hi, lo + 5);
+      return 'between(rsi(14), ' + lo + ', ' + hi + ')';
+    } });
+  pushF({ id: 'g41f_near_line', label: 'Near a key line', family: 'stats', fn: 'near',
+    params: { p: [20, 60, 10], pct: [0.5, 2, 0.5] },
+    cond(p) { return 'near(c, ema(c, ' + p.p + '), ' + p.pct + ')'; } });
+  pushF({ id: 'g41f_fresh_event', label: 'Fresh pattern event', family: 'stats', fn: 'bars_since',
+    params: { n: [1, 8, 1] },
+    cond(p) { return 'bars_since(is_engulfing_bull()) <= ' + p.n + ' || bars_since(is_engulfing_bear()) <= ' + p.n; } });
+})();
+
 // The generic adapters join the catalogs ONCE at module load: specs,
 // dedup, crossovers and the board pipeline treat them like any other
-// template; their `disabled: true` keeps them out of every pool until
-// a forced run activates them.
-LAB_SIGNALS.push(...LAB_GENERIC_SIGNALS);
-LAB_FILTERS.push(...LAB_GENERIC_FILTERS);
+// template. V431: generic adapters are ENABLED BY DEFAULT (no disabled
+// flag anywhere) — the audit against KNOWN_FUNCTION_NAMES showed the
+// catalog could not emit ~80 known fns; the user's brief: «проверь
+// инвент — все ли возможности используются». "Use fns" still narrows
+// the pool on top of this full surface when the user asks.
+LAB_SIGNALS.push(...LAB_GENERIC_SIGNALS, ...LAB_V431_SIGNALS);
+LAB_FILTERS.push(...LAB_GENERIC_FILTERS, ...LAB_V431_FILTERS);
+
 
 // ---- FORCE-FNS helpers (module level) ----
 
@@ -148910,11 +149363,51 @@ class StrategyLab {
       // strategies that call at least one of these DSL functions/
       // indicators. Normalized identifiers, deduped, capped — the empty
       // list means "no constraint, the whole catalog is free".
+      // V431 — TOLERANT MATCHING: the user types human names («rolling
+      // median», «Bollinger Bands», «stdev») — spaces/dashes collapse to
+      // underscores and common synonyms map onto the registry names
+      // instead of dying as «unknown». The engine's median() IS the
+      // rolling median; avg/stdev/max/min are the rolling window stats.
       onlyFns:      (() => {
+        const ALIAS = {
+          'rolling_median': 'median', 'rollingmedian': 'median', 'med': 'median',
+          'rolling_mean': 'avg', 'rolling_avg': 'avg', 'rolling_average': 'avg',
+          'moving_average': 'sma', 'simple_moving_average': 'sma',
+          'rolling_std': 'stdev', 'rolling_stddev': 'stdev', 'rolling_deviation': 'stdev',
+          'std': 'stdev', 'stddev': 'stdev', 'standard_deviation': 'stdev',
+          'rolling_max': 'max', 'rolling_min': 'min',
+          'bollinger': 'bb', 'bollinger_bands': 'bb', 'bbands': 'bb',
+          'keltner': 'kc', 'keltner_channels': 'kc', 'keltner_channel': 'kc',
+          'true_range': 'tr', 'average_true_range': 'atr',
+          'stochastic': 'stoch', 'stochrsi': 'stoch_rsi', 'stochastic_rsi': 'stoch_rsi',
+          'emv': 'eom', 'ease_of_movement': 'eom',
+          'accumulation_distribution': 'ad', 'accum_dist': 'ad', 'adl': 'ad', 'accumulation': 'ad',
+          'on_balance_volume': 'obv', 'relative_volume': 'rvol',
+          'choppiness': 'chop', 'choppiness_index': 'chop',
+          'kaufman_efficiency': 'er', 'efficiency_ratio': 'er',
+          'anchored_vwap': 'avwap', 'vwap_anchored': 'avwap',
+          'super_trend': 'supertrend',
+          'awesome_oscillator': 'ao',
+          'volume_weighted_ma': 'vwma', 'volume_weighted_moving_average': 'vwma',
+          'linear_regression': 'linreg', 'lin_reg': 'linreg', 'least_squares': 'linreg',
+          'exponential_moving_average': 'ema',
+          'weighted_moving_average': 'wma',
+          'hull_moving_average': 'hma',
+          'money_flow': 'mfi', 'money_flow_index': 'mfi',
+          'rate_of_change': 'roc',
+          'divergence': 'bullish_divergence',
+          'cloud': 'in_cloud',
+        };
+        const norm = (s) => String(s || '').trim().toLowerCase()
+          .replace(/[\s\-.]+/g, '_')
+          .replace(/_+/g, '_')
+          .replace(/^_+|_+$/g, '');
         const raw = Array.isArray(options.onlyFns) ? options.onlyFns : [];
         const out = [];
         for (const n of raw) {
-          const s = String(n || '').trim().toLowerCase();
+          let s = norm(n);
+          if (!s) continue;
+          if (ALIAS[s]) s = ALIAS[s];
           if (/^[a-z_][a-z0-9_]*$/.test(s) && !out.includes(s)) out.push(s);
           if (out.length >= 16) break;
         }
@@ -149562,7 +150055,7 @@ class StrategyLab {
     // previous run's forced state must be undone before anything reads
     // the pools (the empty-list early-return comes after the reset).
     const resetDisabled = (item) => {
-      if (item.generic) return true;
+      if (item.generic) return false;   // V431 — generics stay in the pool by default
       return item._mtfState !== undefined ? item._mtfState : false;
     };
     for (const item of [...LAB_SIGNALS, ...LAB_FILTERS]) {
@@ -151652,6 +152145,37 @@ class StrategyLab {
   progress(force = false) {
     if (!this.options.onProgress) return;
     const now = Date.now();
+    // V431 — LIVE FULL-PERIOD SWEEP: the user reads the live board pills
+    // as the strategy's stats, but a fresh row only carried the SEARCH-
+    // WINDOW numbers (train/test slice of the capped data) — the honest
+    // full-history stats appeared only after Stop («показывает статистику
+    // на полном рэндже только когда остановлю инвент»). The push-path
+    // refresh already covers the top-3 rows; this sweep extends it to
+    // EVERY row: one budgeted _fullStatsOnData backtest per ≥500ms tick
+    // (hidden tabs pay one per ~2.5s post — the search keeps its CPU
+    // there), the next-highest row without full stats each time. The
+    // board is capped at ~13 rows, so the whole live board becomes
+    // full-period honest within seconds of a row appearing, mid-run.
+    if (!this._fullSweepAt || now - this._fullSweepAt >= 500) {
+      let tgt = null;
+      for (const e of this.leaderboard) {
+        if (e && e.code && !e.full && !e.seedRow && !e.reference) { tgt = e; break; }
+      }
+      if (tgt) {
+        this._fullSweepAt = now;
+        tgt.full = this._fullStatsOnData(tgt.code, this.fullData);
+        if (tgt.full && this.coins.length > 1) {
+          const per = {};
+          for (const coin of this.coins) {
+            per[coin.name] = (coin.name === this.primary.name)
+              ? tgt.full
+              : (this._fullStatsOnData(tgt.code, coin.fullData) || null);
+          }
+          tgt.fullPerCoin = per;
+        }
+        if (tgt.full) { this._boardDirty = true; this._boardRev++; }
+      }
+    }
     // Throttle: 150ms keeps the live UI smooth (the UI itself throttles
     // DOM writes to 80ms, so 40ms posts were half-wasted clones); in a
     // HIDDEN tab the paint is skipped entirely and every post costs
@@ -152226,6 +152750,11 @@ class StrategyLab {
           perCoin,
         };
         entry.rescored = true;
+        // V431 - the rescored stats ARE the full-period stats: publish
+        // them as entry.full as well, so the board UI (which prefers
+        // e.full) shows the same numbers the PnL column and a chart
+        // re-run show, with the honest full-scope mark.
+        entry.full = entry.stats;
         // U11b — combine the per-coin tail splits into one entry-level
         // metric: weighted-average PnL per segment (the same combination
         // the PnL column uses), summed trades, primary-coin win rates.
@@ -155188,22 +155717,32 @@ window.__dslTabsV376 = (function () {
         }
         return h + '</select>';
     }
-    function pills(stats) {
+    function pills(stats, scope) {
         if (!stats) return '';
+        // V431 — scope: 'full' = whole loaded history (no train/test split,
+        // what the final board and the chart re-run show); 'search' = the
+        // search-window slice — honest «≈» prefix + tooltip so a live row
+        // never masquerades as the full-range result.
+        const scopeTxt = scope === 'search'
+            ? 'search-window stats (train/test slice of the capped data) — the full-period stats arrive within seconds, mid-run'
+            : 'full-period stats over the whole loaded history (same as a chart re-run)';
         const cls = (v) => (v > 0.0001 ? ' pos' : (v < -0.0001 ? ' neg' : ''));
         const f = (v, d) => (isFinite(v) ? (Math.round(v * Math.pow(10, d)) / Math.pow(10, d)) : 0);
         // V410/V411 — a -100% PnL card must explain itself: liquidations
         // (the isolated margin wiped when price touches entry×(1∓1/lev))
         // are the #1 cause of a sudden -100%. V411 adds the leverage the
-        // positions ACTUALLY carried, so the pill is verifiable.
+        // positions ACTUALLY carried, so the pill is verifiable. V431:
+        // 1x positions now count too (short-only - see checkLiquidation).
         const liq = (stats.liquidations | 0);
         const maxLev = (stats.maxPositionLeverage || 1);
-        const needDrop = maxLev > 1 ? (100 / maxLev) : null;
-        return '<span class="ind-dsl-pill' + cls(stats.totalPnl) + '">PnL ' + f(stats.totalPnl, 1) + '%</span>' +
-            '<span class="ind-dsl-pill">WR ' + f(stats.winRate, 0) + '%</span>' +
+        // V431 - 1x too: a SHORT at 1x liquidates at +100% from entry
+        // (isolated margin wiped); a 1x LONG cannot be liquidated at all.
+        const needDrop = maxLev > 0 ? (100 / maxLev) : null;
+        return '<span class="ind-dsl-pill' + cls(stats.totalPnl) + '" title="' + scopeTxt + '">' + (scope === 'search' ? 'PnL ≈' : 'PnL ') + f(stats.totalPnl, 1) + '%</span>' +
+            '<span class="ind-dsl-pill" title="' + scopeTxt + '">WR ' + f(stats.winRate, 0) + '%</span>' +
             '<span class="ind-dsl-pill neg">DD ' + f(stats.maxDrawdown, 1) + '%</span>' +
             '<span class="ind-dsl-pill">' + (stats.totalTrades | 0) + ' tr</span>' +
-            (liq > 0 ? '<span class="ind-dsl-pill" style="color:#f0883e" title="' + liq + ' liquidation(s): price touched entry×(1−1/lev) (long) / entry×(1+1/lev) (short) — the whole isolated margin was force-closed there. Positions actually carried up to ' + f(maxLev, 1) + '× effective leverage (a liq needs a ' + (needDrop != null ? f(needDrop, 1) : '?') + '% adverse move from entry).">⚠ LIQ ' + liq + '</span>' : '');
+            (liq > 0 ? '<span class="ind-dsl-pill" style="color:#f0883e" title="' + liq + ' liquidation(s): price touched entry×(1−1/lev) (long) / entry×(1+1/lev) (short) — the whole isolated margin was force-closed there. Positions actually carried up to ' + f(maxLev, 1) + '× effective leverage (a liq needs a ' + (needDrop != null ? f(needDrop, 1) : '?') + '% adverse move from entry' + (maxLev <= 1 ? ' - at 1× only a SHORT can be liquidated' : '') + ').">⚠ LIQ ' + liq + '</span>' : '');
     }
     function barRow(label, normalized, level, hint) {
         const pctW = Math.max(2, Math.min(100, Math.round((normalized || 0) * 100)));
@@ -156432,10 +156971,13 @@ window.__dslTabsV376 = (function () {
             // <details> (keyed by code hash — the board re-sorts) and the
             // scroll position are carried across the rebuild.
             const _statSig = (e) => {
-                const st = e.stats || (e.full && e.full.stats) || null;
+                // V431 — the stats SOURCE is part of the signature: when the
+                // engine's live sweep attaches full-period stats mid-run, the
+                // board repaints (before this, e.full landing changed nothing).
+                const st = e.full || e.stats || null;
                 if (!st) return '-';
                 const r = (v) => (isFinite(v) ? Math.round(v * 100) / 100 : 0);
-                return r(st.totalPnl) + '/' + r(st.winRate) + '/' + r(st.maxDrawdown) + '/' + (st.totalTrades | 0);
+                return (e.full ? 'F' : 'S') + r(st.totalPnl) + '/' + r(st.winRate) + '/' + r(st.maxDrawdown) + '/' + (st.totalTrades | 0);
             };
             const _codeKey = (code) => {
                 let h = 5381;
@@ -156487,7 +157029,12 @@ window.__dslTabsV376 = (function () {
                 (RT.symbol ? ' · ' + escH(RT.symbol) + ' ' + escH(String(RT.tf || '')) : '') +
                 (live ? ' (search still running)' : '') + '</div>';
             rows.slice(0, 24).forEach((e, i) => {
-                const st = e.stats || (e.full && e.full.stats) || null;
+                // V431 — FULL-PERIOD stats first: the live sweep attaches
+                // e.full (whole loaded history, no train/test split) within
+                // seconds; before that the row shows the search-window
+                // numbers, honestly marked with «≈» and a tooltip.
+                const st = e.full || e.stats || null;
+                const stScope = (e.full || e.rescored) ? 'full' : 'search';
                 const ck = _codeKey(e.code);
                 // V393: TWO-ROW card — line 1 = rank · fitness · strategy name
                 // (full row width now), line 2 = stat pills + action buttons.
@@ -156502,7 +157049,7 @@ window.__dslTabsV376 = (function () {
                         '<span class="ind-dsl-lab-desc" title="' + escH(e.desc || 'strategy') + '">' + escH(e.desc || 'strategy') + '</span>' +
                     '</div>' +
                     '<div class="ind-dsl-lab-actions">' +
-                        pills(st) +
+                        pills(st, stScope) +
                         '<span class="ind-dsl-pill" title="complexity: ' + _cpx(e.code) + ' conjuncts (&amp;&amp; / || / clamp) across entry/exit rules — the «Max complexity» cap in settings discards candidates above it">ⓒ ' + _cpx(e.code) + '</span>' +
                         '<span class="ind-dsl-lab-btns">' +
                             '<button class="ind-dsl-btn tiny primary" data-load="' + i + '" title="Apply: transfer this code into the MAIN Strategy Lab editor, switch to it and run it — the search keeps running">→ Editor</button>' +
@@ -158808,6 +159355,7 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
     let _bgRefreshT = null;
     let _bgSig = '';
     let _bgSleepShow = false;   // V429: the 💤 section under the Active list
+    let _bgMenuOutsideV431 = null;   // V431: outside-click closer for the saved-strategy picker
     function _bw() { return (typeof window !== 'undefined') ? window.__dslBgWatchV428 : null; }
     function _bgAgo(ts) {
         if (!ts) return '—';
@@ -158849,16 +159397,16 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
         const st = r.st || {};
         const modeTxt = r.mode === 'look' ? ('lookback ' + (r.lookback | 0 || 1) + ' bars') : 'current bar';
         const id = escH(r.id);
-        // col 1 — signal side dot
+        // col 1 — signal side dot (c-* classes: V431 phone-width stacking)
         let h = '<div class="ind-dsl-bgrow' + (r.enabled ? '' : ' off') + (st.err ? ' err' : '') + '" data-bgrow="' + id + '">';
-        h += '<span class="ind-dsl-bg-sig ' + (a.long ? 'long' : (a.short ? 'short' : 'none')) + '" title="' + (a.long || a.short ? 'a signal is live inside the watcher window' : 'no live signal in the window') + '">' + (a.long ? '▲' : (a.short ? '▼' : (r.enabled ? '·' : '⏸'))) + '</span>';
+        h += '<span class="ind-dsl-bg-sig c-sig ' + (a.long ? 'long' : (a.short ? 'short' : 'none')) + '" title="' + (a.long || a.short ? 'a signal is live inside the watcher window' : 'no live signal in the window') + '">' + (a.long ? '▲' : (a.short ? '▼' : (r.enabled ? '·' : '⏸'))) + '</span>';
         // col 2 — strategy: name + scope chip
-        h += '<div class="ind-dsl-bgcell">' +
+        h += '<div class="ind-dsl-bgcell c-name">' +
             '<span class="ind-dsl-bgrow-name" title="' + escH(r.name) + '">' + escH(r.name) + '</span>' +
             '<span class="ind-dsl-bgsym" title="scope — the watcher lives only while the chart matches it (ticker and/or TF)">' + escH(bw.scopeTxt ? bw.scopeTxt(r) : (r.sym + ' · ' + r.tf)) + '</span>' +
             '</div>';
         // col 3 — latest signal: side · time · BARS AGO (+ rule below)
-        h += '<div class="ind-dsl-bgcell">';
+        h += '<div class="ind-dsl-bgcell c-body">';
         if (st.err) {
             h += '<span class="ind-dsl-bgsigline dim" title="' + escH(st.err) + '">⚠ ' + escH(String(st.err).slice(0, 60)) + '</span>';
         } else if (a.long || a.short) {
@@ -158877,14 +159425,14 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
         if (!st.err && ruleTxt) h += '<span class="ind-dsl-bg-rule" title="' + escH(ruleTxt) + '">⟨' + escH(ruleTxt) + '⟩</span>';
         h += '</div>';
         // col 4 — leverage seed
-        h += '<span class="ind-dsl-bgsym" title="leverage seed — a leverage(N) line in the code overrides it (same as the editor)">×' + escH(r.lev || 1) + '</span>';
+        h += '<span class="ind-dsl-bgsym c-lev" title="leverage seed — a leverage(N) line in the code overrides it (same as the editor)">×' + escH(r.lev || 1) + '</span>';
         // col 5 — state: watching mode + freshness / error
-        h += '<div class="ind-dsl-bgcell">' +
+        h += '<div class="ind-dsl-bgcell c-state">' +
             '<span class="ind-dsl-bg-state">' + (r.enabled ? '<span class="ok">▶ watching</span>' : '<span class="warn">⏸ off</span>') + ' · ' + escH(modeTxt) + '</span>' +
             (st.err ? '' : (st.checkedAt ? '<span class="ind-dsl-bg-state ind-dsl-bg-age">checked ' + _bgAgo(st.checkedAt) + (st.nBars ? ' · ' + st.nBars + ' bars' : '') + '</span>' : '<span class="ind-dsl-bg-state">not evaluated yet</span>')) +
             '</div>';
         // col 6 — actions
-        h += '<div class="ind-dsl-bg-btns">' +
+        h += '<div class="ind-dsl-bg-btns c-btns">' +
             '<button class="ind-dsl-btn tiny primary" data-bg-edit="' + id + '" title="Open this strategy in the Editor tab (normal visible mode — marks, backtest, PnL)">→ Editor</button>' +
             '<button class="ind-dsl-btn tiny" data-bg-toggle="' + id + '" title="' + (r.enabled ? 'Stop watching (the strategy stays saved, no signals are checked)' : 'Resume watching') + '">' + (r.enabled ? '⏸' : '▶') + '</button>' +
             '<button class="ind-dsl-btn tiny" data-bg-del="' + id + '" title="Remove from the watch list">🗑</button>' +
@@ -158899,18 +159447,18 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
         const scopeS = (bw && bw.scopeTxt) ? bw.scopeTxt(r) : (r.sym + ' · ' + r.tf);
         const id = escH(r.id);
         let h = '<div class="ind-dsl-bgrow sleeping" data-bgrow="' + id + '">';
-        h += '<span class="ind-dsl-bg-sig none">💤</span>';
-        h += '<div class="ind-dsl-bgcell">' +
+        h += '<span class="ind-dsl-bg-sig none c-sig">💤</span>';
+        h += '<div class="ind-dsl-bgcell c-name">' +
             '<span class="ind-dsl-bgrow-name" title="' + escH(r.name) + '">' + escH(r.name) + '</span>' +
             '<span class="ind-dsl-bgsym">' + escH(scopeS) + '</span>' +
             '</div>';
-        h += '<div class="ind-dsl-bgcell">' +
+        h += '<div class="ind-dsl-bgcell c-body">' +
             '<span class="ind-dsl-bgsigline dim">💤 asleep — no signals off its scope</span>' +
             '<span class="ind-dsl-bg-state">wakes when the chart is on ' + escH(scopeS) + (bind ? (' (this chart: ' + escH(bind.sym) + ' ' + escH(bind.tf) + ')') : '') + '</span>' +
             '</div>';
-        h += '<span class="ind-dsl-bgsym" title="leverage seed — a leverage(N) line in the code overrides it">×' + escH(r.lev || 1) + '</span>';
-        h += '<div class="ind-dsl-bgcell"><span class="ind-dsl-bg-state">' + (r.enabled ? '💤 sleeping' : '<span class="warn">⏸ off</span>') + '</span></div>';
-        h += '<div class="ind-dsl-bg-btns">' +
+        h += '<span class="ind-dsl-bgsym c-lev" title="leverage seed — a leverage(N) line in the code overrides it">×' + escH(r.lev || 1) + '</span>';
+        h += '<div class="ind-dsl-bgcell c-state"><span class="ind-dsl-bg-state">' + (r.enabled ? '💤 sleeping' : '<span class="warn">⏸ off</span>') + '</span></div>';
+        h += '<div class="ind-dsl-bg-btns c-btns">' +
             '<button class="ind-dsl-btn tiny primary" data-bg-edit="' + id + '" title="Open this strategy in the Editor tab (normal visible mode — marks, backtest, PnL)">→ Editor</button>' +
             '<button class="ind-dsl-btn tiny" data-bg-toggle="' + id + '" title="' + (r.enabled ? 'Stop watching' : 'Resume watching') + '">' + (r.enabled ? '⏸' : '▶') + '</button>' +
             '<button class="ind-dsl-btn tiny" data-bg-del="' + id + '" title="Remove from the watch list">🗑</button>' +
@@ -158948,7 +159496,11 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
             (cts.long > 0 || cts.short > 0 ? '▲' + cts.long + ' ▼' + cts.short : 'no signals now') +
             (bind ? ' · this chart: ' + escH(bind.sym) + ' ' + escH(bind.tf) : ' · chart not ready') +
             ') — the on-chart badge (bottom-left) counts only the signals inside a watcher&#39;s window</span>' +
-            '<button class="ind-dsl-btn tiny primary" id="dsl-bg-add" title="Watch the CURRENT editor strategy — scope prefilled from the chart / from the saved strategy">＋ Watch editor strategy</button>' +
+            '<span class="ind-dsl-bgaddwrap" style="position:relative;display:inline-flex;gap:5px;align-items:center">' +
+                '<button class="ind-dsl-btn tiny primary" id="dsl-bg-add" title="Watch the CURRENT editor strategy — scope prefilled from the chart / from the saved strategy">＋ Watch editor strategy</button>' +
+                '<button class="ind-dsl-btn tiny" id="dsl-bg-addsaved" title="V431 — pick a SAVED strategy from a popup menu (the same UX as the editor\u0027s 📚 examples): no name typing, the scope prefills from what the strategy was saved for">📚 Saved…</button>' +
+                '<div class="ind-dsl-exmenu" id="dsl-bg-savedmenu" style="display:none;top:calc(100% + 4px);right:0;left:auto;z-index:40;"></div>' +
+            '</span>' +
             '</div>';
         if (!recs.length) {
             h += '<div class="ind-dsl-hint ind-dsl-bghint-empty">No background strategies yet.<br><br>' +
@@ -158979,6 +159531,31 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
         page.innerHTML = h;
         const addBtn = page.querySelector('#dsl-bg-add');
         if (addBtn) addBtn.onclick = () => { try { _openAddBgDialog(); } catch (e) { toast('dialog failed: ' + ((e && e.message) || e)); } };
+        // V431 — SAVED-STRATEGY PICKER: «когда активируем стратегию, то ее
+        // по имени надо вбивать, что тупо — почему не всплывающее меню, как
+        // в эдиторе». The popup reuses the editor's examples-menu styles:
+        // a search box + every saved strategy (name + coin/tf chips); a
+        // click opens the watch dialog with the code, the name and the
+        // scope prefilled — zero typing.
+        const savedBtn = page.querySelector('#dsl-bg-addsaved');
+        const savedMenu = page.querySelector('#dsl-bg-savedmenu');
+        const _closeSavedMenu = () => { if (savedMenu) savedMenu.style.display = 'none'; };
+        if (savedBtn && savedMenu) {
+            savedBtn.onclick = () => {
+                if (savedMenu.style.display !== 'none') { _closeSavedMenu(); return; }
+                _renderSavedWatchMenu('');
+                savedMenu.style.display = '';
+            };
+            savedMenu.addEventListener('mousedown', (ev) => { ev.stopPropagation(); });
+            savedBtn.addEventListener('mousedown', (ev) => { ev.stopPropagation(); });
+        }
+        if (!_bgMenuOutsideV431) {
+            _bgMenuOutsideV431 = (ev) => {
+                const m = q('#dsl-bg-savedmenu');
+                if (m && m.style.display !== 'none' && !ev.target.closest('.ind-dsl-bgaddwrap')) m.style.display = 'none';
+            };
+            document.addEventListener('mousedown', _bgMenuOutsideV431, true);
+        }
         page.querySelectorAll('[data-bg-edit]').forEach((b) => {
             b.onclick = () => {
                 const r = recs.find((x) => x.id === b.getAttribute('data-bg-edit'));
@@ -159017,6 +159594,46 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
         if (!bw) return;
         if (!_bgUnsub) _bgUnsub = bw.subscribe(_scheduleBgRefresh);
         if (!_bgAgeT) _bgAgeT = setInterval(() => { if (curTab === 'active') _scheduleBgRefresh(); }, 5000);
+    }
+    // V431 — the popup menu listing SAVED strategies for activation. The
+    // exact UX of the editor's 📚 examples menu (search + rows + chips).
+    // Shows ALL saved strategies (no scope filtering — a watcher bound to
+    // another ticker/TF simply sleeps until the chart matches it, which
+    // the dialog honestly previews).
+    function _renderSavedWatchMenu(filter) {
+        const menu = q('#dsl-bg-savedmenu');
+        if (!menu) return;
+        const f = String(filter || '').trim().toLowerCase();
+        const match = (s) => !f || String(s || '').toLowerCase().includes(f);
+        let rows = '';
+        const cl = customList();
+        let shown = 0;
+        cl.forEach((c) => {
+            if (!c || !(match(c.name) || match(c.code))) return;
+            shown++;
+            const scope = (c.coin ? String(c.coin).toUpperCase() : 'any sym') + ' · ' + (c.tf ? String(c.tf).toLowerCase() : 'any tf');
+            rows += '<div class="ind-dsl-exitem" data-saved-code="' + escH(String(c.name || '')) + '" title="' + escH('watch this saved strategy — scope: ' + scope) + '">' +
+                '<span class="ind-dsl-exname">' + escH(c.name || 'strategy') + '</span>' +
+                (c.coin ? '<span class="ind-dsl-excoin" title="saved only for ' + escH(String(c.coin).toUpperCase()) + '">' + escH(String(c.coin).toUpperCase()) + '</span>' : '') +
+                (c.tf ? '<span class="ind-dsl-extf" title="saved only for the ' + escH(c.tf) + ' timeframe">' + escH(c.tf) + '</span>' : '') +
+                '</div>';
+        });
+        if (!shown) rows = '<div class="ind-dsl-exgroup">' + (cl.length ? 'no saved strategy matches' : 'no saved strategies yet — save one from the Editor (💾)') + '</div>';
+        menu.innerHTML = '<input type="text" class="ind-dsl-exsearch" id="dsl-bg-savedsearch" placeholder="search…" value="' + escH(filter || '') + '" />' + rows;
+        const search = menu.querySelector('#dsl-bg-savedsearch');
+        if (search) {
+            search.oninput = () => _renderSavedWatchMenu(search.value);
+            if (filter) { search.focus(); search.selectionStart = search.selectionEnd = search.value.length; }
+            search.onkeydown = (e) => { if (e.key === 'Escape') { menu.style.display = 'none'; e.stopPropagation(); } };
+        }
+        menu.querySelectorAll('.ind-dsl-exitem').forEach((el) => {
+            el.addEventListener('click', () => {
+                const nm = el.getAttribute('data-saved-code');
+                const c = cl.find((x) => x && String(x.name || '') === nm);
+                menu.style.display = 'none';
+                if (c) _openAddBgDialog({ code: c.code, name: c.name, coin: c.coin, tf: c.tf });
+            });
+        });
     }
     // V429: the add dialog — scope (sym AND/OR tf) + leverage from the CODE.
     // «Почему я могу выбрать левередж в добавлении активного? Леверидж зарыт
@@ -159066,11 +159683,17 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
         try { if (/volTarget|vol_target/i.test(code) || /\.\s*leverage\s*\(/.test(code)) out.dyn = true; } catch (_) {}
         return out;
     }
-    function _openAddBgDialog() {
+    function _openAddBgDialog(preset) {
         const bw = _bw();
         if (!bw) { toast('background-watch module is not loaded'); return; }
-        const code = codeEl.value;
-        if (!code || !code.trim()) { toast('the editor is empty — put a strategy in first'); return; }
+        // V431 — preset = a strategy picked from the 📚 Saved menu: the code
+        // comes from the SAVED entry, not from the editor (the editor may
+        // hold something else or be empty). The saved name/scope prefill
+        // below works for both paths — with a preset the exact-code match
+        // finds the same entry and applies its coin/tf.
+        const presetCode = (preset && typeof preset.code === 'string' && preset.code.trim()) ? preset.code : null;
+        const code = presetCode || codeEl.value;
+        if (!code || !code.trim()) { toast('the editor is empty — put a strategy in first (or pick one from 📚 Saved…)'); return; }
         if (typeof _closeNameDlg === 'function') { try { _closeNameDlg(); } catch (_) {} }
         const prev = backdrop.querySelector('.ind-dsl-namedlg');
         if (prev) prev.remove();
@@ -159080,6 +159703,7 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
         let name = '';
         try { const m = code.match(/^\s*\/\/\s*(.+)$/m); if (m) name = m[1].trim(); } catch (_) {}
         name = (name || 'watch ' + new Date().toISOString().slice(5, 16).replace('T', ' ')).slice(0, 60);
+        if (preset && preset.name) name = String(preset.name).trim().slice(0, 60) || name;
         // V429: exact code match against the saved strategies — a strategy
         // saved «only for a ticker and/or tf» prefills ITS scope here, so the
         // watcher is bound to the same context the strategy was saved for.
