@@ -1,4 +1,8 @@
 <!DOCTYPE html>
+<!-- V432 (юзер: «Каждая стратегия каждые 500мс считается в списке? Зачем? Они же не меняются, и данные не меняются. И еще, после этой обновы теперь инвент после перезагрузки страницы не возобновляется»):
+① LIVE SWEEP БОЛЬШЕ НЕ ЖЖЁТ CPU ВПУСТУЮ (v431④ пересмотрен): корень «каждые 500мс считается» — sweep в progress() выбирал строку БЕЗ full, и если её _fullStatsOnData падал (parse/run-ошибка на полных данных), full не выставлялся — СЛЕДУЮЩИЙ тик выбирал ТО ЖЕ САМОЕ строку снова: бесконечный пересчёт полной истории каждые 500мс со статами, которые никогда не придут; push/top-refresh (1.2s) гонял те же повторы. Фикс: fullTried — ОДНА попытка на строку за ран (провал → строка честно остаётся с «PnL ≈» поисковых чисел), ни один путь больше не ретраит провалившиеся full-статы. Плюс sweep выполняется ТОЛЬКО когда борду кто-то видит: новый флаг __dslLabModalOpenV432 (true на рендере модалки, false в _cleanup) + ui_hidden-бродкасты при открытии/закрытии Лабы → у воркеров и single-движка _uiHidden = «вкладка скрыта ИЛИ модалка закрыта»; при закрытой модалке попутно посты троттлятся до 2.5s (пилюле хватает), при повторном открытии — обратно 150ms + sweep возобновляется. Финальный rescore не тронут — он покрывает все строки в конце рана.
+② RESUME ПОСЛЕ ПЕРЕЗАГРУЗКИ — УСТОЙЧИВОСТЬ (проверено e2e: на десктопе механика v400-v431 работает — репро «реальный ран → reload → продолжение с офсетом» зелёное; чинились реалистичные пути тихого отказа): (а) SNAPSHOT-FIRST — авто-resume больше не ждёт живой график: снапшот датасета рана (ce_dsl_run_data_v1, пишется на старте рана) — это ТЕ ЖЕ свечи, на которых шёл поиск; resume стартует по снапшоту сразу (console.info с числом баров), график нужен только когда снапшота нет (≥40 свечей + symbol-match как раньше) — медленный бут графика на телефоне/разреженный символ/«1M» больше не убивают возобновление тихим give-up'ом; (б) окно авто-resume 60с → 5 МИНУТ (600×500ms), give-up теперь console.warn с подсказкой «чекпоинт на диске — ▶ Run на Invent продолжит ран» (RS остаётся выставленным: следующий ручной ▶ Run потребляет его как resume — self-heal); (в) предупреждения вместо тихих дропов: symbol-mismatch без снапшота и «кнопка рана не найдена» теперь console.warn с конкретикой; (г) single-fallback: тот же правило видимости (setUiHidden по visibilitychange+модалке, снятие листенера в finally). РЕГРЕСС: node --check всех script-блоков (единственный «фейл» блока #0 — до-существовавший false-positive регекса на HTML-комментарий, совпадает с v430/v431); e2e verify_v431.js на новом файле ALL PASS (18 чеков, 0 pageerror); engine-наборы v431 (алиасы/cloud/liq/forced-семейства/livesweep 12/12 full) — PASS; sweep-тест v432 (scripts/test_v432_sweep.py): провал full-статов на 12 тиках progress() = 1 попытка (старый код — 12), uiHidden глушит sweep (0 вызовов), возврат видимости возобновляет; e2e resume-репро: #1 синтетический running-чекпоинт → бут → ран стартует; #2 реальный ран → reload в середине → «snapshot dataset ready (1000 bars)» → продолжение agg 3219→3473, модалка авто-закрылась, ран под пилюлей; #3 exportAllCandles насильно [] (график не отдал ни свечи) → resume стартует по снапшоту (600 bars) без ожидания графика.
+-->
 <!-- V431 (юзер: «Получившийся таблица ее влезает в ширину телефона. Еще когда активируем стратегию, то ее по имени надо вбивать, что тупо - почему не всплывающее меню, как в эдиторе... проверь инвент, все ли норм там возможности используются, впечатление, что cross_up есть, а crossed_up нет. Еще когда инвент происходит, то пишет статистику в лайв режиме только частичную... не могу вбить rolling median никак. Добавь в дсл еще облако из линий. В инвенте тоже должно быть. Еще в эдиторе некоторые стратегии показывают дропдаун 100% но нет ликвидаций»):
 ① АКТИВ-ТАБЛИЦА НА ТЕЛЕФОНЕ — СТОЯЧИЕ КАРТОЧКИ ВМЕСТО 6-КОЛОНОЧНОГО ГРИДА: десктопная сетка (20px|strategy|signal|40px|state|168px ≈ 780px минимум) в телефон (~390px) не влезала — был горизонтальный скролл (V430), юзер его отклонил. @media (max-width: 720px): шапка скрывается, строка перестраивается в 4 строки (sig-рельса слева | имя+×lev на первой, тело сигнала/пробуждение на всю ширину, состояние, кнопки с wrap) через c-* классы ячеек (добавлены в _bgRowHtml/_bgSleepRowHtml); e2e: rowW 353 ≤ 390, scrollWidth == clientWidth (0 скролла), шапка hidden.
 ② АКТИВАЦИЯ ИЗ ВСПЛЫВАЮЩЕГО МЕНЮ — «по имени вбивать что тупо»: в шапке Active-таба вторая кнопка «📚 Saved…» — попап в стиле примеров редактора (поиск + ВСЕ сохранённые стратегии с чипами coin/tf, без фильтра по скоупу — чужой скоуп честно спит); клик → диалог вотчера с КОДОМ/именем/скоупом из СОХРАНЁННОЙ записи (пресет в _openAddBgDialog(preset): код берётся из записи, а не из редактора; левередж резолвится из её же leverage(N)); ноль печатания.
@@ -151181,8 +151185,12 @@ class StrategyLab {
     {
       const nowMs = Date.now();
       const refresh = (tgt) => {
-        if (!tgt || tgt.full) return;
+        // V432 — fullTried: a row whose full-period backtest already FAILED
+        //   is never retried (the old code re-ran it on every push/top
+        //   refresh — stats that never arrive, CPU that never stops).
+        if (!tgt || tgt.full || tgt.fullTried) return;
         tgt.full = this._fullStatsOnData(tgt.code, this.fullData);
+        if (!tgt.full) tgt.fullTried = true;
         // U24 — PER-COIN FULL-PERIOD STATS for the live pills. The pills
         // used to show the per-coin SEARCH-WINDOW numbers (testRes.stats
         // — the last ~60% of the capped search data), so "the asset PnL
@@ -151207,14 +151215,14 @@ class StrategyLab {
       // #1 (the row everyone watches and ▶-loads) always refreshes;
       // ranks 2-3 share a 1.2s throttle so a burst of pushes cannot
       // flood the search with year-long backtests.
-      if (idx >= 0 && idx < 3 && !entry.full) {
+      if (idx >= 0 && idx < 3 && !entry.full && !entry.fullTried) {   // V432 fullTried
         if (idx === 0 || nowMs - (this._fullStatsAt || 0) > 1200) {
           this._fullStatsAt = nowMs;
           refresh(entry);
         }
       }
       const top = this.leaderboard[0];
-      if (top && !top.full && top !== entry && nowMs - (this._fullStatsAt || 0) > 1200) {
+      if (top && !top.full && !top.fullTried && top !== entry && nowMs - (this._fullStatsAt || 0) > 1200) {   // V432 fullTried
         this._fullStatsAt = nowMs;
         refresh(top);
       }
@@ -152156,14 +152164,23 @@ class StrategyLab {
     // there), the next-highest row without full stats each time. The
     // board is capped at ~13 rows, so the whole live board becomes
     // full-period honest within seconds of a row appearing, mid-run.
-    if (!this._fullSweepAt || now - this._fullSweepAt >= 500) {
+    // V432 — the sweep runs ONLY while somebody can actually see the board:
+    //   a hidden tab or a closed Lab modal means the full-period backtests
+    //   would burn worker CPU for nobody (the final rescore still covers
+    //   every row at the end). While the board is watched, each row is
+    //   computed ONCE — a row whose full-stats run FAILS is marked
+    //   fullTried and never retried (the old code re-picked the same row
+    //   EVERY 500ms tick forever — «каждая стратегия каждые 500мс считается
+    //   в списке», silent CPU drain with stats that never arrive).
+    if (!this._uiHidden && (!this._fullSweepAt || now - this._fullSweepAt >= 500)) {
       let tgt = null;
       for (const e of this.leaderboard) {
-        if (e && e.code && !e.full && !e.seedRow && !e.reference) { tgt = e; break; }
+        if (e && e.code && !e.full && !e.fullTried && !e.seedRow && !e.reference) { tgt = e; break; }
       }
       if (tgt) {
         this._fullSweepAt = now;
         tgt.full = this._fullStatsOnData(tgt.code, this.fullData);
+        if (!tgt.full) tgt.fullTried = true;   // V432 — one attempt per row, no 500ms retry storm
         if (tgt.full && this.coins.length > 1) {
           const per = {};
           for (const coin of this.coins) {
@@ -157314,6 +157331,15 @@ window.__dslTabsV376 = (function () {
             _labSetButtons(true);
             try { q('#dsl-lab-progwrap').style.display = ''; } catch (_) {}
             out.innerHTML = '<div class="ind-dsl-hint">Inventing strategies…</div>';
+            // V432 — single runs live on the MAIN thread: wire the same
+            //   visibility rule the workers get (tab hidden OR the Lab modal
+            //   closed → uiHidden), so the full-stats sweep cannot burn
+            //   main-thread CPU for nobody and the posts throttle back.
+            const _onVisS = () => {
+                try { jobLocal.setUiHidden(!!(typeof document !== 'undefined' && document.hidden) || !(window.__dslLabModalOpenV432 !== false)); } catch (_) {}
+            };
+            try { document.addEventListener('visibilitychange', _onVisS); } catch (_) {}
+            _onVisS();
             try {
                 const res = await jobLocal.run();
                 if (RT.jobSingle !== jobLocal) return;   // superseded by a new run
@@ -157339,6 +157365,7 @@ window.__dslTabsV376 = (function () {
                 if (RT.jobSingle === jobLocal) RT.jobSingle = null;
                 // V401 — run over → the tab may freeze again
                 try { window.__dslLabKeepaliveV401.release(); } catch (_) {}
+                try { document.removeEventListener('visibilitychange', _onVisS); } catch (_) {}   // V432
                 _labSetButtons(false);
             }
         }
@@ -157396,7 +157423,14 @@ window.__dslTabsV376 = (function () {
             _labSetButtons(true);
             try { q('#dsl-lab-progwrap').style.display = ''; } catch (_) {}
             out.innerHTML = '<div class="ind-dsl-hint">Inventing strategies — ' + threads + ' worker shards…</div>';
-            const onVis = () => { try { pool.broadcast({ type: 'ui_hidden', payload: { hidden: !!(document && document.hidden) } }); } catch (_) {} };
+            const onVis = () => {
+                try {
+                    // V432 — hidden for the sweep = the tab hidden OR the Lab
+                    // modal closed (the board is the only consumer of the
+                    // full-period stats; the pill needs only cheap progress).
+                    pool.broadcast({ type: 'ui_hidden', payload: { hidden: !!(document && document.hidden) || !(window.__dslLabModalOpenV432 !== false) } });
+                } catch (_) {}
+            };
             document.addEventListener('visibilitychange', onVis);
             pjob._onVis = onVis;
             const seedBase = seedToInt(cfg.seed);
@@ -158072,28 +158106,58 @@ window.addEventListener('pagehide', () => {
     };
     const tryBoot = (tries) => {
         try {
-            if (tries > 120) return;   // ~60 s — give up quietly
-            const api = (typeof window !== 'undefined') && window._chart && window._chart.api;
-            let n = 0, sym = '';
-            if (api && api.exportAllCandles) {
-                const c = api.exportAllCandles();
-                if (c && c.candles) { n = c.candles.length; sym = c.symbol || ''; }
+            // V432 — the give-up window is 5 MINUTES now (~60s before): on a
+            // phone the chart can easily take longer than a minute to carry
+            // its first candles (slow feed, big history) and the old window
+            // silently DROPPED the resume — «после обновы инвент после
+            // перезагрузки не возобновляется». When the snapshot-first path
+            // below applies, the chart is not even needed.
+            if (tries > 600) {
+                try { console.warn('[Lab] auto-resume gave up (module/chart never became ready in 5 min) — the checkpoint stays on disk; press ▶ Run on the Invent tab to continue the interrupted run'); } catch (_) {}
+                return;
             }
-            if (typeof window.__dslLabOpenFromMiniV391 !== 'function' || n < 40) {
+            if (typeof window.__dslLabOpenFromMiniV391 !== 'function') {
                 setTimeout(() => tryBoot(tries + 1), 500);
                 return;
             }
-            // symbol must match — a recovered leaderboard is meaningless on
-            // another instrument; keep the checkpoint for the banner instead.
-            if ((window.__dslLabResumeV399.symbol || '') && sym && sym !== window.__dslLabResumeV399.symbol) {
-                window.__dslLabResumeV399 = null;
-                return;
+            // V432 — SNAPSHOT-FIRST RESUME: the run's own dataset snapshot
+            // (ce_dsl_run_data_v1, written once at run start) is the exact
+            // candles the interrupted search ran on — the resume does not
+            // need the LIVE chart at all. The old code required ≥40 chart
+            // candles AND a symbol match before it would start, so a slow
+            // chart boot (or a sparse symbol) killed the resume even though
+            // the full run data was sitting in localStorage. Snapshot path
+            // starts immediately; the live chart is only consulted (≥40
+            // candles + symbol match) when NO snapshot exists.
+            let snap = null;
+            try { snap = window.__dslRunCkptV399.loadData(window.__dslLabResumeV399.symbol, window.__dslLabResumeV399.tf); } catch (_) { snap = null; }
+            if (snap) {
+                try { console.info('[Lab] auto-resume: snapshot dataset ready (' + snap.bars + ' bars · ' + (snap.symbol || '?') + ' ' + (snap.tf || '?') + ') — starting without waiting for the chart'); } catch (_) {}
+            } else {
+                const api = (typeof window !== 'undefined') && window._chart && window._chart.api;
+                let n = 0, sym = '';
+                if (api && api.exportAllCandles) {
+                    const c = api.exportAllCandles();
+                    if (c && c.candles) { n = c.candles.length; sym = c.symbol || ''; }
+                }
+                if (n < 40) {
+                    setTimeout(() => tryBoot(tries + 1), 500);
+                    return;
+                }
+                // symbol must match — a recovered leaderboard is meaningless on
+                // another instrument; keep the checkpoint for the banner instead.
+                if ((window.__dslLabResumeV399.symbol || '') && sym && sym !== window.__dslLabResumeV399.symbol) {
+                    try { console.warn('[Lab] auto-resume dropped — the chart woke up on ' + sym + ', the checkpoint belongs to ' + window.__dslLabResumeV399.symbol + ' (no dataset snapshot)'); } catch (_) {}
+                    window.__dslLabResumeV399 = null;
+                    return;
+                }
             }
             window.__dslLabOpenFromMiniV391();
             setTimeout(() => {
                 try {
                     const btn = document.querySelector('#dsl-lab-run');
                     if (btn && window.__dslLabResumeV399) btn.click();
+                    else if (!btn) { try { console.warn('[Lab] auto-resume: the run button was not found in the opened modal — press ▶ Run on the Invent tab'); } catch (_) {} }
                     // auto-close shortly after the start — the run keeps going
                     // in the background (the pill re-arms on close)
                     setTimeout(() => {
@@ -158121,6 +158185,18 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
     // after any reopen the live modal never received progress / live board /
     // leaderboard updates (frozen UI until the next full re-open).
     try { if (typeof window.__dslLabDispose === 'function') window.__dslLabDispose(); } catch (_) {}
+    // V432 — MODAL-VISIBILITY FLAG for the engine's live full-stats sweep:
+    //   the sweep now runs only while the board is actually visible (the
+    //   modal open AND the tab visible). Opening the Lab re-enables it for
+    //   a live run (a ui_hidden:false broadcast), closing hides it again —
+    //   no more full-history backtests burning worker CPU for nobody.
+    window.__dslLabModalOpenV432 = true;
+    try {
+        const J432 = (window.__dslLabRunV391 && window.__dslLabRunV391.job) || null;
+        if (J432 && J432.pool && J432.pool.broadcast) {
+            J432.pool.broadcast({ type: 'ui_hidden', payload: { hidden: !!(typeof document !== 'undefined' && document.hidden) } });
+        }
+    } catch (_) {}
     // V393: opening the Lab (any path — indicators menu, band ⚡, a click on
     // the on-chart mini pill itself) dismisses the «✓ done» / progress mini
     // pill on the main chart: «убрать его автоматом, когда открыли инвент
@@ -160728,6 +160804,16 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
     const _cleanup = () => {
         if (_disposed) return;
         _disposed = true;
+        // V432 — the Lab modal is gone: hide the live board from the engine's
+        //   full-stats sweep (a background run keeps searching, but nobody is
+        //   watching the board, so the sweep would burn CPU for nobody).
+        window.__dslLabModalOpenV432 = false;
+        try {
+            const J432 = (window.__dslLabRunV391 && window.__dslLabRunV391.job) || null;
+            if (J432 && J432.pool && J432.pool.broadcast) {
+                J432.pool.broadcast({ type: 'ui_hidden', payload: { hidden: true } });
+            }
+        } catch (_) {}
         // V385: открытый save/rename-диалог не должен пережить модалку
         // (иначе его window-level Esc-листенер протечёт и Esc будет глотаться).
         if (typeof _closeNameDlg === 'function') { try { _closeNameDlg(); } catch (_) {} }
