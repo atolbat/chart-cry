@@ -1,4 +1,13 @@
 <!DOCTYPE html>
+<!-- V435 — V6-СЛОИ ИССЛЕДОВАНИЯ В DSL/INVENT + 4 UI-ФИКСА + MaxDD-ГЕЙТ + СКОРОСТЬ INVENT (юзер: «И где? Нет файла исправленного. Недоработал ты. И еще, доп исследование, включи из него полезности тоже» — во втором окне 2-часовая сессия-3 довела стек v3 → v6 на ETH-дейли 3412 дней: пирамидинг +8%/+16% → ×1.25/×1.5; заморозка двойного VT на неделю — ОКАЗАЛОСЬ ВРОЖДЁННОЙ лабе (applyVolLeverage/applyExprLeverage пересчитывают плечо ТОЛЬКО на входе — «freeze» бесплатно); шторм = НЕ закрывать позицию, а держать с ×0.25 плеча (порог 1.4); lock ×0.25 после +40%; первый день сделки ×0.5; кап итогового плеча 3.0×; финал C3/A3/A2/B3 sh 2.14–2.19, 10/10 лет в плюс, MC p05 ≥ 1.94):
+① FIX _LEVManual — КОРЕНЬ ЛАТЕНТНОГО БАГА V434: правило-уровневое `leverage = …` (profit-lock!) звало applyLeverage → this._levManual = true → НАВСЕГДА (до конца рана) отключало volLevSpec/levExprSpec: после ПЕРВОГО срабатывания lock на VT-геноме все последующие входы открывались по застрявшему плечу (VT-рычаг мёртв). Теперь applyLeverage(value, ruleName, candle, opts) с opts.keepDynamic; executeAction для назначения `leverage = …` / `set_leverage(…)` / `leverage *= …` передаёт keepDynamic = !this._inInit — ИНИТ-строки кода сохраняют семантику V411 (числовое leverage после динамического выключает его), а правки плеча ПРАВИЛАМИ (lock/pyr/storm/day1 и юзерские rule-строки) больше не хоронят динамику: на следующем входе VT пересчитывается — ровно семантика v6-исследования (слои живут на текущей позиции, VT свежий на каждом входе).
+② НОВЫЕ V6-СЛОИ КАК ГЕНОМНЫЕ ПОЛЯ + КОДГЕН + ОПЕРАТОРЫ (паттерн V434 vote/lock/lev2): ⑴ g.pyr = {thr1, m1, thr2, m2} ПИРАМИДИНГ — @counter py, сброс на обоих входах, два одноразовых правила: pos.pnl_pct > thr1 && py == 0 => { py = 1; leverage = [min(cap,)] max(1, pos.leverage * m1) } и py == 1 => { py = 2; ×m2 } (дефолты исследования 8%/×1.25, 16%/×1.5); ⑵ g.storm = {w, t, f} ШТОРМ-ДЕРЖИТ (v6-семантика «не закрывать, а ×0.25») — @counter stm, пара правил stormIn (vol(w) > t && stm == 0 => { stm = 1; leverage = max(1, pos.leverage * f) }) / stormOut (vol(w) <= t && stm == 1 => { stm = 0; leverage = max(1, pos.leverage / f) }) — мультипликативно честно (×0.25 потом ÷0.25), а точный VT-пересчёт всё равно приходит на следующем входе; ⑶ g.fd = {f} ПЕРВЫЙ ДЕНЬ ×0.5 — @counter fd, day1 (pos.duration == 0 && fd == 0 => { fd = 1; leverage = max(1, pos.leverage * f) } — срабатывает В ТОТ ЖЕ бар, где открылась позиция: resize по той же цене = «открыли половинкой»; SAME-BAR-гард не мешает — он глушит только undo-правила) и day1out (pos.duration >= 1 => { fd = 0; leverage = max(1, pos.leverage / f) }); ⑷ g.levCap = {cap} КАП ПЛЕЧА — в genomeLevLines: vol-плечо leverage(vol(t, 30, cap)) (3-й аргумент call-формы — САМ кап движка), двойной VT — min(expr, cap), фиксированное — leverage(min(lev, cap)) константой; пирамидинг/lock умножают ВНУТРИ того же капа. ГАРДЫ: storm/fd — только где плечо потенциально >1× (движок клампит плечо к ≥1: при 1× разрез не имеет смысла), pyr — levMode != none; levMode none санитайзером обнуляет все четыре поля. Prior'ы бандита: pyr_add 1.2/pyr_del 0.8/pyr_tweak 1.5, storm_add 1.1/storm_del 0.8/storm_tweak 1.4, fd_add 1/fd_del 0.8/fd_tweak 1.2, levcap_add 0.9/levcap_del 0.7; фазовые множители breadth/explore добавлены и для НЕ ЗАРЕГИСТРИРОВАННЫХ было V434 vote/lock/lev2 (см. ④).
+③ INVENT РЕГИСТРИРУЕТ LAYER-OPS — ВТОРАЯ ПОЛОВИНА V434, КОТОРОЙ НЕ БЫЛО: case'ы vote_add/…/lev2_tweak существовали, но в searchOps бандита их НИКТО НЕ ДОБАВИЛ — все девять операторов были МЁРТВЫМ КОДОМ (руки не выбирались никогда; слои появлялись только от сидов _maybeVote 8–16% / VT2 25% / lock 15%). Теперь: vote_* — всегда; lock_*/pyr_*/storm_*/fd_*/levcap_* — при levMode != none; lev2_* — при levMode == vol. «Умное» принятие слоёв = сам механизм бандита (Thompson + UCB1 по фазово-взвешенным prior'ам с наградой за реальные train/test-улучшения) + уже стоявшие анти-оверфит гейты (min(train,test)-бленд, holdout, plateau, bootstrap) — Invent пробует слой, ДЕРЖИТ его только если слой окупился на test-окне и holdout'е, и бросает через *_del, если нет; «не в лоб» — слой добавляется ОДИН за мутацию и его параметры тунятся отдельными нотчами.
+④ MaxDD-ГЕЙТ (юзер: «В инвент добавь возможность ограничить макс просадку»): поле «Max DD %» в cfgrow (0 = без лимита) → cfg.maxDD → options.maxDD → (а) SCREEN-гейт: train-окно с dd > cap умирает ДО тест-бэктеста (экономия половины бэктестов на мусорных кандидатах — это и скорость); (б) evaluateCode: train-окно dead → ТЕСТ-ОКНО НЕ ЗАПУСКАЕТСЯ вовсе (fitness уже −∞ по min(train,test)-правилу — раньше оба бэктеста платились всегда) + dd-гейт на обеих ногах; (в) upgradeScreen: per-coin test dd > cap → монета мертва (DEAD-пенальти в combine), dead-train тоже возвращается без тест-бэктеста; (г) финальный rescore: строки с полным dd > cap выбрасываются с борда (событие в журнале рана). maxDD входит в _optsSig — кэши между рунами с разными капами не смешиваются. ТЕСТ: scripts/test_v435_layers.js (node): слои-кодген парсится/валидируется/гонится, pyr/storm/day1 правила реально меняют плечо (статы отличны от базового генома), levcap режет maxPosLev, MaxDD-гейт отбрасывает перерасадочный кандидат в screen и в evaluateCode, dead-train не платит тест, регистрация ops видна в bandit.snapshot().
+⑤ СКОРОСТЬ INVENT помимо гейтов: (а) мёртвые девять ops V434 ожили — теперь бандит реально тратит бюджет на слои, а не крутится в узком множестве (заметнее всего на больших бюджетах: searchOps вырос с 21 до ~30 рук и поиск шире по структуре при том же числе evals); (б) dead-train skip в evaluateCode/_evalCoinWindows — на ранней фазе поиска большинство мутантов не торгуют в train-окне, и каждый такой кандидат теперь дешевле в ~2 раза; (в) screen-DD-гейт при включённом MaxDD.
+⑥ UI-РАУНД (юзер: «стратегия → временные индикаторы: две одинаковые линии одного цвета», «кнопка: запустить стратегию + включить её пресет», «клик по пилюле инвента должен открывать вкладку Invent»): ⑴ ТЕМП-ПРЕСЕТ — РАЗНЫЕ ЦВЕТА ДУБЛЕЙ: buildTempLayoutFromStrategy после дедупа группирует cfg по type; у 2-го/3-го… экземпляра одного типа (двойной EMA-кросс → четыре EMA — все были в дефолтном янтарном #d29922) первому output'у (META.outputs[0], только type 'line') прописывается cfg.outputStyles[name].color из палитры-ротации (12 контрастных, без повтора внутри группы и без META-цвета) — цвета живы в настройках кирпича, сериализации и пресетах (стандартный outputStyles-механизм, никакого нового кода персистенции); ⑵ КНОПКА ▶+📐 (dsl-runlayout, между 📐 и ▶ Run): runEditorBacktest() → при успехе _publishTempLayout (теперь возвращает presetId) → PresetManager.loadById — «запустить стратегию и сразу надеть её индикаторы на график»; тосты честные (нет распознанных кирпичей / пресет-менеджер недоступен); ⑶ МИНИ-ПИЛЮЛЯ ИНВЕНТА (правый-низ графика) — клик ставит ce_dsl_tab_v1='lab' той же safe-цепочкой (как бэйдж Active-таба) ПЕРЕД __dslLabOpenFromMiniV391 → Strategy Lab открывается СРАЗУ НА INVENT-табе, а не на последнем активном.
+⑦ ПРИМЕР stackLabV6 «Ensemble Stack v6» — полный стек сессии-3 одной стратегией: консенсус n_of(2, MACD 20/30/50, VI(31), TEMA 30/67) + двойной VT c капом + шторм-ДЕРЖИТ (входы закрыты шторм-гейтом, позиция живёт с ×0.25) + пирамидинг 8/16% + lock ×0.25 после +40% + первый день ×0.5 + ATR(22)×6 страховка; комментарии несут цифры линейки v6 (C3 2.19 / A3 2.18 / A2 2.17 / B3 2.14, 10/10 лет в плюс) и правило «геномы медленные». Пример stackLab (v3/v434) не тронут.
+⑧ Версия v435 (марки-модуль debug/exports). РЕГРЕСС-ПЛАН: node --check всех script-блоков; test_v435_layers.js; smoke всех примеров; e2e-проверки UI-фita на живой странице. -->
 <!-- V434 — THE ENSEMBLE STACK в DSL и Invent (юзер: «В другом окне ии улучшал стратегии и сказал то что внизу. Есть ли у нас возможность в дсл языке нашем добавить эти улучшения? И можем ли мы включить это в инвент» — в другом окне 1-часовая исследовательская сессия собрала стек слоёв на ETH-дейли: строгий консенсус 2-из-3 по трём медленным геномам (MACD 20/30/50, VI(31), TEMA 30/67) → шторм-гейт vol80>1.5→флэт → ATR(22)×6 трейлинг-стоп → вол-таргет 1.5/vol80 cap 2–3 → шорт ×0.5 → profit-lock ×0.5 после +40% → двойной вол-таргет (вол САМОЙ стратегии); слои складывались монотонно, финал sh 1.92 / MDD −43.2%, все проверки робастности зелёные):
 ① DSL-ПРИМИТИВ n_of(k, c1, c2, …) / алиас at_least — «хотя бы k из условий истинны на этом баре» (boolean; k — первый аргумент). Голосование геномов: entry: n_of(2, macd(...).line > macd(...).signal, vi(...).plus > vi(...).minus, tema(c,30) > tema(c,67)). Кворум недостижим → false; NaN/тёпл-up руки ВОЗДЕРЖИВАЮТСЯ (считаются «нет» — участник без истории не голосует «за»); шорт-кат-бока (остаток меньше кворума). Логарифм ответа U29 (reason) работает как раньше. KNOWN_FUNCTION_NAMES + dispatch; булева арифметика и так работала (extractNumber(true)=1), n_of даёт читаемый вид и генерируется Invent'ом.
 ② DSL-ПРИМИТИВ strat_vol(n) / strategy_vol(n) — реализованная ГОДОВАЯ волатильность ЛОГ-доходностей СОБСТВЕННОГО mark-to-market эквити стратегии за последние n ЗАВЕРШЁННЫХ баров, ДЕСЯТИЧНОЕ число (0.4 = 40%/год) — та же конвенция, что vol(n): r_i = ln(eq_i / eq_{i-1}), sigma = sqrt(Σr²/cnt − mean²) (population, делитель cnt), barsPerYear = 31 536 000 000 ms / barMs; NaN до ≥5 валидных доходностей; неположительные отметки (ruin) — пара невалидна, не фабрикация. RING: Float64Array(2100) на раннер, пуш отметки В ТОМ ЖЕ месте, где equityCurve-поинт (после правил бара) → решение на баре t видит отметки 0..t−1 (strat_vol на 1 бар «позади» vol(n) ПО ПОСТРОЕНИЮ — сайзинг не может съесть собственный PnL); сброс в конструкторе и rebind (парити пула оптимизатора). ЧИСТОТА: strat_vol — RUN-STATE вызов: StrategyRunner.RUN_STATE_CALLS + NS_STATEFUL_CALLS (двойной гард) — НИКОГДА не материализуется в dense-серию и не попадает в глобальный кросс-рановый кэш серий (иначе серия строилась бы по полупустому рингу на момент сборки и переезжала бы между кандидатами; per-БАР-кэш безопасен — в течение бара ринг заморожен).
@@ -140895,12 +140904,22 @@ class StrategyRunner {
   // margin moves to/from the balance, and the liquidation price
   // follows the new leverage. Instantaneous equity is unchanged — the
   // margin is the user's own money, it just moves between buckets.
-  applyLeverage(value, ruleName = null, candle = null) {
+  // V435 — opts.keepDynamic: rule-level leverage changes (the engine's
+  // profit-lock / pyramiding / storm / first-day layers, and the user's
+  // own rule lines) must NOT kill the per-entry dynamic leverage spec.
+  // The old unconditional _levManual = true meant: after the FIRST lock
+  // fired on a vol-target genome, every later entry opened at the stuck
+  // value — the VT arm was silently dead for the rest of the run. Init-
+  // level numeric leverage keeps the V411 semantics (an explicit numeric
+  // leverage line after a dynamic one turns the dynamic off).
+  applyLeverage(value, ruleName = null, candle = null, opts = null) {
     let v = Number(value);
     if (!isFinite(v)) return false;
     v = Math.min(125, Math.max(1, v));
-    // An explicit NUMERIC leverage wins over vol-targeting from now on.
-    this._levManual = true;
+    // An explicit NUMERIC leverage wins over vol-targeting from now on —
+    // unless the caller asked to keep the dynamic spec alive (rule-level
+    // resize; the next entry re-applies vol/expression leverage anyway).
+    if (!(opts && opts.keepDynamic)) this._levManual = true;
 
     const prev = this.leverage;
     const pos  = this.position;
@@ -141896,7 +141915,11 @@ class StrategyRunner {
         this.levExprSpec = { expr: action.value };
         return;
       }
-      this.applyLeverage(apply(this.leverage), ruleName, candle);
+      this.applyLeverage(apply(this.leverage), ruleName, candle,
+        // V435 — a leverage change made by a RULE (lock/pyramid/storm/first-day
+        // layers, user rule lines) keeps the per-entry dynamic spec alive; an
+        // INIT-time numeric assignment still disables the dynamics (V411).
+        { keepDynamic: !this._inInit });
       return;
     }
 
@@ -143747,6 +143770,114 @@ exitShort: pos.side == "short" && (
 `,
 
   // ============================================================
+  // V435 — THE ENSEMBLE STACK v6 (the 2-hour session-3 refinements)
+  // ============================================================
+  stackLabV6: `// THE ENSEMBLE STACK v6 — the session-3 research refinements in DSL.
+// A 2-hour research session continued the v3 stack (the "Ensemble Stack"
+// example above) into v6. On ETH daily (3,412 days) the accepted layers
+// were: pyramiding, storm-HOLD (x0.25 instead of closing, threshold 1.4),
+// lock x0.25 (instead of x0.5), first-day x0.5 and a 3.0x leverage cap.
+// Final product line (risk handle T2 = the second vol-target):
+//   C3 (T2 0.25) Sharpe 2.19 · MDD −23.9%   A3 (0.3)  2.18 · −28.3%
+//   A2 (0.4)    Sharpe 2.17 · MDD −36.5%   B3 (0.5)  2.14 · −44.1%
+// 10 of 10 years positive (2018 +131% while buy&hold −82%), OOS 2023+
+// Sharpe 2.05, Monte-Carlo jitter 5th percentile ≥ 1.94.
+//
+// What the session ALSO proved (so you do not waste time):
+//   • VT-freeze (rebalance leverage weekly) is FREE here — the engine
+//     already recomputes vol-target leverage only at ENTRIES;
+//   • meta-labelling, funding anti-crowd, volume boosts, ETH/BTC
+//     rotation, RSI-fade satellites, parameter ensembles, Donchian-4th,
+//     scale-out all FAILED honestly (see the session journal);
+//   • the "first day" cut fires on the ENTRY BAR itself (pos.duration
+//     == 0): the resize lands at the entry price = opens half-sized.
+//
+// Layers below are self-contained — delete what you do not want.
+
+@counter lk        // profit-lock latch
+@counter py        // pyramiding latch (0 / 1 / 2 steps applied)
+@counter stm       // storm-hold latch (are we inside a storm right now)
+@counter fd        // first-day latch
+@param sizePct = 100 [10, 100, 5]
+@param stormT = 1.4 [0.9, 2.5, 0.1]
+@param lockThr = 40 [20, 60, 5]
+
+// ④ VOL-TARGET ×⑤ STRAT-VOL, CAPPED at 3x (v6: the cap costs ~nothing —
+// actual leverage maxed at 3.76x, p99 2.1x). Recomputed at EVERY entry.
+leverage = min(3, clip(1.5 / vol(80), 1, 6) * clip(0.4 / strat_vol(60), 0.5, 1.5))
+
+// ① CONSENSUS ENTRIES — 2 of 3 slow genomes agree; the storm gate blocks
+// NEW entries while vol(80) >= stormT (the open position is NOT closed —
+// storm-hold below de-levers it instead). Entries reset all latches.
+entry: n_of(2,
+        macd(20, 30, 50).line > macd(20, 30, 50).signal,
+        vi(31).plus > vi(31).minus,
+        tema(c, 30) > tema(c, 67))
+    && vol(80) < stormT && pos.side != "long"
+  => { lk = 0; py = 0; stm = 0; fd = 0; close(); buy(sizePct%) }
+
+entryShort: n_of(2,
+        macd(20, 30, 50).line < macd(20, 30, 50).signal,
+        vi(31).plus < vi(31).minus,
+        tema(c, 30) < tema(c, 67))
+    && vol(80) < stormT && pos.side != "short"
+  => { lk = 0; py = 0; stm = 0; fd = 0; close(); short(sizePct%) }
+
+// ② STORM-HOLD — while the position is alive and the storm is on, cut the
+// leverage to ×0.25 (one-shot, stm latch); when the storm passes, restore.
+// This is the v6 semantics that REPLACED "storm → go flat": Sharpe +0.06,
+// return ×1.6, tails no worse (the −19.2% day of 2020-06-02 disappears).
+stormIn: pos.side != "flat" && vol(80) >= stormT && stm == 0
+  => { stm = 1; leverage = max(1, pos.leverage * 0.25) }
+stormOut: pos.side != "flat" && vol(80) < stormT && stm == 1
+  => { stm = 0; leverage = max(1, pos.leverage / 0.25) }
+
+// ③ FIRST-DAY ×0.5 — the entry bar carries half leverage (pos.duration
+// == 0 fires on the same bar the position opened), the next bar restores.
+// Accepted for MDD: −39.3% → −36.5% at the same Sharpe (A2 profile).
+day1: pos.side != "flat" && fd == 0 && pos.duration == 0
+  => { fd = 1; leverage = max(1, pos.leverage * 0.5) }
+day1out: pos.side != "flat" && fd == 1 && pos.duration >= 1
+  => { fd = 0; leverage = max(1, pos.leverage / 0.5) }
+
+// ⑥ PYRAMIDING — +8% unrealized → ×1.25, +16% → ×1.5 (one-shot latches).
+// Plateau confirmed on 36 configs (Sharpe 1.90–1.97), works on BTC too.
+pyr1: pos.side != "flat" && pos.pnl_pct > 8 && py == 0
+  => { py = 1; leverage = min(3, max(1, pos.leverage * 1.25)) }
+pyr2: pos.side != "flat" && pos.pnl_pct > 16 && py == 1
+  => { py = 2; leverage = min(3, max(1, pos.leverage * 1.5)) }
+
+// ⑦ PROFIT-LOCK ×0.25 — after +40% unrealized the leverage drops to a
+// quarter (v6: ×0.25 dominates ×0.5 on every metric — same MDD, +19% return).
+lock: pos.side != "flat" && pos.pnl_pct > lockThr && lk == 0
+  => { lk = 1; leverage = min(3, max(1, pos.leverage * 0.25)) }
+
+// ② + ③ EXITS — consensus broke, or price tagged the ATR(22)x6 chandelier
+// trail. NOTE: the storm is NOT an exit anymore (that is storm-hold above).
+exitLong: pos.side == "long" && (
+      !n_of(2, macd(20, 30, 50).line > macd(20, 30, 50).signal,
+              vi(31).plus > vi(31).minus,
+              tema(c, 30) > tema(c, 67))
+   || c < chandelier(22, 6).long)
+  => close()
+
+exitShort: pos.side == "short" && (
+      !n_of(2, macd(20, 30, 50).line < macd(20, 30, 50).signal,
+              vi(31).plus < vi(31).minus,
+              tema(c, 30) < tema(c, 67))
+   || c > chandelier(22, 6).short)
+  => close()
+
+// Session-3 cautions:
+//   • genomes stay SLOW (fast MACD broke the ensemble in v3 already);
+//   • the storm threshold moved 1.5 → 1.4 in v6 (Monte-Carlo medians
+//     2.142 vs 2.087, IQRs disjoint) — 1.4 is the honest pick;
+//   • the pyramid thresholds are a plateau, not a knife (8%/16% chosen);
+//   • actual leverage stayed ≤ 3.76x even without the cap (VT and the
+//     layers self-compensate); the cap is insurance, ~0 cost.
+`,
+
+  // ============================================================
   // U28 — ICHIMOKU CLOUD
   // ============================================================
   ichimokuCloud: `// Ichimoku Cloud trend filter
@@ -143950,6 +144081,7 @@ const EXAMPLE_META = {
   mtfTrend:        { label: 'MTF Weekly Trend', icon: '🕰️', group: 'Trend' },
   volLev:          { label: 'Vol-Target Leverage', icon: '🎛️', group: 'Advanced' },
   stackLab:        { label: 'Ensemble Stack',     icon: '🏛️', group: 'Advanced' },
+  stackLabV6:      { label: 'Ensemble Stack v6',  icon: '🗼', group: 'Advanced' },
   shortFlip:       { label: 'Long/Short Flip',  icon: '🔁', group: 'Shorts' },
   // U28 batch
   ichimokuCloud:   { label: 'Ichimoku Cloud',   icon: '☁️', group: 'Trend' },
@@ -145840,7 +145972,8 @@ function codeComplexity(code) {
   // entry / exit prefixes with optional suffixes (entryLong:, exitShort: …)
   // U14 — `||` counts too: an OR-combo is one more degree of freedom
   // (plain non-combo code contains no `||`, so legacy codes are unaffected).
-  const ruleLine = /^(entry|exit|lock)[a-zA-Z0-9_]*:/;
+  // V435 — the layer rules (pyr/storm/day1) are degrees of freedom too.
+  const ruleLine = /^(entry|exit|lock|pyr|storm|day1)[a-zA-Z0-9_]*:/;
   for (const line of String(code || '').split('\n')) {
     const t = line.trim();
     if (ruleLine.test(t)) {
@@ -145930,6 +146063,22 @@ const LAB_OP_PRIOR = {
   lev2_add:     1.2, // upgrade the vol-target arm to the DOUBLE vol-target
   lev2_del:     0.8, // drop back to the plain vol-target leverage
   lev2_tweak:   1.5, // retune VT2 target / window / floor / ceiling
+  // V435 — V6 LAYER operators (the session-3 research refinements):
+  // pyramiding, storm-hold (×f instead of closing), first-day discount,
+  // leverage cap. Defaults come straight from the ETH-daily research
+  // (+8%/+16% → ×1.25/×1.5; vol80 > 1.4 → ×0.25; day1 ×0.5; cap 3×).
+  pyr_add:      1.2, // attach the pyramiding layer (leverage ×m at +thr%)
+  pyr_del:      0.8, // drop the pyramiding layer
+  pyr_tweak:    1.5, // retune the pyramid thresholds / multipliers
+  storm_add:    1.1, // attach the storm-hold layer (leverage ×f while vol > t)
+  storm_del:    0.8, // drop the storm-hold layer
+  storm_tweak:  1.4, // retune the storm window / threshold / factor
+  fd_add:       1.0, // attach the first-day discount (leverage ×f on day 0)
+  fd_del:       0.8, // drop the first-day discount
+  fd_tweak:     1.2, // retune the first-day factor
+  levcap_add:   0.9, // cap the total leverage (min(expr, cap) everywhere)
+  levcap_del:   0.7, // remove the leverage cap
+  levcap_tweak: 1.0, // move the cap notch
   polish_sig:    4,  // polish: fine signal param step
   polish_exit:   3,  // polish: fine exit param step
   polish_filter: 3,  // polish: fine filter param step
@@ -145974,6 +146123,31 @@ const LAB_OP_PHASE_MULT = {
     adapt_add:    1.2,
     adapt_tweak:  0.6,
     adapt_del:    0.9,
+    // V434/V435 — STACK LAYER ops in the breadth sweep: ATTACHING a layer
+    // is a structural move (like add_filter), TUNING one is a local move.
+    // vote ops were always structural; they just never made it into the
+    // bandit's arm list in V434 (dead ops — fixed in V435).
+    vote_add:     1.3,
+    vote_tweak:   0.7,
+    vote_del:     1.0,
+    lock_add:     1.2,
+    lock_tweak:   0.7,
+    lock_del:     1.0,
+    lev2_add:     1.2,
+    lev2_tweak:   0.7,
+    lev2_del:     1.0,
+    pyr_add:      1.2,
+    pyr_tweak:    0.7,
+    pyr_del:      1.0,
+    storm_add:    1.2,
+    storm_tweak:  0.7,
+    storm_del:    1.0,
+    fd_add:       1.0,
+    fd_tweak:     0.7,
+    fd_del:       1.0,
+    levcap_add:   1.0,
+    levcap_tweak: 0.7,
+    levcap_del:   1.0,
   },
   // U16 — EXPLORE (near a saved seed): the search stays in the seed's
   // region, so LOCAL moves (parameter steps, small filter edits, combo
@@ -146004,6 +146178,30 @@ const LAB_OP_PHASE_MULT = {
     adapt_add:    0.9,
     adapt_tweak:  1.5,
     adapt_del:    0.8,
+    // V434/V435 — near a saved seed the layer ops behave like the other
+    // local moves: tuning an attached layer is the point of the mode,
+    // attaching new layers is a mild structural excursion.
+    vote_add:     0.9,
+    vote_tweak:   1.4,
+    vote_del:     0.9,
+    lock_add:     0.9,
+    lock_tweak:   1.4,
+    lock_del:     0.9,
+    lev2_add:     0.9,
+    lev2_tweak:   1.4,
+    lev2_del:     0.9,
+    pyr_add:      0.9,
+    pyr_tweak:    1.4,
+    pyr_del:      0.9,
+    storm_add:    0.9,
+    storm_tweak:  1.4,
+    storm_del:    0.9,
+    fd_add:       0.9,
+    fd_tweak:     1.2,
+    fd_del:       0.9,
+    levcap_add:   0.8,
+    levcap_tweak: 1.0,
+    levcap_del:   0.9,
   },
 };
 
@@ -148833,6 +149031,133 @@ function runLabOp(name, rng, g, sidesMode = 'both', specs = null, prof = null, c
       return { genome: child, desc: `strat VT cap → ${v2.hi}` };
     }
 
+    // ============================================================
+    // V435 — V6 LAYER OPERATORS (pyramiding / storm-hold / first-day /
+    // leverage cap — the session-3 refinements, same codegen contract as
+    // the V434 layers: one layer per mutation, honest del/tweak arms)
+    // ============================================================
+
+    case 'pyr_add': {
+      if (g.pyr) return null;
+      if (ctx?.lab?.options?.levMode === 'none') return null;
+      const child = cloneGenome(g);
+      child.pyr = {
+        thr1: randChoice(rng, [6, 8, 10, 12]),
+        m1:   randChoice(rng, [1.15, 1.25, 1.35]),
+        thr2: randChoice(rng, [14, 16, 20, 24]),
+        m2:   randChoice(rng, [1.4, 1.5, 1.75]),
+      };
+      return { genome: child, desc: `+ pyramid ${child.pyr.thr1}%×${child.pyr.m1} ${child.pyr.thr2}%×${child.pyr.m2}` };
+    }
+
+    case 'pyr_del': {
+      if (!g.pyr) return null;
+      const child = cloneGenome(g);
+      child.pyr = null;
+      return { genome: child, desc: '− pyramid' };
+    }
+
+    case 'pyr_tweak': {
+      if (!g.pyr) return null;
+      const child = cloneGenome(g);
+      const r = rng();
+      if (r < 0.3) {
+        child.pyr.thr1 = Math.max(3, Math.min(20, child.pyr.thr1 + randChoice(rng, [-3, -2, 2, 3])));
+        return { genome: child, desc: `pyramid thr1 → ${child.pyr.thr1}%` };
+      } else if (r < 0.55) {
+        child.pyr.m1 = randChoice(rng, [1.1, 1.15, 1.25, 1.35, 1.5].filter((x) => x !== child.pyr.m1));
+        return { genome: child, desc: `pyramid m1 → ×${child.pyr.m1}` };
+      } else if (r < 0.8) {
+        child.pyr.thr2 = Math.max(child.pyr.thr1 + 4, Math.min(40, child.pyr.thr2 + randChoice(rng, [-4, -2, 2, 4])));
+        return { genome: child, desc: `pyramid thr2 → ${child.pyr.thr2}%` };
+      }
+      child.pyr.m2 = randChoice(rng, [1.25, 1.4, 1.5, 1.75, 2].filter((x) => x !== child.pyr.m2));
+      return { genome: child, desc: `pyramid m2 → ×${child.pyr.m2}` };
+    }
+
+    case 'storm_add': {
+      // Meaningful only where leverage above 1× is possible (the engine
+      // clamps leverage to ≥ 1 — cutting 1× is a no-op).
+      if (g.storm) return null;
+      if (ctx?.lab?.options?.levMode === 'none') return null;
+      if (!g.levVol && (g.lev | 0) < 2) return null;
+      const child = cloneGenome(g);
+      child.storm = {
+        w: randChoice(rng, [60, 80, 100]),
+        t: randChoice(rng, [1.3, 1.4, 1.5, 1.6]),
+        f: randChoice(rng, [0.25, 0.4, 0.5]),
+      };
+      return { genome: child, desc: `+ storm hold vol(${child.storm.w})>${child.storm.t} ×${child.storm.f}` };
+    }
+
+    case 'storm_del': {
+      if (!g.storm) return null;
+      const child = cloneGenome(g);
+      child.storm = null;
+      return { genome: child, desc: '− storm hold' };
+    }
+
+    case 'storm_tweak': {
+      if (!g.storm) return null;
+      const child = cloneGenome(g);
+      const r = rng();
+      if (r < 0.3) {
+        child.storm.t = Math.max(0.9, Math.min(2.5, child.storm.t + randChoice(rng, [-0.2, -0.1, 0.1, 0.2])));
+        return { genome: child, desc: `storm t → ${child.storm.t}` };
+      } else if (r < 0.55) {
+        child.storm.f = randChoice(rng, [0.2, 0.25, 0.4, 0.5, 0.75].filter((x) => x !== child.storm.f));
+        return { genome: child, desc: `storm ×${child.storm.f}` };
+      }
+      child.storm.w = Math.max(40, Math.min(120, child.storm.w + randChoice(rng, [-20, -10, 10, 20])));
+      return { genome: child, desc: `storm w → ${child.storm.w}` };
+    }
+
+    case 'fd_add': {
+      if (g.fd) return null;
+      if (ctx?.lab?.options?.levMode === 'none') return null;
+      if (!g.levVol && (g.lev | 0) < 2) return null;
+      const child = cloneGenome(g);
+      child.fd = { f: randChoice(rng, [0.4, 0.5, 0.6, 0.75]) };
+      return { genome: child, desc: `+ day1 ×${child.fd.f}` };
+    }
+
+    case 'fd_del': {
+      if (!g.fd) return null;
+      const child = cloneGenome(g);
+      child.fd = null;
+      return { genome: child, desc: '− day1' };
+    }
+
+    case 'fd_tweak': {
+      if (!g.fd) return null;
+      const child = cloneGenome(g);
+      child.fd.f = randChoice(rng, [0.25, 0.4, 0.5, 0.6, 0.75].filter((x) => x !== child.fd.f));
+      return { genome: child, desc: `day1 → ×${child.fd.f}` };
+    }
+
+    case 'levcap_add': {
+      if (g.levCap) return null;
+      if (ctx?.lab?.options?.levMode === 'none') return null;
+      if (!g.levVol && (g.lev | 0) < 2) return null;
+      const child = cloneGenome(g);
+      child.levCap = { cap: randChoice(rng, [2, 2.5, 3, 4, 5]) };
+      return { genome: child, desc: `+ lev cap ${child.levCap.cap}×` };
+    }
+
+    case 'levcap_del': {
+      if (!g.levCap) return null;
+      const child = cloneGenome(g);
+      child.levCap = null;
+      return { genome: child, desc: '− lev cap' };
+    }
+
+    case 'levcap_tweak': {
+      if (!g.levCap) return null;
+      const child = cloneGenome(g);
+      child.levCap.cap = randChoice(rng, [2, 2.5, 3, 4, 5].filter((x) => x !== child.levCap.cap));
+      return { genome: child, desc: `lev cap → ${child.levCap.cap}×` };
+    }
+
     // GP CROSSOVER — recombination of two leaderboard genomes (sexual
     // recombination in genetic programming, Koza; Allen & Karjalainen
     // 1999 used GP with crossover to evolve trading rules). The child
@@ -149127,6 +149452,30 @@ function cloneGenome(g) {
       members: (g.vote.members || []).map((m) => ({
         id: m.id, params: { ...(m.params || {}) },
       })).filter((m) => labVoteById(m.id)),
+    } : null,
+    // V435 — V6 LAYERS, deep-copied exactly like lock/levVol2: the clone
+    // whitelist is deliberate (unknown fields would smuggle stale shapes
+    // between schema versions), so every new layer must be listed here.
+    //   pyr    — pyramiding { thr1, m1, thr2, m2 }
+    //   storm  — storm-hold { w, t, f }
+    //   fd     — first-day discount { f }
+    //   levCap — leverage cap { cap }
+    pyr:     g.pyr ? {
+      thr1: isFinite(Number(g.pyr.thr1)) ? Number(g.pyr.thr1) : 8,
+      m1:   isFinite(Number(g.pyr.m1)) ? Number(g.pyr.m1) : 1.25,
+      thr2: isFinite(Number(g.pyr.thr2)) ? Number(g.pyr.thr2) : 16,
+      m2:   isFinite(Number(g.pyr.m2)) ? Number(g.pyr.m2) : 1.5,
+    } : null,
+    storm:   g.storm ? {
+      w: Number(g.storm.w) || 80,
+      t: isFinite(Number(g.storm.t)) ? Number(g.storm.t) : 1.4,
+      f: isFinite(Number(g.storm.f)) ? Number(g.storm.f) : 0.25,
+    } : null,
+    fd:      g.fd ? {
+      f: isFinite(Number(g.fd.f)) ? Number(g.fd.f) : 0.5,
+    } : null,
+    levCap:  g.levCap ? {
+      cap: isFinite(Number(g.levCap.cap)) ? Number(g.levCap.cap) : 3,
     } : null,
   };
 }
@@ -149689,6 +150038,10 @@ function genomeToCode(g) {
 
 function genomeLevLines(g) {
   const out = [];
+  // V435 — the leverage cap rides every emission form: the vol-target call
+  // takes it as its 3rd argument (the engine's own cap), the expression
+  // forms get a min(...) wrapper, and the fixed arm is capped at emit time.
+  const capN = g.levCap && isFinite(g.levCap.cap) ? g.levCap.cap : null;
   if (g.levNone || (!(g.levVol) && (g.lev | 0) === 1)) {
     // V411 — pin 1× explicitly (also for plain lev=1 genomes, not just
     // levNone): without a line the runner falls back to the ambient
@@ -149714,19 +150067,31 @@ function genomeLevLines(g) {
       const w2 = hoistParam('lev2w', g.levVol2.w2, [40, 120, 10], 'lev2w');
       const lo = hoistParam('lev2lo', g.levVol2.lo, [0.4, 0.8, 0.1], 'lev2lo');
       const hi = hoistParam('lev2hi', g.levVol2.hi, [1, 2, 0.25], 'lev2hi');
-      out.push(`leverage = clip(${t1 ? mark(t1) : fmtNum(g.levVol)} / 100 / vol(${w1 ? mark(w1) : fmtNum(g.levVol2.w1 || 30)}), 1, 6) * clip(${t2 ? mark(t2) : fmtNum(g.levVol2.t2)} / 100 / strat_vol(${w2 ? mark(w2) : fmtNum(g.levVol2.w2)}), ${lo ? mark(lo) : fmtNum(g.levVol2.lo)}, ${hi ? mark(hi) : fmtNum(g.levVol2.hi)})`);
+      const expr = `clip(${t1 ? mark(t1) : fmtNum(g.levVol)} / 100 / vol(${w1 ? mark(w1) : fmtNum(g.levVol2.w1 || 30)}), 1, 6) * clip(${t2 ? mark(t2) : fmtNum(g.levVol2.t2)} / 100 / strat_vol(${w2 ? mark(w2) : fmtNum(g.levVol2.w2)}), ${lo ? mark(lo) : fmtNum(g.levVol2.lo)}, ${hi ? mark(hi) : fmtNum(g.levVol2.hi)})`;
+      out.push(`leverage = ${capN != null ? `min(${capN}, ${expr})` : expr}`);
       out.push('');
     } else {
     // VOL-TARGET leverage: per-entry leverage from the symbol's own
     // trailing volatility (see the runner's applyVolLeverage). One code
     // works across coins with different volatility.
+    // V435 — with the cap: vol(target, window, cap) — the call form's own
+    // third argument is the engine's leverage ceiling.
     const nm = hoistParam('levvol', g.levVol, null, 'levvol');
-    out.push(`leverage(vol(${nm ? mark(nm) : fmtNum(g.levVol)}))`);
+    out.push(capN != null
+      ? `leverage(vol(${nm ? mark(nm) : fmtNum(g.levVol)}, 30, ${capN}))`
+      : `leverage(vol(${nm ? mark(nm) : fmtNum(g.levVol)}))`);
     out.push('');
     }
   } else if (g.lev > 1) {
-    const nm = hoistParam('lev', g.lev, null, 'lev');
-    out.push(`leverage(${nm ? mark(nm) : fmtNum(g.lev)})`);
+    // V435 — when the cap actually bites a FIXED leverage, emit the capped
+    // constant (a hoisted param would carry the uncapped value and would
+    // be an orphan @param slider).
+    if (capN != null && capN < g.lev) {
+      out.push(`leverage(${fmtNum(capN)})`);
+    } else {
+      const nm = hoistParam('lev', g.lev, null, 'lev');
+      out.push(`leverage(${nm ? mark(nm) : fmtNum(g.lev)})`);
+    }
     out.push('');
   }
   return out;
@@ -149833,11 +150198,32 @@ function genomeToCodeSingleBody(g) {
 
   // V434 — PROFIT-LOCK: with the latch the entry action resets the
   // @counter lk first (the lock rule below re-arms per position).
+  // V435 — the v6 layers share the same contract: each active layer has
+  // its own latch (@counter), reset by both entries, and emits one-shot
+  // rules after the lock rule. capN caps every layer's leverage result.
+  const capN = g.levCap && isFinite(g.levCap.cap) ? g.levCap.cap : null;
+  const layerMul = (m) => (capN != null
+    ? `min(${capN}, max(1, pos.leverage * ${m}))`
+    : `max(1, pos.leverage * ${m})`);
+  const layerDiv = (d) => (capN != null
+    ? `min(${capN}, max(1, pos.leverage / ${d}))`
+    : `max(1, pos.leverage / ${d})`);
   const lockOn = !!g.lock;
-  const entryReset = lockOn ? 'lk = 0; ' : '';
+  const pyrOn = !!g.pyr && isFinite(g.pyr.thr1) && isFinite(g.pyr.m1);
+  const stormOn = !!g.storm && isFinite(g.storm.t) && isFinite(g.storm.f);
+  const fdOn = !!g.fd && isFinite(g.fd.f);
+  const resets = [];
+  if (lockOn) resets.push('lk = 0');
+  if (pyrOn) resets.push('py = 0');
+  if (stormOn) resets.push('stm = 0');
+  if (fdOn) resets.push('fd = 0');
+  const entryReset = resets.length ? resets.join('; ') + '; ' : '';
 
   const lines = [];
   if (lockOn) { lines.push('@counter lk'); lines.push(''); }
+  if (pyrOn) { lines.push('@counter py'); lines.push(''); }
+  if (stormOn) { lines.push('@counter stm'); lines.push(''); }
+  if (fdOn) { lines.push('@counter fd'); lines.push(''); }
   lines.push('// Strategy Lab — auto-invented strategy');
   lines.push('// ' + genomeDesc(g));
   lines.push('// genome: ' + JSON.stringify(g));
@@ -149886,7 +150272,55 @@ function genomeToCodeSingleBody(g) {
     const lFac = hoistParam('lockf', g.lock.f, [0.4, 0.6, 0.1], 'lockf');
     lines.push('');
     lines.push(`lock: pos.side != "flat" && pos.pnl_pct > ${lThr ? mark(lThr) : fmtNum(g.lock.thr)} && lk == 0`);
-    lines.push(`  => { lk = 1; leverage = max(1, pos.leverage * ${lFac ? mark(lFac) : fmtNum(g.lock.f)}) }`);
+    lines.push(`  => { lk = 1; leverage = ${layerMul(lFac ? mark(lFac) : fmtNum(g.lock.f))} }`);
+  }
+
+  // V435 — PYRAMIDING rules: leverage ×m1 once the unrealized PnL passes
+  // thr1, ×m2 more once it passes thr2 (one-shot latches, reset per entry).
+  if (pyrOn) {
+    const pThr1 = hoistParam('pyrthr1', g.pyr.thr1, [3, 20, 1], 'pyrthr1');
+    const pM1 = hoistParam('pyrm1', g.pyr.m1, [1.1, 1.5, 0.05], 'pyrm1');
+    const pThr2 = hoistParam('pyrthr2', g.pyr.thr2, [10, 40, 2], 'pyrthr2');
+    const pM2 = hoistParam('pyrm2', g.pyr.m2, [1.2, 2, 0.05], 'pyrm2');
+    lines.push('');
+    lines.push(`pyr1: pos.side != "flat" && pos.pnl_pct > ${pThr1 ? mark(pThr1) : fmtNum(g.pyr.thr1)} && py == 0`);
+    lines.push(`  => { py = 1; leverage = ${layerMul(pM1 ? mark(pM1) : fmtNum(g.pyr.m1))} }`);
+    lines.push('');
+    lines.push(`pyr2: pos.side != "flat" && pos.pnl_pct > ${pThr2 ? mark(pThr2) : fmtNum(g.pyr.thr2)} && py == 1`);
+    lines.push(`  => { py = 2; leverage = ${layerMul(pM2 ? mark(pM2) : fmtNum(g.pyr.m2))} }`);
+  }
+
+  // V435 — STORM-HOLD rules (the v6 semantics: a storm does NOT close the
+  // position, it de-levers it to ×f; when the storm passes the leverage is
+  // restored — and the next entry re-applies the dynamic leverage anyway).
+  if (stormOn) {
+    const sW = hoistParam('stormw', g.storm.w, [40, 120, 10], 'stormw');
+    const sT = hoistParam('stormt', g.storm.t, [0.9, 2.5, 0.1], 'stormt');
+    const sF = hoistParam('stormf', g.storm.f, [0.2, 0.75, 0.05], 'stormf');
+    const wTxt = sW ? mark(sW) : fmtNum(g.storm.w);
+    const tTxt = sT ? mark(sT) : fmtNum(g.storm.t);
+    const fTxt = sF ? mark(sF) : fmtNum(g.storm.f);
+    lines.push('');
+    lines.push(`stormIn: pos.side != "flat" && vol(${wTxt}) > ${tTxt} && stm == 0`);
+    lines.push(`  => { stm = 1; leverage = ${layerMul(fTxt)} }`);
+    lines.push('');
+    lines.push(`stormOut: pos.side != "flat" && vol(${wTxt}) <= ${tTxt} && stm == 1`);
+    lines.push(`  => { stm = 0; leverage = ${layerDiv(fTxt)} }`);
+  }
+
+  // V435 — FIRST-DAY DISCOUNT rules: the entry bar itself carries ×f
+  // (pos.duration == 0 fires on the SAME bar — the resize lands at the
+  // entry price, i.e. the position opens half-sized), the next bar
+  // restores the leverage.
+  if (fdOn) {
+    const fF = hoistParam('fdf', g.fd.f, [0.25, 0.75, 0.05], 'fdf');
+    const fTxt = fF ? mark(fF) : fmtNum(g.fd.f);
+    lines.push('');
+    lines.push(`day1: pos.side != "flat" && fd == 0 && pos.duration == 0`);
+    lines.push(`  => { fd = 1; leverage = ${layerMul(fTxt)} }`);
+    lines.push('');
+    lines.push(`day1out: pos.side != "flat" && fd == 1 && pos.duration >= 1`);
+    lines.push(`  => { fd = 0; leverage = ${layerDiv(fTxt)} }`);
   }
   return lines.join('\n');
 }
@@ -149930,11 +150364,30 @@ function genomeToCodeDualBody(g) {
   };
 
   // V434 — PROFIT-LOCK: both entries reset the latch; one shared lock rule.
+  // V435 — the v6 layers share the contract (counters + resets + rules).
+  const capN = g.levCap && isFinite(g.levCap.cap) ? g.levCap.cap : null;
+  const layerMul = (m) => (capN != null
+    ? `min(${capN}, max(1, pos.leverage * ${m}))`
+    : `max(1, pos.leverage * ${m})`);
+  const layerDiv = (d) => (capN != null
+    ? `min(${capN}, max(1, pos.leverage / ${d}))`
+    : `max(1, pos.leverage / ${d})`);
   const lockOn = !!g.lock;
-  const entryReset = lockOn ? 'lk = 0; ' : '';
+  const pyrOn = !!g.pyr && isFinite(g.pyr.thr1) && isFinite(g.pyr.m1);
+  const stormOn = !!g.storm && isFinite(g.storm.t) && isFinite(g.storm.f);
+  const fdOn = !!g.fd && isFinite(g.fd.f);
+  const resets = [];
+  if (lockOn) resets.push('lk = 0');
+  if (pyrOn) resets.push('py = 0');
+  if (stormOn) resets.push('stm = 0');
+  if (fdOn) resets.push('fd = 0');
+  const entryReset = resets.length ? resets.join('; ') + '; ' : '';
 
   const lines = [];
   if (lockOn) { lines.push('@counter lk'); lines.push(''); }
+  if (pyrOn) { lines.push('@counter py'); lines.push(''); }
+  if (stormOn) { lines.push('@counter stm'); lines.push(''); }
+  if (fdOn) { lines.push('@counter fd'); lines.push(''); }
   lines.push('// Strategy Lab — auto-invented dual-side strategy');
   lines.push('// ' + genomeDesc(g));
   lines.push('// genome: ' + JSON.stringify(g));
@@ -149997,7 +150450,45 @@ function genomeToCodeDualBody(g) {
     const lFac = hoistParam('lockf', g.lock.f, [0.4, 0.6, 0.1], 'lockf');
     lines.push('');
     lines.push(`lock: pos.side != "flat" && pos.pnl_pct > ${lThr ? mark(lThr) : fmtNum(g.lock.thr)} && lk == 0`);
-    lines.push(`  => { lk = 1; leverage = max(1, pos.leverage * ${lFac ? mark(lFac) : fmtNum(g.lock.f)}) }`);
+    lines.push(`  => { lk = 1; leverage = ${layerMul(lFac ? mark(lFac) : fmtNum(g.lock.f))} }`);
+  }
+
+  // V435 — v6 layer rules (shared by both sides; same as the single body).
+  if (pyrOn) {
+    const pThr1 = hoistParam('pyrthr1', g.pyr.thr1, [3, 20, 1], 'pyrthr1');
+    const pM1 = hoistParam('pyrm1', g.pyr.m1, [1.1, 1.5, 0.05], 'pyrm1');
+    const pThr2 = hoistParam('pyrthr2', g.pyr.thr2, [10, 40, 2], 'pyrthr2');
+    const pM2 = hoistParam('pyrm2', g.pyr.m2, [1.2, 2, 0.05], 'pyrm2');
+    lines.push('');
+    lines.push(`pyr1: pos.side != "flat" && pos.pnl_pct > ${pThr1 ? mark(pThr1) : fmtNum(g.pyr.thr1)} && py == 0`);
+    lines.push(`  => { py = 1; leverage = ${layerMul(pM1 ? mark(pM1) : fmtNum(g.pyr.m1))} }`);
+    lines.push('');
+    lines.push(`pyr2: pos.side != "flat" && pos.pnl_pct > ${pThr2 ? mark(pThr2) : fmtNum(g.pyr.thr2)} && py == 1`);
+    lines.push(`  => { py = 2; leverage = ${layerMul(pM2 ? mark(pM2) : fmtNum(g.pyr.m2))} }`);
+  }
+  if (stormOn) {
+    const sW = hoistParam('stormw', g.storm.w, [40, 120, 10], 'stormw');
+    const sT = hoistParam('stormt', g.storm.t, [0.9, 2.5, 0.1], 'stormt');
+    const sF = hoistParam('stormf', g.storm.f, [0.2, 0.75, 0.05], 'stormf');
+    const wTxt = sW ? mark(sW) : fmtNum(g.storm.w);
+    const tTxt = sT ? mark(sT) : fmtNum(g.storm.t);
+    const fTxt = sF ? mark(sF) : fmtNum(g.storm.f);
+    lines.push('');
+    lines.push(`stormIn: pos.side != "flat" && vol(${wTxt}) > ${tTxt} && stm == 0`);
+    lines.push(`  => { stm = 1; leverage = ${layerMul(fTxt)} }`);
+    lines.push('');
+    lines.push(`stormOut: pos.side != "flat" && vol(${wTxt}) <= ${tTxt} && stm == 1`);
+    lines.push(`  => { stm = 0; leverage = ${layerDiv(fTxt)} }`);
+  }
+  if (fdOn) {
+    const fF = hoistParam('fdf', g.fd.f, [0.25, 0.75, 0.05], 'fdf');
+    const fTxt = fF ? mark(fF) : fmtNum(g.fd.f);
+    lines.push('');
+    lines.push(`day1: pos.side != "flat" && fd == 0 && pos.duration == 0`);
+    lines.push(`  => { fd = 1; leverage = ${layerMul(fTxt)} }`);
+    lines.push('');
+    lines.push(`day1out: pos.side != "flat" && fd == 1 && pos.duration >= 1`);
+    lines.push(`  => { fd = 0; leverage = ${layerDiv(fTxt)} }`);
   }
   return lines.join('\n');
 }
@@ -150023,9 +150514,14 @@ function genomeDesc(g) {
     : '';
   // V434 — the profit-lock in the description ("… · lock 40%×0.5 · …")
   const lockTag = g.lock ? ` · lock ${g.lock.thr}%×${g.lock.f}` : '';
+  // V435 — the v6 layers in the description.
+  const pyrTag = g.pyr ? ` · pyr ${g.pyr.thr1}%×${g.pyr.m1}/${g.pyr.thr2}%×${g.pyr.m2}` : '';
+  const stormTag = g.storm ? ` · storm vol(${g.storm.w})>${g.storm.t}×${g.storm.f}` : '';
+  const fdTag = g.fd ? ` · day1×${g.fd.f}` : '';
+  const capTag = g.levCap ? ` · cap${g.levCap.cap}×` : '';
   const levTag = g.levNone ? 'no lev'
     : (g.levVol ? `vol ${g.levVol}%${g.levVol2 ? `×strat ${g.levVol2.t2}%` : ''}` : (g.lev > 1 ? `${g.lev}×` : ''));
-  return `${sideTag} · ${sig.label}${comboLbl}${voteTag} · ${ex.label}${flipTag}${adaptTag}${lockTag}` +
+  return `${sideTag} · ${sig.label}${comboLbl}${voteTag} · ${ex.label}${flipTag}${adaptTag}${lockTag}${pyrTag}${stormTag}${fdTag}${capTag}` +
     (f ? ` · ${f}` : '') + ` · ${g.size}%${levTag ? ` · ${levTag}` : ''}`;
 }
 
@@ -150221,6 +150717,15 @@ class StrategyLab {
       // wastes no further budget on it and the operator bandit stops seeing
       // reward from arms that keep producing bloated mutants.
       maxComplexity: Math.max(0, Math.round(Number(options.maxComplexity) || 0)),
+      // V435 — MAX DRAWDOWN CAP («ограничить макс просадку»): the hard
+      // ceiling on a candidate's maxDrawdown in PERCENT (the same unit the
+      // DD pill and the editor stats show). 0 = no cap (the default; legacy
+      // runs are bit-identical). Gated at three stages so over-DD mutants
+      // waste as little budget as possible: the SCREEN kills them after the
+      // train backtest (before the test window is paid), evaluateCode /
+      // upgradeScreen kill them on the test window, and the final rescore
+      // drops board rows whose FULL-period DD still exceeds the cap.
+      maxDD:        Math.max(0, Number(options.maxDD) || 0),
       // Which sides the search may use: 'both' (each chain picks and
       // may flip), 'long' / 'short' (forced), or 'dual' (every
       // candidate holds BOTH a long and a short entry in one code).
@@ -150497,7 +151002,28 @@ class StrategyLab {
       // U19 — adaptive-parameter ops (variable thresholds): always
       // available; adapt_add/tweak no-op on genomes without eligible
       // keys and the bandit learns their worth on THIS data.
-      'adapt_add', 'adapt_del', 'adapt_tweak'];
+      'adapt_add', 'adapt_del', 'adapt_tweak',
+      // V435 — STACK LAYER OPS REGISTERED (they existed since V434 as
+      // runLabOp cases + priors but were never added to the bandit's arm
+      // list — dead code the bandit could never pick). The consensus op
+      // needs no leverage; every LEVERAGE-based layer (lock/pyramid/
+      // storm-hold/first-day/cap) is offered only when the run allows
+      // leverage at all, and the double vol-target only on the vol arm.
+      // Unapplicable ops return null and simply never earn reward, so
+      // the bandit's reward loop learns their worth on THIS data —
+      // layers are adopted when they pay (train/test blend + holdout
+      // gates), never out of politeness.
+      'vote_add', 'vote_del', 'vote_tweak'];
+    if (this.options.levMode !== 'none') {
+      searchOps.push('lock_add', 'lock_del', 'lock_tweak',
+        'pyr_add', 'pyr_del', 'pyr_tweak',
+        'storm_add', 'storm_del', 'storm_tweak',
+        'fd_add', 'fd_del', 'fd_tweak',
+        'levcap_add', 'levcap_del', 'levcap_tweak');
+    }
+    if (this.options.levMode === 'vol') {
+      searchOps.push('lev2_add', 'lev2_del', 'lev2_tweak');
+    }
     if (this.options.levMode !== 'none') searchOps.push('lev');
     if (this.options.sides === 'both') searchOps.push('flip_side');
     this._bandit        = new LabOpBandit(searchOps);
@@ -150509,6 +151035,7 @@ class StrategyLab {
     this._optsSig = [
       this.options.minTrades,
       this.options.scoreMode,   // U13 — scoring mode changes every score
+      this.options.maxDD,       // V435 — the DD cap changes every gate decision
       ro.initialBalance, ro.feePercent, ro.slippage, ro.leverage,
     ].join(',');
     // MULTI-COIN: the fingerprint covers EVERY coin (length + first/last
@@ -151163,6 +151690,16 @@ class StrategyLab {
       vote:    vote || null,
       levVol2: null,
       lock:    null,
+      // V435 — v6 layers (all null unless the roll fires or a bandit op
+      // attaches one later):
+      //   pyr    — pyramiding (leverage ×m once unrealized PnL passes thr)
+      //   storm  — storm-hold (leverage ×f while vol(w) > t, restored after)
+      //   fd     — first-day discount (leverage ×f on the entry bar, restored)
+      //   levCap — hard cap on the emitted leverage (every form)
+      pyr:     null,
+      storm:   null,
+      fd:      null,
+      levCap:  null,
     };
     // V434 — DOUBLE VOL-TARGET seed: on the vol-target arm a share of
     // genomes are born with the VT2 multiplier (the layer that took the
@@ -151182,6 +151719,30 @@ class StrategyLab {
         thr: randChoice(rng, [25, 30, 35, 40, 45, 50]),
         f:   randChoice(rng, [0.4, 0.5, 0.6]),
       };
+    }
+    // V435 — v6 layer seeds (the session-3 research defaults): pyramiding
+    // (+8% → ×1.25, +16% → ×1.5), storm-hold (vol(80) > 1.4 → ×0.25),
+    // first-day ×0.5. All need leverage above 1× to be meaningful — the
+    // engine clamps leverage to ≥ 1, so cutting 1× is a no-op.
+    if (!noLev && (genome.levVol || (genome.lev | 0) >= 2)) {
+      if (rng() < 0.12) {
+        genome.pyr = {
+          thr1: randChoice(rng, [6, 8, 10, 12]),
+          m1:   randChoice(rng, [1.15, 1.25, 1.35]),
+          thr2: randChoice(rng, [14, 16, 20, 24]),
+          m2:   randChoice(rng, [1.4, 1.5, 1.75]),
+        };
+      }
+      if (rng() < 0.08) {
+        genome.storm = {
+          w: randChoice(rng, [60, 80, 100]),
+          t: randChoice(rng, [1.3, 1.4, 1.5, 1.6]),
+          f: randChoice(rng, [0.25, 0.4, 0.5]),
+        };
+      }
+      if (rng() < 0.08) {
+        genome.fd = { f: randChoice(rng, [0.4, 0.5, 0.6, 0.75]) };
+      }
     }
     // U19 — a small share of FRESH genomes are born adaptive: one
     // threshold already drifts with volatility/structure. The bandit
@@ -151391,6 +151952,25 @@ class StrategyLab {
     try {
       trainRes = this._mkRunner(ast, trainData).run();
       this.backtests++;
+    } catch (_e) {
+      this.rejects++;
+      return { fitness: -Infinity, code, dead: true };
+    }
+    const train = labWindowScore(trainRes, this.options.minTrades, this.options.scoreMode);
+    // V435 — DEAD-TRAIN SKIP: the fitness is a min(train, test) blend, so a
+    // candidate that does not trade (or crashes) on the train window is
+    // −∞ REGARDLESS of the test window. The old code always paid both
+    // backtests; during early exploration most mutants are exactly this
+    // kind of dead, so skipping the test run roughly halves their cost.
+    if (!Number.isFinite(train)) {
+      return { fitness: -Infinity, train, code, dead: true };
+    }
+    // V435 — MaxDD gate on the train leg (percent; 0 = no cap).
+    if (this.options.maxDD > 0 && (trainRes.stats?.maxDrawdown || 0) > this.options.maxDD) {
+      this.rejects++;
+      return { fitness: -Infinity, train, code, dead: true };
+    }
+    try {
       testRes  = this._mkRunner(ast, testData).run();
       this.backtests++;
     } catch (_e) {
@@ -151398,8 +151978,12 @@ class StrategyLab {
       return { fitness: -Infinity, code, dead: true };
     }
 
-    const train = labWindowScore(trainRes, this.options.minTrades, this.options.scoreMode);
     const test  = labWindowScore(testRes,  this.options.minTrades, this.options.scoreMode);
+    // V435 — MaxDD gate on the test leg.
+    if (this.options.maxDD > 0 && (testRes.stats?.maxDrawdown || 0) > this.options.maxDD) {
+      this.rejects++;
+      return { fitness: -Infinity, train, test, code, dead: true };
+    }
     // Robust score: both halves have to earn; the weaker half decides.
     // A small parsimony penalty per conjunct biases near-ties toward
     // simpler, more general strategies (Poli 2008).
@@ -151545,13 +152129,24 @@ class StrategyLab {
     try {
       trainRes = this._mkRunner(ast, coin.trainData).run();
       this.backtests++;
+    } catch (_e) {
+      return null;   // dead coin for this candidate
+    }
+    const train0 = labWindowScore(trainRes, this.options.minTrades, this.options.scoreMode);
+    // V435 — dead train cannot be rescued (min(train,test) blend) and an
+    // over-DD train leg is dead by the cap: both skip the test backtest.
+    if (!Number.isFinite(train0)) return null;
+    if (this.options.maxDD > 0 && (trainRes.stats?.maxDrawdown || 0) > this.options.maxDD) return null;
+    try {
       testRes  = this._mkRunner(ast, coin.testData).run();
       this.backtests++;
     } catch (_e) {
       return null;   // dead coin for this candidate
     }
-    const train = labWindowScore(trainRes, this.options.minTrades, this.options.scoreMode);
+    const train = train0;
     const test  = labWindowScore(testRes,  this.options.minTrades, this.options.scoreMode);
+    // V435 — MaxDD gate on this coin's test window: the coin is dead.
+    if (this.options.maxDD > 0 && (testRes.stats?.maxDrawdown || 0) > this.options.maxDD) return null;
     const stats = testRes.stats || trainRes.stats || {};
     return {
       train,
@@ -151776,6 +152371,16 @@ class StrategyLab {
     }
 
     const train = labWindowScore(trainRes, this.options.minTrades, this.options.scoreMode);
+    // V435 — MaxDD SCREEN GATE: a mutant whose TRAIN window already blew
+    // past the drawdown cap dies here, BEFORE the (expensive) test backtest
+    // of the upgrade stage ever runs. With the cap on, garbage mutants cost
+    // one backtest instead of two — the cap doubles as a speed knob.
+    if (this.options.maxDD > 0 && (trainRes.stats?.maxDrawdown || 0) > this.options.maxDD) {
+      this.rejects++;
+      const deadRec = { fitness: -Infinity, train: -Infinity, code, dead: true };
+      labCachePut(LAB_SCREEN_CACHE, screenKey, deadRec);
+      return { ...deadRec, cached: false };
+    }
     const rec = { fitness: -Infinity, train, code };
     labCachePut(LAB_SCREEN_CACHE, screenKey, rec);
     return { ...rec, cached: false };
@@ -151809,6 +152414,13 @@ class StrategyLab {
 
     const parts = new Map();
     const _t0 = Date.now();
+    // V435 — a dead screen (no trades / runtime errors on the train window)
+    // cannot be rescued by any test window: the blend is min(train, test).
+    // Return before paying the test backtest.
+    if (screenRec && !Number.isFinite(screenRec.train)) {
+      this.rejects++;
+      return { fitness: -Infinity, code, dead: true };
+    }
     for (const coin of this.coins) {
       if (coin === this.primary) {
         // Primary train window = the screen's work (identical slice).
@@ -151825,6 +152437,12 @@ class StrategyLab {
           continue;   // dead primary coin → DEAD penalty in the combine
         }
         const test = labWindowScore(testRes, this.options.minTrades, this.options.scoreMode);
+        // V435 — MaxDD gate on the primary's test window (percent; 0 = off):
+        // an over-DD candidate is dead, exactly like a crashed one.
+        if (this.options.maxDD > 0 && (testRes.stats?.maxDrawdown || 0) > this.options.maxDD) {
+          this.rejects++;
+          return { fitness: -Infinity, train, test, code, dead: true };
+        }
         // SUCCESSIVE HALVING (stage 2 of 3) — a multi-coin promotion pays
         // 2K−1 backtests. Before paying for the OTHER coins, a collapse
         // gate on the primary's own windows kills the worst promotions:
@@ -152586,11 +153204,17 @@ class StrategyLab {
     const lm = this.options.levMode;
     if (lm === 'none') {
       out.lev = 1; out.levVol = null; out.levNone = true;
+      // V435 — without leverage the leverage-based layers are all no-ops
+      // (the engine clamps leverage to ≥ 1): clear them instead of
+      // carrying dead fields through the codegen.
+      out.pyr = null; out.storm = null; out.fd = null; out.levCap = null;
     } else if (lm === 'vol') {
       out.levNone = undefined;
     } else {
       out.levVol = null; out.levNone = undefined;
       if (out.lev == null || out.lev < 1) out.lev = 1;
+      // V435 — the double vol-target layer cannot exist without the vol arm.
+      if (out.levVol2) out.levVol2 = null;
     }
     const sides = this.options.sides || 'both';
     if (sides === 'long' || sides === 'short') {
@@ -153752,6 +154376,16 @@ class StrategyLab {
           + (entry.hold != null ? entry.hold * 0.25 : 0);
         // keep the plateau penalty through the rescore
         if (entry.fragile) entry.rank *= 0.75;
+        // V435 — MaxDD FINAL GATE: after the honest full-period rescore,
+        // drop rows whose published DD exceeds the cap (the window gates
+        // kept the search inside the cap; this is the belt-and-braces on
+        // the exact numbers the board shows). Seed reference rows are kept.
+        if (this.options.maxDD > 0 && entry.seedRow !== true
+            && (entry.stats?.maxDrawdown || 0) > this.options.maxDD) {
+          this._maxDDDropped = (this._maxDDDropped || 0) + 1;
+          entry._maxDDOut = true;
+          continue;
+        }
         // FINAL SCORE — the number the user actually ranks strategies
         // by. PnL mode: full-history, weight-combined PnL minus the same
         // drawdown penalty the search uses. Winrate mode (U13): the SAME
@@ -153779,6 +154413,12 @@ class StrategyLab {
       // fitness + holdout blend) stays attached as metadata.
       // U16b — the seed baseline keeps its BOTTOM slot: it is a
       // reference row, not a find, and must not sort back into the top.
+      // V435 — rows flagged _maxDDOut by the final gate leave the board
+      // entirely (the event line below keeps the drop transparent).
+      if (this._maxDDDropped) {
+        this.leaderboard = this.leaderboard.filter((e) => !e._maxDDOut);
+        this.noteEvent('maxdd', `Max DD cap ${this.options.maxDD}%: ${this._maxDDDropped} board row(s) dropped at the full-history rescore`);
+      }
       const seedLb = this.leaderboard.filter((e) => e.seedRow === true);
       const foundLb = this.leaderboard.filter((e) => e.seedRow !== true);
       foundLb.sort((a, b) =>
@@ -155674,6 +156314,20 @@ window.__dslMarksV375 = (function () {
         _mini.title = 'Strategy invent is running in the background — click to open Strategy Lab';
         _mini.addEventListener('click', (ev) => {
             try { ev.stopPropagation(); } catch (_) {}
+            try {
+                // V435 — the pill is ABOUT the Invent run: open the Strategy
+                // Lab straight on the INVENT tab (the Active-strategies badge
+                // already uses the same safe chain for its own tab). Without
+                // this the modal restored whatever tab was last active.
+                try {
+                    // the marks module's Active-badge lives in a sibling IIFE —
+                    // use the literal key here (same value: ce_dsl_tab_v1)
+                    const ss = (typeof window !== 'undefined' && window._safeStorage) ? window._safeStorage : null;
+                    if (ss) ss.setItem('ce_dsl_tab_v1', 'lab'); else localStorage.setItem('ce_dsl_tab_v1', 'lab');
+                } catch (_) {}
+                try { localStorage.setItem('ce_dsl_tab_v1', 'lab'); } catch (_) {}
+                try { sessionStorage.setItem('ce_dsl_tab_v1', 'lab'); } catch (_) {}
+            } catch (_) {}
             try { if (typeof window.__dslLabOpenFromMiniV391 === 'function') window.__dslLabOpenFromMiniV391(); } catch (_) {}
         });
         host.appendChild(_mini);
@@ -157794,6 +158448,7 @@ window.__dslTabsV376 = (function () {
             exitMode: 'any', levMode: 'fixed', flip: false, minTrades: 4,
             seed: '', onlyFns: '', exploreSeed: false,
             maxCpx: 0,   // V428 — Max complexity cap, 0 = unlimited
+            maxDD: 0,    // V435 — Max drawdown cap in %, 0 = unlimited
         });
         const page = root.querySelector('#tab-lab');
 
@@ -157807,6 +158462,7 @@ window.__dslTabsV376 = (function () {
                 field('Leverage', sel('dsl-lab-lev', [['fixed', 'Fixed'], ['vol', 'Vol-target'], ['none', 'None']], cfg.levMode)) +
                 field('Min trades', num('dsl-lab-mintr', cfg.minTrades, 2, 200, 1)) +
                 field('Max complexity', num('dsl-lab-maxcpx', cfg.maxCpx, 0, 99, 1), 'V428 — hard cap on strategy complexity (number of && / || / clamp conjuncts across entry+exit rules). Invented strategies above the cap are discarded. 0 = unlimited') +
+                field('Max DD %', num('dsl-lab-maxdd', cfg.maxDD, 0, 100, 1), 'V435 — hard cap on the maximum drawdown a candidate may show, in percent (the same DD the board cards and the editor stats display). Candidates whose train/test windows exceed the cap are discarded before their test backtest is paid; board rows whose full-history DD still exceeds it are dropped at the final rescore. 0 = unlimited') +
                 field('Seed', '<input type="text" id="dsl-lab-seed" value="' + escH(cfg.seed) + '" placeholder="random" />', 'reproducible runs: any number or word') +
                 field('Use fns', '<input type="text" id="dsl-lab-fns" value="' + escH(cfg.onlyFns) + '" placeholder="e.g. rsi, bb" />', 'restrict the indicator pool (comma separated)') +
                 '<label class="ind-dsl-chip' + (cfg.exploreSeed ? ' on' : '') + '" title="Explore around the CURRENT editor draft instead of random starts"><input type="checkbox" id="dsl-lab-explore"' + (cfg.exploreSeed ? ' checked' : '') + ' /><span>Seed: editor</span></label>' +
@@ -157950,6 +158606,7 @@ window.__dslTabsV376 = (function () {
             cfg.levMode = q('#dsl-lab-lev').value;
             cfg.minTrades = Math.max(2, Number(q('#dsl-lab-mintr').value) || 4);
             cfg.maxCpx = Math.max(0, Math.min(99, Number(q('#dsl-lab-maxcpx').value) || 0));   // V428
+            cfg.maxDD = Math.max(0, Math.min(100, Number(q('#dsl-lab-maxdd') ? q('#dsl-lab-maxdd').value : 0) || 0));   // V435
             cfg.seed = q('#dsl-lab-seed').value.trim();
             cfg.onlyFns = q('#dsl-lab-fns').value.trim();
             cfg.exploreSeed = q('#dsl-lab-explore').checked;
@@ -158286,6 +158943,7 @@ window.__dslTabsV376 = (function () {
                 maxEvals: Math.max(20, (cfg.maxEvals | 0) - doneBefore),
                 minTrades: cfg.minTrades,
                 maxComplexity: cfg.maxCpx | 0,   // V428 — Invent complexity cap
+                maxDD: cfg.maxDD || 0,           // V435 — Invent max drawdown cap (%)
                 sides: cfg.sides, scoreMode: cfg.scoreMode, exitMode: cfg.exitMode,
                 levMode: cfg.levMode, flip: cfg.flip,
                 seed: seedNum,
@@ -158462,6 +159120,7 @@ window.__dslTabsV376 = (function () {
                         maxEvals: evalsPer,
                         minTrades: cfg.minTrades,
                         maxComplexity: cfg.maxCpx | 0,   // V428 — Invent complexity cap (every shard)
+                        maxDD: cfg.maxDD || 0,           // V435 — max drawdown cap, every shard
                         sides: cfg.sides,
                         scoreMode: cfg.scoreMode,
                         exitMode: cfg.exitMode,
@@ -159470,6 +160129,9 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
                             /* V406: temp layout from the strategy's indicators — a
                                preset in the Indicators › Presets list, marked as temp. */
                             '<button class="ind-dsl-btn" type="button" id="dsl-tmplayout" title="Create a temporary chart layout (preset) from the indicators this strategy uses — with the same parameters. It appears in Indicators › Presets marked as temp and lives until page reload; press Load there to put it on the chart. A layout is also built automatically on every ▶ Run">📐</button>' +
+                            /* V435: run + apply the temp layout in ONE click — the strategy
+                               is backtested AND its indicators land on the chart at once. */
+                            '<button class="ind-dsl-btn" type="button" id="dsl-runlayout" title="Run the strategy AND put its indicators on the chart in one click (backtest + temp layout applied)">▶+📐</button>' +
                             '<span class="ind-dsl-spacer"></span>' +
                             '<button class="ind-dsl-btn run" type="button" id="dsl-run" title="Parse + backtest on the current chart data (Ctrl+Enter)">▶ Run</button>' +
                         '</div>' +
@@ -160226,6 +160888,42 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
             }
             if (call.__bare !== true) callToCfg.set(call, target);
         }
+        // V435 — DISTINCT COLORS FOR SAME-TYPE DUPLICATES («две ema — одного
+        // цвета»): a double-EMA-cross strategy maps to four EMA bricks that
+        // all inherited the type's META color and drew indistinguishably.
+        // Group the deduped cfgs by type; for every type occurring 2+ times,
+        // instances 1..n-1 get their FIRST 'line' output recolored through
+        // the STANDARD outputStyles mechanism (cfg.outputStyles[name].color —
+        // the same channel the settings modal and preset serialization use,
+        // so the colors are editable and survive a Load). Instance 0 keeps
+        // the canonical color; the palette rotation avoids both the META
+        // color and the colors already given to earlier duplicates.
+        try {
+            const _byType = new Map();
+            for (const cfg of cfgs) {
+                if (!_byType.has(cfg.type)) _byType.set(cfg.type, []);
+                _byType.get(cfg.type).push(cfg);
+            }
+            const _DUP_PAL = ['#f778ba', '#3fb950', '#58a6ff', '#bc8cff', '#ff7b72', '#79c0ff', '#e3b341', '#56d364', '#ffa657', '#d2a8ff', '#39c5cf', '#f85149'];
+            for (const [_t, group] of _byType) {
+                if (group.length < 2) continue;
+                const _meta = (window.brickRegistry && typeof window.brickRegistry.get === 'function')
+                    ? (() => { try { return window.brickRegistry.get(_t); } catch (_) { return null; } })() : null;
+                const _out0 = (_meta && _meta.META && Array.isArray(_meta.META.outputs) && _meta.META.outputs[0]) || null;
+                if (!_out0 || _out0.type !== 'line') continue;
+                const _taken = new Set([String(_out0.color || (_meta.META && _meta.META.color) || '').toLowerCase()]);
+                for (let k = 1; k < group.length; k++) {
+                    let col = null;
+                    for (const cand of _DUP_PAL) { if (!_taken.has(cand)) { col = cand; break; } }
+                    if (!col) col = _DUP_PAL[(k - 1) % _DUP_PAL.length];
+                    _taken.add(col);
+                    const cfgK = group[k];
+                    if (!cfgK.outputStyles) cfgK.outputStyles = {};
+                    if (!cfgK.outputStyles[_out0.name]) cfgK.outputStyles[_out0.name] = {};
+                    cfgK.outputStyles[_out0.name].color = col;
+                }
+            }
+        } catch (_) {}
         // V408: OSCILLATOR THRESHOLD LEVELS — «если осцилляторы должны быть
         // больше или меньше какого-то значения в стратегии, отмечай эти
         // уровни горизонтальной линией». Every comparison in the strategy
@@ -160373,14 +161071,18 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
         // minimal snapshot: missing keys mean «leave untouched» in _applySnapshot —
         // panel order/ratios, drawings and Main Candles survive the Load.
         const snapshot = { chv: 2, panels: [], indicators: JSON.parse(JSON.stringify(built.cfgs)) };
+        let presetId = null;
         try {
-            mgr.upsertTemp(name, snapshot);
+            const preset = mgr.upsertTemp(name, snapshot);
+            presetId = preset && preset.id ? preset.id : null;
         } catch (e) {
             if (!fromAuto) toast('failed to create the temp layout');
             try { console.warn('[lab] upsertTemp failed', e); } catch (_) {}
             return null;
         }
-        return { name: name, n: built.cfgs.length, skipped: built.skipped };
+        // V435 — presetId rides along: the ▶+📐 button loads the preset
+        // onto the chart right after the run (one click = run + layout).
+        return { name: name, n: built.cfgs.length, skipped: built.skipped, presetId: presetId };
     }
     const _tmpToast = (r, suffix) => {
         if (!r) return;
@@ -161760,6 +162462,46 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
     }
 
     q('#dsl-run').onclick = () => runEditorBacktest();
+    // V435 — ▶+📐: run the strategy AND activate its temp layout in one
+    // click. The run is the regular runEditorBacktest() (marks, range
+    // panels, last-run snapshot — everything as ▶ Run does); a successful
+    // run auto-publishes the temp preset (V407), so here we just LOAD the
+    // temp slot onto the chart. If the auto path found nothing to map
+    // (pure-logic strategy), the explicit publish runs for its honest toasts.
+    q('#dsl-runlayout').onclick = async () => {
+        const result = await runEditorBacktest();
+        if (!result) return;   // the run already reported its failure
+        const code = codeEl.value;
+        let mgr = null;
+        try { mgr = api && api.getPresetManager ? api.getPresetManager() : null; } catch (_) {}
+        const findTemp = () => {
+            try {
+                const row = mgr && typeof mgr.list === 'function'
+                    ? (mgr.list() || []).find((p) => p && p.temp) : null;
+                return row && row.id ? row.id : null;
+            } catch (_) { return null; }
+        };
+        let pid = findTemp();
+        if (!pid) {
+            // auto path had nothing to publish — run the explicit one so the
+            // user gets the reason (no mappable indicators / manager missing)
+            const built = _publishTempLayout(code, false);
+            if (!built) return;
+            _tmpRemember(code);
+            pid = built.presetId;
+            _tmpToast(built);
+        }
+        if (!pid) { toast('temp layout published, but its id is unavailable'); return; }
+        let ok = false;
+        if (mgr && typeof mgr.loadById === 'function') {
+            try { ok = !!mgr.loadById(pid); } catch (_) { ok = false; }
+        }
+        if (ok) {
+            try { console.info('[lab] temp layout applied (run+layout)', { presetId: pid }); } catch (_) {}
+        } else {
+            toast('temp layout is in Indicators › Presets — chart load failed');
+        }
+    };
     q('#dsl-validate').onclick = () => {
         saveOpts();
         if (!ENG || !ENG.parseStrategy) { outEl.innerHTML = _errBox('', 'engine missing'); return; }
