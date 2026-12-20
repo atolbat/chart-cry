@@ -1,4 +1,18 @@
 <!DOCTYPE html>
+<!-- V434 — THE ENSEMBLE STACK в DSL и Invent (юзер: «В другом окне ии улучшал стратегии и сказал то что внизу. Есть ли у нас возможность в дсл языке нашем добавить эти улучшения? И можем ли мы включить это в инвент» — в другом окне 1-часовая исследовательская сессия собрала стек слоёв на ETH-дейли: строгий консенсус 2-из-3 по трём медленным геномам (MACD 20/30/50, VI(31), TEMA 30/67) → шторм-гейт vol80>1.5→флэт → ATR(22)×6 трейлинг-стоп → вол-таргет 1.5/vol80 cap 2–3 → шорт ×0.5 → profit-lock ×0.5 после +40% → двойной вол-таргет (вол САМОЙ стратегии); слои складывались монотонно, финал sh 1.92 / MDD −43.2%, все проверки робастности зелёные):
+① DSL-ПРИМИТИВ n_of(k, c1, c2, …) / алиас at_least — «хотя бы k из условий истинны на этом баре» (boolean; k — первый аргумент). Голосование геномов: entry: n_of(2, macd(...).line > macd(...).signal, vi(...).plus > vi(...).minus, tema(c,30) > tema(c,67)). Кворум недостижим → false; NaN/тёпл-up руки ВОЗДЕРЖИВАЮТСЯ (считаются «нет» — участник без истории не голосует «за»); шорт-кат-бока (остаток меньше кворума). Логарифм ответа U29 (reason) работает как раньше. KNOWN_FUNCTION_NAMES + dispatch; булева арифметика и так работала (extractNumber(true)=1), n_of даёт читаемый вид и генерируется Invent'ом.
+② DSL-ПРИМИТИВ strat_vol(n) / strategy_vol(n) — реализованная ГОДОВАЯ волатильность ЛОГ-доходностей СОБСТВЕННОГО mark-to-market эквити стратегии за последние n ЗАВЕРШЁННЫХ баров, ДЕСЯТИЧНОЕ число (0.4 = 40%/год) — та же конвенция, что vol(n): r_i = ln(eq_i / eq_{i-1}), sigma = sqrt(Σr²/cnt − mean²) (population, делитель cnt), barsPerYear = 31 536 000 000 ms / barMs; NaN до ≥5 валидных доходностей; неположительные отметки (ruin) — пара невалидна, не фабрикация. RING: Float64Array(2100) на раннер, пуш отметки В ТОМ ЖЕ месте, где equityCurve-поинт (после правил бара) → решение на баре t видит отметки 0..t−1 (strat_vol на 1 бар «позади» vol(n) ПО ПОСТРОЕНИЮ — сайзинг не может съесть собственный PnL); сброс в конструкторе и rebind (парити пула оптимизатора). ЧИСТОТА: strat_vol — RUN-STATE вызов: StrategyRunner.RUN_STATE_CALLS + NS_STATEFUL_CALLS (двойной гард) — НИКОГДА не материализуется в dense-серию и не попадает в глобальный кросс-рановый кэш серий (иначе серия строилась бы по полупустому рингу на момент сборки и переезжала бы между кандидатами; per-БАР-кэш безопасен — в течение бара ринг заморожен).
+③ ШПАРГАЛКА stackLab «Ensemble Stack» — весь стек одной стратегией: двойной вол-таргет leverage = clip(1.5 / vol(80), 2, 3) * clip(0.4 / strat_vol(60), 0.5, 1.5) (пересчёт на каждом входе, финал клампится движком к ≥1×); консенсус-входы n_of(2, …) со сбросом latch'ей; шорт-дисконт ×0.5 одноразовый по позиции (@counter sh); profit-lock ×0.5 после +40% одноразовый по позиции (@counter lk; instant-resume-вариант двумя строками в комментарии); выходы = слом консенсуса ИЛИ шторм ИЛИ chandelier(22, 6). Замечания из того же исследования: геномы обязаны быть медленными (MACD 12/26/9 ломает ансамбль 1.92→0.52), плато шторм-гейта 1.4–1.6, плато lock-порога 30–50%, ATR×6 — «страховка» (k≤5 режет победителей).
+④ INVENT: ⑴ фильтр storm_gate «Storm gate (calm only)» — vol(w) < t (w 40–120, t 0.8–2.5), side-агностик — подхватывается add_filter/swap_filter/migrate/crossover автоматически; ⑵ exit-семейство atr_trail «ATR trail (chandelier)» — useSignalExit:false, mods пуст, кодген эмитит НАСТОЯЩЕЕ exit-правило c < chandelier(p, m).long (short-зеркало) — пулы: NO_TP содержит, NO_SL/SIGNAL вырезают (это стоп), labClampExit маппит в opp_signal; ⑶ ГОЛОСОВАНИЕ — LAB_VOTES каталог STATE-условий (macd_state/vi_state/tema_state/ema_state/supertrend_state/kalman_state, медленные окна, hp-гарды f<s<g), геномное поле g.vote = {k, members:[{id, params}]}: вход = n_of(k, …) (консенсус ЗАМЕНЯЕТ вход сигнала, фильтры AND'ятся как раньше), signal-exit = НЕГАЦИЯ консенсуса (!(n_of(…))) — «консенсус сломался»; параметры членов хойстятся v1_/v2_/v3_; сбой JSON деградирует в обычный сигнал; комбо на голос-геномах подавлено (n_of уже мульти-семейная комбинация), tweak_sig/swap_signal на голос-геномах не тратят бюджет; сид _maybeVote (8%/16% профиля), ops vote_add/vote_del/vote_tweak (нотч параметра члена / свап члена / кворум 2↔3); ⑷ PROFIT-LOCK — g.lock = {thr, f}: @counter lk + сброс в обоих входах + правило lock: pos.pnl_pct > thr && lk == 0 => { lk = 1; leverage = max(1, pos.leverage * f) } — одноразово на позицию, хойст lockthr/lockf; ops lock_add (только где плечо >1×)/lock_del/lock_tweak; ⑸ ДВОЙНОЙ ВОЛ-ТАРГЕТ — g.levVol2 = {t2, w2, lo, hi, w1} на vol-плечо: emission МЕНЯЕТСЯ на expression-форму leverage = clip(t1/100 / vol(w1), 1, 6) * clip(t2/100 / strat_vol(w2), lo, hi) (levExprSpec — пересчёт на каждом входе; sd=0/плоское эквити → верхний clip — та же конвенция тёпл-up, что у vol-target sd=0→cap); ops lev2_add/lev2_del/lev2_tweak; ⑹Prior'ы бандита: vote_add 1.5/vote_del 1/vote_tweak 2, lock_add 1.2/lock_del 0.8/lock_tweak 1.5, lev2_add 1.2/lev2_del 0.8/lev2_tweak 1.5; specs.votes (scaleCat(LAB_VOTES)); ⑺ кодComplexity: правило с clip( считается как clamp(-конъюнкт; leverage = … expression-строка несёт +1 за каждый clip/clamp (плоский leverage(3)/leverage(vol(t)) — 0, кап и легаси геномы не задеты).
+⑤ ПОПУТНЫЙ ФИКС ЛАТЕНТНОЙ ПОТЕРИ ПОЛЕЙ: _recordLawObs (чемпионы семейств по монетам для parameter-laws) копировал геном ПОЛЬЮ вручную и молча терял combo/flip/adapt — промоутнутый чемпион перегенерировал ДРУГОЙ код, чем тот, что заслужил место; теперь cloneGenome(g) (глубокая копия со всеми полями, включая V434-слои).
+⑥ ПАРITY/ГАРДЫ: существующие кодген-пути (levVol без levVol2, сигнал без vote, exit без atr_trail, геномы без lock) байт-в-бит прежние — все новые ветки гейтятся новыми полями генома; версионная пара «JSON генома ↔ код» живёт через cloneGenome; VALIDATOR: @counter lk объявлен → «unknown identifier» предупреждений нет; U29-reason, SAME-BAR-гард (leverage-assignment не «undo»), дедуп-предупреждения — без изменений.
+-->
+<!-- V433 (юзер: «Иногда когда стратегия включена и показывается, то когда я переключаю на другую монету, то она может не загрузится (показывается прошлая на графике). Особенно если оч много свечей. Или загружается, но показываются марки сигнальные от старой свечи. Еще сделай возможность чтобы леверидж в дсл стратегии можно было делать как clip(1.5 / vol80, cap 2–3) - не прям так, но чтобы я такую логику мог сделать. И еще, напиши мне в чате точную формулу для vol(x)»):
+① МАРКИ ЧУЖОЙ МОНЕТЫ — FAIL-CLOSED (bug «загружается, но показываются марки сигнальные от старой свечи»): гейт symTfMatch() в MKS раньше был fail-OPEN — «не смогли прочитать контекст графика (sym/tf пустые) → рисовать везде»; окно смены монеты как раз живёт в этом состоянии (адаптер пересобирается, getSourceInfo ещё отвечает старым символом или пустым) → марки прошлой монеты рисовались поверх нового графика. Теперь: недетерминированный контекст прячет марки (появляются на первом кадре, когда контекст снова читается), запись БЕЗ собственной атрибуции sym+tf вообще никогда не рисуется (неизвестное происхождение не имеет права претендовать ни на какой график), а ось с известной только одной стороной сравнивается по той оси, что есть. Попутно setResult из билдера атрибутирует sym/tf ЯВНО из датасета (раньше полагался на fallback curSymTf() в момент сохранения — сбой → запись уходила без атрибуции). РЕГРЕСС e2e: легаси-запись без sym/tf (LS-сид + гидрация) → match=false; WRONGUSDT → match=false; свой sym/tf → match=true.
+② СМЕНА МОНЕТЫ БЕЗ БЛОКИРОВКИ ЗАГРУЗКИ (bug «переключаю на другую монету — не грузится, показывает прошлая; особенно если оч много свечей»): вотчеры гоняли тяжёлый StrategyRunner.run() по ПОЛНОЙ истории синхронно на главном потоке — пачка вотчеров на смене биндинга склеивалась в ОДИН непрерывный блок (await между ними отдавал только микротаски, браузер не красил) и съедал конвейер загрузки/рендера. Фиксы в ce-dsl-bgwatch: (a) SETTLE-ГЕЙТ 1200мс — pass, запущенный сразу после смены биндинга, откладывается, пока новый датасет дофетчится/дорисуется (явные действия юзера — add/enable/возврат вкладки — идут без задержки); (b) МАКРОТАСК-yield между вотчерами (setTimeout 0) — пачка больше не единый фриз; (c) MID-SWAP GUARD в _chartCandles: exportAllCandles, чей symbol/tf не совпал с биндингом (старые свечи в окне подмены), объявляется «данные не готовы» — вотчер больше не считает сигналы по чужой монете и не показывает их на новом графике; (d) UNCHANGED-DATASET SKIP: сигнатура датасета (длина + последний бар OHLC — формирующаяся свеча мутирует на месте) не изменилась с последнего УСПЕШНОГО eval → тяжёлый ран не повторяется, обновляется только freshness-штамп (activity() всё равно двигает окно по часам) — точность бит-в-бит (те же входы ⇒ те же сигналы), тик 10с на спокойном рынке становится почти бесплатным; (e) boot-кики force=false (settle+сигнатура честно обрабатывают позднюю подгрузку данных), force=true остался у явных действий. РЕГРЕСС e2e: eval на данных графика err=null/1000 баров, dsig сохранён, второй pass без изменений данных не переранится.
+③ EXPRESSION LEVERAGE — «чтобы я такую логику мог сделать»: ЛЮБОЕ бар-зависимое выражение там, где топ-левел leverage ожидается — leverage = clip(1.5 / vol(80), 2, 3), leverage(clip(...)), set_leverage(clamp(...)) — хранится как ДИНАМИЧЕСКИЙ спек (levExprSpec) и пересчитывается на КАЖДОМ входе (та же каденция, что у vol-target); NaN/ошибка держит текущее плечо (честный фолбэк), явное числовое leverage дальше по коду выключает динамику (семантика V411), per-order buy(50%).leverage(clip(...)) вычисляется в момент ордера, rebind() сбрасывает спек (парити пула), изменение плеча даёт 'leverage'-сигнал (×N-точки и «2→4x» на марках живут). Два новых примитива DSL: vol(n)/volatility(n) — реализованная ГОДОВАЯ волатильность лог-доходностей последних n баров ДЕСЯТИЧНЫМ числом (0.4 = 40%/год) — ТОЧНО та же величина, на которую делит vol-target (формула в volLev-примере шпаргалки и в чате юзеру); clip(x, lo, hi) — полный алиас clamp. Статика: числа/@params/чистая арифметика резолвятся мгновенно как раньше (динамика = поддерево содержит Call — _exprIsDynamic). ТЕСТЫ: node-сьют scripts/test_v433_lev_vol.js 28/28 (vol(n) против эталона rel<1e-12, NaN до 5 баров, алиас, clip==clamp, vol-target парити без изменений 53 входа, expr-lev на каждом входе == clip(1.5/vol(80),2,3) на бимодальной воле {2..3}, call-форма, per-order, numeric ×3 нетронут, числовое leverage посреди сделки выключает динамику, rebind-парити, vol()-гейт, регексы lev-info, шпаргалка чисто), smoke 53/53 примера (parse+validate+run 0 ошибок), e2e verify_v433.js ALL PASS (16 чеков, 0 pageerror, живой график).
+④ ПОПУТНЫЙ ФИКС ЛАТЕНТНОЙ МИНЫ: collectAstNodes шёл и по runtime-слотам нод (__nsR = сам раннер, __nsS = материализованные серии, __rlM = Maps…) — одна материализованная нода втягивала ВЕСЬ граф раннера (данные + все кэши серий) в каждый обход, а раннер, достижимый из N нод, взрывал обход комбинаторно: validateStrategy на АСТ после рана фризил вкладку (в приложении не воспроизводилось — валидатор всегда звался на свежем парсе; поймано тестом). Фикс: ключи с префиксом __ пропускаются (парсер таких полей не создаёт) — validate-after-run теперь 0ms.
+-->
 <!-- V432 (юзер: «Каждая стратегия каждые 500мс считается в списке? Зачем? Они же не меняются, и данные не меняются. И еще, после этой обновы теперь инвент после перезагрузки страницы не возобновляется»):
 ① LIVE SWEEP БОЛЬШЕ НЕ ЖЖЁТ CPU ВПУСТУЮ (v431④ пересмотрен): корень «каждые 500мс считается» — sweep в progress() выбирал строку БЕЗ full, и если её _fullStatsOnData падал (parse/run-ошибка на полных данных), full не выставлялся — СЛЕДУЮЩИЙ тик выбирал ТО ЖЕ САМОЕ строку снова: бесконечный пересчёт полной истории каждые 500мс со статами, которые никогда не придут; push/top-refresh (1.2s) гонял те же повторы. Фикс: fullTried — ОДНА попытка на строку за ран (провал → строка честно остаётся с «PnL ≈» поисковых чисел), ни один путь больше не ретраит провалившиеся full-статы. Плюс sweep выполняется ТОЛЬКО когда борду кто-то видит: новый флаг __dslLabModalOpenV432 (true на рендере модалки, false в _cleanup) + ui_hidden-бродкасты при открытии/закрытии Лабы → у воркеров и single-движка _uiHidden = «вкладка скрыта ИЛИ модалка закрыта»; при закрытой модалке попутно посты троттлятся до 2.5s (пилюле хватает), при повторном открытии — обратно 150ms + sweep возобновляется. Финальный rescore не тронут — он покрывает все строки в конце рана.
 ② RESUME ПОСЛЕ ПЕРЕЗАГРУЗКИ — УСТОЙЧИВОСТЬ (проверено e2e: на десктопе механика v400-v431 работает — репро «реальный ран → reload → продолжение с офсетом» зелёное; чинились реалистичные пути тихого отказа): (а) SNAPSHOT-FIRST — авто-resume больше не ждёт живой график: снапшот датасета рана (ce_dsl_run_data_v1, пишется на старте рана) — это ТЕ ЖЕ свечи, на которых шёл поиск; resume стартует по снапшоту сразу (console.info с числом баров), график нужен только когда снапшота нет (≥40 свечей + symbol-match как раньше) — медленный бут графика на телефоне/разреженный символ/«1M» больше не убивают возобновление тихим give-up'ом; (б) окно авто-resume 60с → 5 МИНУТ (600×500ms), give-up теперь console.warn с подсказкой «чекпоинт на диске — ▶ Run на Invent продолжит ран» (RS остаётся выставленным: следующий ручной ▶ Run потребляет его как resume — self-heal); (в) предупреждения вместо тихих дропов: symbol-mismatch без снапшота и «кнопка рана не найдена» теперь console.warn с конкретикой; (г) single-fallback: тот же правило видимости (setUiHidden по visibilitychange+модалке, снятие листенера в finally). РЕГРЕСС: node --check всех script-блоков (единственный «фейл» блока #0 — до-существовавший false-positive регекса на HTML-комментарий, совпадает с v430/v431); e2e verify_v431.js на новом файле ALL PASS (18 чеков, 0 pageerror); engine-наборы v431 (алиасы/cloud/liq/forced-семейства/livesweep 12/12 full) — PASS; sweep-тест v432 (scripts/test_v432_sweep.py): провал full-статов на 12 тиках progress() = 1 попытка (старый код — 12), uiHidden глушит sweep (0 вызовов), возврат видимости возобновляет; e2e resume-репро: #1 синтетический running-чекпоинт → бут → ран стартует; #2 реальный ран → reload в середине → «snapshot dataset ready (1000 bars)» → продолжение agg 3219→3473, модалка авто-закрылась, ран под пилюлей; #3 exportAllCandles насильно [] (график не отдал ни свечи) → resume стартует по снапшоту (600 bars) без ожидания графика.
@@ -92414,7 +92428,15 @@ class ChartFactory {
                 if (MKS) {
                     const yRef = new Map();
                     for (const c of data.arr) yRef.set(c._x, [c.low, c.high]);
-                    MKS.setResult(result, { yRef, barMs: _barMsOf(data.arr), source: 'indicators' });
+                    // V433: sym/tf are attributed EXPLICITLY from the dataset
+                    // (the old path relied on the curSymTf() fallback — when
+                    // that read failed the record went out UNATTRIBUTED and
+                    // then drew on every coin after the fail-closed fix).
+                    MKS.setResult(result, {
+                        yRef, barMs: _barMsOf(data.arr),
+                        sym: data.symbol || '', tf: data.tf || '',
+                        source: 'indicators',
+                    });
                 }
                 try { api.markAllDirtyAndRender(); } catch (_) {}
                 // V382: a successful Builder run is a lab run — the range
@@ -131461,7 +131483,14 @@ const KNOWN_FUNCTION_NAMES = new Set([
   'bars_since_high','bars_since_low',
   'pivot_high','pivot_low',
   'bullish_divergence','bearish_divergence',
-  'abs','sqrt','pow','log','exp','floor','ceil','round','clamp','sign',
+  // V434 — VOTE / CONSENSUS: n_of(k, c1, c2, …) is true when AT LEAST k of
+  // the following conditions are true on this bar (alias at_least). This is
+  // the "strict consensus 2 of 3" primitive of the ensemble stack:
+  //   entry: n_of(2, macd(...).line > macd(...).signal,
+  //                  vi(...).plus > vi(...).minus,
+  //                  tema(c, 30) > tema(c, 67))
+  'n_of','at_least',
+  'abs','sqrt','pow','log','exp','floor','ceil','round','clamp','clip','sign',
   'is_doji','is_hammer','is_shooting_star',
   'is_engulfing_bull','is_engulfing_bear',
   'is_morning_star','is_evening_star',
@@ -131477,6 +131506,12 @@ const KNOWN_FUNCTION_NAMES = new Set([
   // Vol-target leverage: leverage(vol(target%, window, cap)) — resolved
   // by the runner where a leverage value is expected, not an indicator.
   'vol','voltarget',
+  // V434 — strat_vol(n) (alias strategy_vol): realized ANNUALIZED volatility
+  // of the strategy's OWN mark-to-market equity over the last n COMPLETED
+  // bars, as a DECIMAL (0.4 = 40%/yr) — the same convention as vol(n).
+  // The double-vol-target layer divides its target by it:
+  //   leverage = clip(1.5 / vol(80), 2, 3) * clip(0.4 / strat_vol(60), 0.5, 1.5)
+  'strat_vol','strategy_vol',
 ]);
 
 const KNOWN_MODIFIER_NAMES = new Set([
@@ -131514,6 +131549,15 @@ function collectAstNodes(node, cb, depth = 0) {
   if (!node || typeof node !== 'object' || depth > 40) return;
   cb(node);
   for (const key of Object.keys(node)) {
+    // V433 — skip the RUNTIME slots (everything starting with `__`):
+    // the runner tags hot nodes with __nsR (the runner itself), __nsS
+    // (materialized series), __rlM (Maps) … — walking them pulled the
+    // WHOLE runner graph (data arrays + every series cache) into every
+    // traversal, and one runner reachable from N materialized nodes made
+    // the walk explode combinatorially (validate-after-run froze).
+    // The parser never produces `__`-prefixed fields, so the AST shape
+    // is untouched.
+    if (key.startsWith('__')) continue;
     const v = node[key];
     if (Array.isArray(v)) {
       for (const item of v) collectAstNodes(item, cb, depth + 1);
@@ -131925,14 +131969,26 @@ const NS_PURE_BARE = new Set([
 // position / runtime counters). The audit found none of these as calls
 // today (pos.* is a PropertyAccess, counters are PostfixOp statements),
 // but the blacklist keeps the fast path honest by construction.
+// V434 — strat_vol / strategy_vol JOIN the blacklist: they read the
+// per-run equity ring (run state), so their value depends on the whole
+// strategy's trading path, not just (data, bar). Both the static-call
+// eligibility gate (StrategyRunner.RUN_STATE_CALLS) and this AST purity
+// blacklist exclude them — dense materialization and the cross-run
+// global series cache can never capture or share a half-run value.
 const NS_STATEFUL_CALLS = new Set([
   'entry_price', 'entry_bar', 'bars_in_position', 'position_pnl',
   'liq_price', 'roe', 'position', 'random', 'now',
+  'strat_vol', 'strategy_vol',
 ]);
 
 // ============================================================
 // STRATEGY RUNNER
 // ============================================================
+
+// V434 — strat_vol(n) equity ring capacity: enough marks for the 2000-bar
+// vol window cap (needs 2001) plus slack. 8 × 2100 bytes ≈ 17 KB per
+// runner instance.
+const STRAT_EQ_RING_CAP = 2100;
 
 class StrategyRunner {
   constructor(ast, ohlcvData, options = {}) {
@@ -131964,6 +132020,17 @@ class StrategyRunner {
     // switches to manual mode and disables the vol targeting.
     this.volLevSpec = null;
     this._levManual = false;
+    // V433 — GENERIC EXPRESSION LEVERAGE. `leverage(vol(40))` is the
+    // dedicated shorthand; ANY other bar-dependent expression written where
+    // a top-level leverage is expected — `leverage = clip(1.5 / vol(80), 2, 3)`,
+    // `set_leverage(clamp(2 * atr_pct(14) + 1, 1, 4))` — is stored here as a
+    // spec and RE-EVALUATED at every entry (same cadence as the vol-target),
+    // while an explicit NUMERIC leverage keeps its instant/manual semantics.
+    this.levExprSpec = null;
+    // V433 — true while the constructor runs the top-level initActions, so
+    // `leverage(EXPR)` at init stores the DYNAMIC spec instead of evaluating
+    // at bar 0 (where vol(N) is still NaN — not enough history).
+    this._inInit = false;
 
     // Ensure data is sorted oldest-first (ascending time)
     if (
@@ -132046,6 +132113,14 @@ class StrategyRunner {
     this.equityCurve = [];
     this.holdCurve = this.light ? null : [];
 
+    // V434 — STRAT_VOL(n) RING: the last mark-to-market equity values of
+    // THIS run (one number per completed bar, pushed at the same place the
+    // equityCurve point is computed). strat_vol(n) reads log returns of
+    // these marks — the strategy's OWN realized volatility, the second
+    // vol-target denominator. A fixed ring (capacity STRAT_EQ_RING_CAP,
+    // enough for the 2000-bar vol window) costs one write per bar and is
+    // reset with every (re)run — rebind parity for the optimizer pool.
+    this._stratEqInit();
     // SLIM EQUITY (light + slimEquity): even light runs used to push one
     // {time, value} OBJECT per bar (thousands per backtest) and then
     // re-scan the whole curve for max drawdown. The Lab only needs the
@@ -132155,12 +132230,21 @@ class StrategyRunner {
     if (Array.isArray(this.ast.initActions) && this.ast.initActions.length) {
       const first = this.data[0] ||
         { time: 0, open: 0, high: 0, low: 0, close: 0, volume: 0 };
-      for (const stmt of this.ast.initActions) {
-        try {
-          this.executeAction(stmt, 'leverage', first);
-        } catch (_e) {
-          // Non-fatal
+      // V433 — the init context: a bar-dependent leverage expression met
+      // here becomes a DYNAMIC per-entry spec (evaluating it at bar 0
+      // would read vol(N) with no history — NaN), while numbers and
+      // parameter-only expressions keep the instant apply.
+      this._inInit = true;
+      try {
+        for (const stmt of this.ast.initActions) {
+          try {
+            this.executeAction(stmt, 'leverage', first);
+          } catch (_e) {
+            // Non-fatal
+          }
         }
+      } finally {
+        this._inInit = false;
       }
     }
 
@@ -132252,6 +132336,9 @@ class StrategyRunner {
     this._reasonCtx       = null;
     this._lastReason      = null;
     this.equityCurve      = [];
+    // V434 — rebind must reset the strat_vol ring with everything else
+    // (a reused runner must not see the previous candidate's equity marks).
+    this._stratEqInit();
     if (!this.light) this.holdCurve = [];
     this._eqPeakPct  = -Infinity;
     this._eqMaxDD    = 0;
@@ -132270,6 +132357,10 @@ class StrategyRunner {
     // candidate without leverage(vol(...)) must not inherit the spec.
     this.volLevSpec = null;
     this._levManual = false;
+    // V433 — the generic expression-leverage spec resets with the
+    // strategy too (same rule as the vol-target spec above).
+    this.levExprSpec = null;
+    this._inInit = false;
 
     // Node-series fast-path slots live on shared AST nodes — drop the
     // links from the PREVIOUS strategy so nothing survives the rebind.
@@ -134889,6 +134980,10 @@ class StrategyRunner {
           this._eqFlatEq = equity;
         }
       }
+      // V434 — the strat_vol(n) mark for this bar: the SAME mark-to-market
+      // equity the equityCurve point carries, pushed for EVERY completed
+      // bar (rules of the NEXT bar read it — no lookahead, see stratVolAt).
+      this._stratEqPush(equity);
       if (this.slimEquity) {
         // numbers-only equity tracking: peak / max drawdown / final,
         // exactly what labWindowScore() reads from stats
@@ -136832,6 +136927,15 @@ class StrategyRunner {
     'ppo', 'stochf', 'kvo', 'ichimoku', 'alligator', 'wavetrend',
   ]);
 
+  // V434 — RUN-STATE CALLS: their value depends on the runner's own
+  // trading state (strat_vol reads the per-run equity ring), so they are
+  // NEVER eligible for dense node-series materialization or the global
+  // cross-run series cache (see staticCallEligible). The per-BAR cache
+  // stays safe: within one bar's rule pass the ring is frozen.
+  static RUN_STATE_CALLS = new Set([
+    'strat_vol', 'strategy_vol',
+  ]);
+
   // Per-instance lazy series caches — the buckets _resetInstanceCaches
   // clears every N rebinds (see rebind). Data-derived singletons
   // (obv/vwap/pvt) are nulled separately; MTF aggregation caches stay
@@ -136859,7 +136963,19 @@ class StrategyRunner {
     // Const @param identifiers stay eligible (their values are
     // run-constant and the series slot is per-runner-instance + the
     // global cache keys include the param fingerprint).
+    // V434 — RUN-STATE CALLS are NEVER series-eligible: strat_vol(n)
+    // reads the runner's OWN equity ring, so its value depends on the
+    // whole strategy's trading path, not just (data, bar). The AST
+    // purity scan cannot see that internal state read — without this
+    // blacklist the node-series builder would materialize a strat_vol
+    // series from a HALF-FILLED ring (lazy build mid-run) and the
+    // global cache would hand the SAME series to every other candidate
+    // on the slice (run-state leaking between strategies).
     const callee = typeof node.callee === 'string' ? node.callee : node.callee?.name;
+    if (StrategyRunner.RUN_STATE_CALLS.has(callee)) {
+      node.__nsOk = false;
+      return false;
+    }
     const ok = this._nsPure(node, 0) && !StrategyRunner.PACK_CALLS.has(callee);
     node.__nsOk = ok;
     return ok;
@@ -138331,6 +138447,34 @@ class StrategyRunner {
         break;
       }
 
+      // V433 — vol(n) / volatility(n): realized ANNUALIZED volatility of
+      // log returns over the last n bars, as a DECIMAL (0.4 = 40%/yr) —
+      // the exact quantity the vol-target leverage divides its target by.
+      // Composable everywhere: leverage = clip(1.5 / vol(80), 2, 3).
+      // NOT the leverage-spec shorthand `leverage(vol(40))` (there the
+      // argument is a % TARGET and the call is intercepted before the
+      // dispatch). NaN before 5 valid returns — honest insufficient data.
+      case 'vol':
+      case 'volatility': {
+        const period = this.resolvePeriodArg(args[0], 30);
+        result = this.annualizedVolAt(period, this.currentBar);
+        break;
+      }
+
+      // V434 — strat_vol(n) / strategy_vol(n): the strategy's OWN realized
+      // annualized volatility (log returns of the mark-to-market equity),
+      // DECIMAL like vol(n) — the double vol-target denominator. Window
+      // default 60 bars. NaN before 5 valid equity returns (honest warmup),
+      // so `strat_vol(w) > 0.01` guards and `clip(t / strat_vol(w), lo, hi)`
+      // both fall through cleanly; the leverage path keeps the standing
+      // leverage on non-finite values (same fallback as vol(n)).
+      case 'strat_vol':
+      case 'strategy_vol': {
+        const period = this.resolvePeriodArg(args[0], 60);
+        result = this.stratVolAt(period);
+        break;
+      }
+
       case 'stochf': {
         const kP = this.resolvePeriodArg(args[0], 14);
         const dP = this.resolvePeriodArg(args[1], 3);
@@ -138897,7 +139041,11 @@ class StrategyRunner {
         result  = Math.round(v * f) / f;
         break;
       }
-      case 'clamp': {
+      // V433 — clip is a full alias of clamp (the quant shorthand:
+      // clip(x, lo, hi) == clamp(x, lo, hi)); same percent/currency
+      // carry-through semantics.
+      case 'clamp':
+      case 'clip': {
         const ev   = this.evaluateNode(args[0]);
         const v    = this.extractNumber(ev);
         const lo   = this.extractNumber(this.evaluateNode(args[1]));
@@ -139002,6 +139150,17 @@ class StrategyRunner {
 
       case 'none_of':
         result = this.noneOf(args);
+        break;
+
+      // V434 — VOTE / CONSENSUS: n_of(k, c1, c2, …) — at least k of the
+      // following conditions are true on this bar. Returns a boolean, so it
+      // composes with && / || and can be negated for the consensus-break
+      // exit. The FIRST argument is the threshold k (2 = strict 2-of-3
+      // with three members; with two members n_of(2, A, B) == A && B).
+      // Short-circuits once the remaining arms can no longer reach k.
+      case 'n_of':
+      case 'at_least':
+        result = this.nOf(args);
         break;
 
       case 'xor':
@@ -140424,6 +140583,32 @@ class StrategyRunner {
     return true;
   }
 
+  // V434 — n_of(k, c1, c2, …): true when AT LEAST k of the conditions
+  // after the threshold are true. Honest edge cases:
+  //   • k < 1          → always true (zero votes required);
+  //   • k > members    → always false (the vote can never reach quorum);
+  //   • NaN/0/erroring arms count as NOT voted (extractNumber semantics:
+  //     NaN → 0 → falsy) — a member with insufficient indicator history
+  //     simply abstains, it never votes "yes".
+  // Counts by short-circuit bounds: once votes + remaining < k the scan
+  // stops early; once votes ≥ k it returns true immediately.
+  nOf(args) {
+    const k = Math.round(this.extractNumber(this.evaluateNode(args[0])));
+    const members = args.slice(1);
+    if (!(k >= 1)) return true;
+    if (k > members.length) return false;
+    let votes = 0;
+    for (let i = 0; i < members.length; i++) {
+      if (this.evaluateNode(members[i])) {
+        votes++;
+        if (votes >= k) return true;
+      } else if (votes + (members.length - i - 1) < k) {
+        return false;   // even a unanimous tail cannot reach the quorum
+      }
+    }
+    return votes >= k;
+  }
+
   xorOf(aNode, bNode) {
     const a = !!this.evaluateNode(aNode);
     const b = !!this.evaluateNode(bNode);
@@ -140657,6 +140842,17 @@ class StrategyRunner {
           this.volLevSpec = vSpec;
           break;
         }
+        // V433 — GENERIC EXPRESSION LEVERAGE: a bar-dependent expression
+        // (`leverage(clip(1.5 / vol(80), 2, 3))`) met in the INIT context
+        // becomes a per-entry dynamic spec; a plain number, a @param or
+        // pure arithmetic on them keeps the instant applyLeverage
+        // semantics (manual mode). Rule-level expressions evaluate at the
+        // firing bar as before.
+        if (this._inInit && action.value && action.value.type !== 'Number' &&
+            this._exprIsDynamic(action.value)) {
+          this.levExprSpec = { expr: action.value };
+          break;
+        }
         const lv = this.extractNumber(this.evaluateNode(action.value));
         if (isFinite(lv)) this.applyLeverage(lv, ruleName, candle);
         break;
@@ -140804,6 +141000,149 @@ class StrategyRunner {
     this.leverage = Math.max(1, Math.round(lev * 2) / 2);
   }
 
+  // V433 — SERIES FUNCTION vol(n) (alias volatility(n)): the SAME realized
+  // volatility the vol-target leverage divides its target by, exposed to
+  // the whole DSL as an ordinary number so leverage can be composed
+  // freely, e.g. `leverage = clip(1.5 / vol(80), 2, 3)`.
+  //
+  // EXACT definition (bit-identical with applyVolLeverage above):
+  //   r_i   = ln(close_i / close_{i-1})   — the last n log returns
+  //   mean  = Σr_i / cnt
+  //   sigma = sqrt( Σr_i² / cnt − mean² ) — population std, divisor cnt
+  //   barsPerYear = 31 536 000 000 ms / barMs   (365 days, crypto 24/7)
+  //   vol(n) = sigma · sqrt(barsPerYear)        — DECIMAL: 0.4 = 40%/yr
+  //
+  // NOT the same unit as the leverage-spec shorthand `vol(target%)` (there
+  // the argument is the TARGET in percent) — documented in the cheatsheet.
+  // NaN until there are at least 5 valid returns (the same guard the
+  // leverage path uses); callers must treat NaN honestly — the leverage
+  // path keeps the standing leverage when the expression is not finite.
+  annualizedVolAt(n, bar) {
+    const w = Math.max(5, Math.min(Number(n) || 30, 2000, Math.max(bar, 0)));
+    if (bar < 5) return NaN;
+    let sum = 0, sum2 = 0, cnt = 0;
+    for (let j = bar - w + 1; j <= bar; j++) {
+      const a = this.data[j - 1]?.close, b = this.data[j]?.close;
+      if (a > 0 && b > 0) {
+        const rr = Math.log(b / a);
+        sum += rr; sum2 += rr * rr; cnt++;
+      }
+    }
+    if (cnt < 5) return NaN;
+    const mean = sum / cnt;
+    const sd   = Math.sqrt(Math.max(0, sum2 / cnt - mean * mean));
+    const barsPerYear = 31536000000 / Math.max(1, this.barMs);
+    return sd * Math.sqrt(barsPerYear);
+  }
+
+  // ============================================================
+  // V434 — strat_vol(n) (alias strategy_vol): realized ANNUALIZED
+  // volatility of the strategy's OWN equity — the denominator of the
+  // DOUBLE vol-target layer:
+  //   leverage = clip(1.5 / vol(80), 2, 3) * clip(0.4 / strat_vol(60), 0.5, 1.5)
+  //
+  // EXACT definition (mirrors annualizedVolAt bit for bit, with the
+  // strategy's equity marks instead of closes):
+  //   m_i      = mark-to-market equity (calculateEquity at bar CLOSE)
+  //   r_i      = ln(m_i / m_{i-1})        — log returns of the marks
+  //   mean     = Σr_i / cnt
+  //   sigma    = sqrt( Σr_i² / cnt − mean² ) — population std, divisor cnt
+  //   barsPerYear = 31 536 000 000 ms / barMs (365 days, crypto 24/7)
+  //   strat_vol(n) = sigma · sqrt(barsPerYear)  — DECIMAL: 0.4 = 40%/yr
+  //
+  // HONESTY / NO LOOKAHEAD: a rule or leverage expression evaluated on
+  // bar t reads the ring that holds marks for bars 0..t−1 ONLY — the
+  // current bar's mark does not exist yet at rule time (the bar's close
+  // equity is pushed AFTER the rules ran, at the same spot the equityCurve
+  // point is computed). So strat_vol is exactly one bar "behind" vol(n),
+  // by construction — a sizing decision can never consume the PnL it is
+  // about to cause. NaN until ≥5 valid returns (same guard as vol(n));
+  // non-positive marks (ruin) make their return invalid — skipped, not
+  // fabricated.
+  // ============================================================
+
+  _stratEqInit() {
+    this._stratEqRing = new Float64Array(STRAT_EQ_RING_CAP);
+    this._stratEqHead = 0;    // next write slot
+    this._stratEqLen  = 0;    // valid marks in the ring (≤ cap)
+  }
+
+  _stratEqPush(equity) {
+    this._stratEqRing[this._stratEqHead] = equity;
+    this._stratEqHead = (this._stratEqHead + 1) % STRAT_EQ_RING_CAP;
+    if (this._stratEqLen < STRAT_EQ_RING_CAP) this._stratEqLen++;
+  }
+
+  stratVolAt(n) {
+    const w = Math.max(5, Math.min(Number(n) || 60, 2000));
+    const len = this._stratEqLen, ring = this._stratEqRing;
+    // returns available = marks − 1; need at least the 5-return minimum
+    if (len < 6) return NaN;
+    const use = Math.min(w, len - 1);
+    let sum = 0, sum2 = 0, cnt = 0;
+    // walk newest → oldest over EXACTLY the last `use` return pairs
+    // (use+1 marks) — invalid pairs are skipped, never replaced by
+    // older data (same fixed-window semantics as annualizedVolAt).
+    let idx = (this._stratEqHead - 1 + STRAT_EQ_RING_CAP) % STRAT_EQ_RING_CAP;
+    let prev = ring[idx];
+    for (let i = 1; i <= use; i++) {
+      idx = (idx - 1 + STRAT_EQ_RING_CAP) % STRAT_EQ_RING_CAP;
+      const cur = ring[idx];
+      if (prev > 0 && cur > 0 && isFinite(prev) && isFinite(cur)) {
+        const rr = Math.log(prev / cur);
+        sum += rr; sum2 += rr * rr; cnt++;
+      }
+      prev = cur;
+    }
+    if (cnt < 5) return NaN;
+    const mean = sum / cnt;
+    const sd   = Math.sqrt(Math.max(0, sum2 / cnt - mean * mean));
+    const barsPerYear = 31536000000 / Math.max(1, this.barMs);
+    return sd * Math.sqrt(barsPerYear);
+  }
+
+  // V433 — an expression subtree containing at least one Call is
+  // bar-dependent (indicators / vol(N)): as a top-level INIT leverage it
+  // must become a per-entry DYNAMIC spec. Numbers / @params / pure
+  // arithmetic resolve instantly at init (unchanged behavior).
+  _exprIsDynamic(node) {
+    let has = false;
+    try {
+      collectAstNodes(node, (n) => { if (n && n.type === 'Call') has = true; });
+    } catch (_) { return true; }
+    return has;
+  }
+
+  // V433 — per-entry evaluation of the generic expression leverage spec:
+  // the stored AST is evaluated in the CURRENT bar context (vol(N), ATR%,
+  // anything the DSL can express), clamped to [1, 125] like a real
+  // exchange, and the standing leverage is set. NaN / errors keep the
+  // standing leverage (honest fallback — no fabricated value). A change
+  // surfaces as a 'leverage' signal exactly like applyLeverage does, so
+  // the ×N dots and «2→4x» labels keep working.
+  applyExprLeverage(candle) {
+    const spec = this.levExprSpec;
+    if (!spec || this._levManual) return;
+    let v = NaN;
+    try { v = this.extractNumber(this.evaluateNode(spec.expr)); } catch (_) { v = NaN; }
+    if (!isFinite(v)) return;
+    v = Math.min(125, Math.max(1, v));
+    const prev = this.leverage;
+    this.leverage = v;
+    if (candle && Math.abs(v - prev) > 1e-9) {
+      this.leverageChanges++;
+      this.signals.push({
+        time:   candle.time,
+        side:   'leverage',
+        price:  candle.close,
+        amount: v,
+        from:   prev,
+        to:     v,
+        rule:   'leverage',
+      });
+    }
+  }
+
   executeBuy(action, ruleName, candle) {
     // Per-order leverage: buy(30%).leverage(4) — applied BEFORE the
     // margin/notional math so THIS entry opens at 4×. It also becomes
@@ -140820,8 +141159,12 @@ class StrategyRunner {
     }
     // Vol-target: THIS entry opens at the leverage the symbol's own
     // trailing volatility justifies (quiet coin → more, wild coin → less).
-    if (this.volLevSpec && !this._levManual) {
-      this.applyVolLeverage(this.realBar());
+    // V433 — or, when a GENERIC EXPRESSION leverage is set, at the value
+    // the user's expression evaluates to on THIS bar
+    // (leverage = clip(1.5 / vol(80), 2, 3)).
+    if (!this._levManual) {
+      if (this.volLevSpec) this.applyVolLeverage(this.realBar());
+      else if (this.levExprSpec) this.applyExprLeverage(candle);
     }
 
     const amountSpec    = this.evaluateNode(action.amount);
@@ -140968,8 +141311,10 @@ class StrategyRunner {
         if (isFinite(lv)) this.applyLeverage(lv, ruleName, candle);
       }
     }
-    if (this.volLevSpec && !this._levManual) {
-      this.applyVolLeverage(this.realBar());
+    // V433 — vol-target AND generic expression leverage, same as buy().
+    if (!this._levManual) {
+      if (this.volLevSpec) this.applyVolLeverage(this.realBar());
+      else if (this.levExprSpec) this.applyExprLeverage(candle);
     }
 
     // A short can be opened from flat or ADDED to an existing short
@@ -141541,7 +141886,16 @@ class StrategyRunner {
 
     // `leverage = 3` (and += -= *= /=) drives the REAL position
     // leverage, not a state variable — see applyLeverage().
+    // V433 — an INIT-time `leverage = EXPR` whose subtree is bar-dependent
+    // (contains a call: vol(N), atr_pct(14), …) is stored as the dynamic
+    // per-entry spec instead of being evaluated at bar 0, where the
+    // indicators are still NaN — the whole point of the expression.
     if (target.type === 'Identifier' && target.name === 'leverage') {
+      if (this._inInit && op === '=' && action.value &&
+          action.value.type !== 'Number' && this._exprIsDynamic(action.value)) {
+        this.levExprSpec = { expr: action.value };
+        return;
+      }
       this.applyLeverage(apply(this.leverage), ruleName, candle);
       return;
     }
@@ -143266,6 +143620,19 @@ exit: pos.side == "long" && (c < ema(20, "1w") || rsi(14, "1w") < 40)
 // A fixed leverage(2) written later in the code switches it off.
 // Works in the Invent tab too ("Leverage: Vol-target") — the Lab then
 // tunes the vol target like any other parameter.
+//
+// V433 — EXPRESSION LEVERAGE: any bar-dependent formula is allowed.
+// vol(n) is the realized annualized volatility as a DECIMAL number
+// (0.4 = 40%/yr) over the last n bars; clip(x, lo, hi) is clamp().
+// The expression is re-evaluated at EVERY entry, exactly like vol():
+//
+//   leverage = clip(1.5 / vol(80), 2, 3)     // the quant form
+// (equally: leverage(clip(1.5 / vol(80), 2, 3)),
+//            set_leverage(clamp(1.5 / vol(80), 2, 3)))
+//   leverage = clamp(0.4 / vol(14), 1, 5)    // tighter window
+//   leverage = clamp(atr_pct(14) / 2 + 1, 1, 4)   // ATR-based
+// NaN entries (not enough history) keep the standing leverage.
+// A later numeric leverage = 4 switches the dynamic mode off.
 
 leverage(vol(40))          // aim at ~40% annualized vol, 30-bar window, 6× cap
 
@@ -143278,6 +143645,105 @@ exit: cross_down(c, lowest(l[-1], 10)) && pos.side == "long"
 // Ideas:
 //   leverage(vol(25, 60, 3))   — calmer profile: 60-bar window, max 3×
 //   leverage(vol(60, 14, 8))   — aggressive short-window profile
+//   leverage = clip(1.5 / vol(80), 2, 3)   — your own inverse-vol curve
+`,
+
+  // ============================================================
+  // V434 — THE ENSEMBLE STACK (research ladder in one strategy)
+  // ============================================================
+  stackLab: `// THE ENSEMBLE STACK — every research layer as a plain DSL rule (V434).
+// The layers below are the ones a 1-hour ETH-daily research session found
+// stacking monotonically (each layer added Sharpe on top of the previous):
+//   ① strict consensus "2 of 3" over three SLOW genomes
+//       (MACD 20/30/50 state, VI(31) state, TEMA 30/67 state)
+//   ② storm gate — extreme volatility forces flat (vol(80) >= 1.5)
+//   ③ ATR(22)x6 chandelier trailing exit (catastrophe insurance: fires
+//      ~once in years, but it caps the one day that matters)
+//   ④ vol-target leverage 1.5 / vol(80), capped 2–3x
+//   ⑤ short discount x0.5 (shorts work as a hedge, not as the alpha)
+//   ⑥ profit-lock — leverage x0.5 once the position is up +40%
+//   ⑦ double vol-target — the position ALSO targets 40% vol of the
+//      STRATEGY'S OWN equity: strat_vol(60)
+//
+// The two V434 primitives that make this expressible:
+//   n_of(k, c1, c2, ...)  — TRUE when at least k of the conditions are
+//                           true on this bar (alias: at_least)
+//   strat_vol(n)          — annualized vol of THIS strategy's own
+//                           mark-to-market equity, SAME units as vol(n)
+//                           (0.4 = 40%/yr, decimal). While the equity is
+//                           still flat it reads 0, so the multiplier takes
+//                           its upper clip — the same warmup convention
+//                           the vol-target leverage has always used.
+// A sizing decision on bar t sees equity marks up to bar t-1 — strat_vol
+// is one bar "behind" vol(n) BY CONSTRUCTION (no self-consuming lookahead).
+// Delete any layer you do not want — each one is self-contained.
+
+@counter sh        // latch: "short discount applied" for this position
+@counter lk        // latch: "profit-lock applied" for this position
+@param sizePct = 100 [10, 100, 5]
+@param stormT = 1.5 [0.8, 2.5, 0.1]
+@param lockThr = 40 [20, 60, 5]
+
+// ④ x ⑦ DOUBLE VOL-TARGET — recomputed at EVERY entry. The final value
+// is clamped to >= 1x by the engine (an exchange cannot carry sub-1x margin).
+leverage = clip(1.5 / vol(80), 2, 3) * clip(0.4 / strat_vol(60), 0.5, 1.5)
+
+// ① + ② CONSENSUS ENTRIES — at least 2 of the 3 genomes agree AND the
+// storm gate is open. Entries reset both latches; from the opposite side
+// the rule flips (close() is a no-op from flat).
+entry: n_of(2,
+        macd(20, 30, 50).line > macd(20, 30, 50).signal,
+        vi(31).plus > vi(31).minus,
+        tema(c, 30) > tema(c, 67))
+    && vol(80) < stormT && pos.side != "long"
+  => { sh = 0; lk = 0; close(); buy(sizePct%) }
+
+entryShort: n_of(2,
+        macd(20, 30, 50).line < macd(20, 30, 50).signal,
+        vi(31).plus < vi(31).minus,
+        tema(c, 30) < tema(c, 67))
+    && vol(80) < stormT && pos.side != "short"
+  => { sh = 0; lk = 0; close(); short(sizePct%) }
+
+// ⑤ SHORT DISCOUNT x0.5 — fires ONCE per short position (sh latch);
+// the leverage size stays, the margin re-levers, exactly like press rules.
+halfShort: pos.side == "short" && pos.leverage > 1.01 && sh == 0
+  => { sh = 1; leverage = max(1, pos.leverage * 0.5) }
+
+// ⑥ PROFIT-LOCK x0.5 — once the unrealized PnL (price move) is above
+// +40%, halve the leverage for the rest of the position (lk latch).
+// The instant-resume variant — restore full size when PnL falls back —
+// is two more lines (uncomment):
+//   resume: pos.side != "flat" && pos.pnl_pct < lockThr && lk == 1
+//     => { lk = 0; leverage = clip(1.5 / vol(80), 2, 3) * clip(0.4 / strat_vol(60), 0.5, 1.5) }
+lock: pos.side != "flat" && pos.pnl_pct > lockThr && lk == 0
+  => { lk = 1; leverage = max(1, pos.leverage * 0.5) }
+
+// ② + ③ EXITS — consensus broke, or the storm gate closed, or price
+// tagged the ATR(22)x6 chandelier trail on this side.
+exitLong: pos.side == "long" && (
+      !n_of(2, macd(20, 30, 50).line > macd(20, 30, 50).signal,
+              vi(31).plus > vi(31).minus,
+              tema(c, 30) > tema(c, 67))
+   || vol(80) >= stormT
+   || c < chandelier(22, 6).long)
+  => close()
+
+exitShort: pos.side == "short" && (
+      !n_of(2, macd(20, 30, 50).line < macd(20, 30, 50).signal,
+              vi(31).plus < vi(31).minus,
+              tema(c, 30) < tema(c, 67))
+   || vol(80) >= stormT
+   || c > chandelier(22, 6).short)
+  => close()
+
+// Tuning notes from the same research:
+//   • the genomes must stay SLOW — classic fast MACD 12/26/9 broke the
+//     ensemble (Sharpe 1.92 → 0.52); wide windows are the point;
+//   • the storm threshold 1.5 sits on a smooth plateau (1.4–1.6 all fine);
+//   • the lock threshold is a wide plateau too (30–50% all improve);
+//   • ATR multiplier 6 is the "insurance" setting — k <= 5 starts cutting
+//     winners; the stack barely uses the stop at 6.
 `,
 
   // ============================================================
@@ -143483,6 +143949,7 @@ const EXAMPLE_META = {
   indicatorLab:    { label: 'Indicator Toolbox', icon: '🧪', group: 'Advanced' },
   mtfTrend:        { label: 'MTF Weekly Trend', icon: '🕰️', group: 'Trend' },
   volLev:          { label: 'Vol-Target Leverage', icon: '🎛️', group: 'Advanced' },
+  stackLab:        { label: 'Ensemble Stack',     icon: '🏛️', group: 'Advanced' },
   shortFlip:       { label: 'Long/Short Flip',  icon: '🔁', group: 'Shorts' },
   // U28 batch
   ichimokuCloud:   { label: 'Ichimoku Cloud',   icon: '☁️', group: 'Trend' },
@@ -145373,15 +145840,22 @@ function codeComplexity(code) {
   // entry / exit prefixes with optional suffixes (entryLong:, exitShort: …)
   // U14 — `||` counts too: an OR-combo is one more degree of freedom
   // (plain non-combo code contains no `||`, so legacy codes are unaffected).
-  const ruleLine = /^(entry|exit)[a-zA-Z0-9_]*:/;
+  const ruleLine = /^(entry|exit|lock)[a-zA-Z0-9_]*:/;
   for (const line of String(code || '').split('\n')) {
     const t = line.trim();
     if (ruleLine.test(t)) {
       // U19 — an adaptive (clamp-ed) threshold is one more degree of
       // freedom: count it like a conjunct so the parsimony pressure
       // keeps variable-parameter laws honest.
+      // V434 — clip( counts the same way on rule lines.
       conj += 1 + (t.match(/&&/g) || []).length + (t.match(/\|\|/g) || []).length
-        + (t.match(/clamp\(/g) || []).length;
+        + (t.match(/clamp\(/g) || []).length + (t.match(/clip\(/g) || []).length;
+    } else if (/^leverage\s*=/.test(t)) {
+      // V434 — an EXPRESSION-LEVERAGE line (`leverage = clip(…) * clip(…)`,
+      // the double vol-target) is two sizing degrees of freedom per clip;
+      // plain `leverage(vol(40))` / `leverage(3)` carry none, so legacy
+      // genomes and the complexity cap are unaffected.
+      conj += (t.match(/clip\(/g) || []).length + (t.match(/clamp\(/g) || []).length;
     }
   }
   return conj;
@@ -145446,6 +145920,16 @@ const LAB_OP_PRIOR = {
   adapt_add:    1.2, // make one threshold adaptive (ATR / stdev / zigzag basis)
   adapt_del:    0.8, // drop the adaptive law back to a fixed threshold
   adapt_tweak:  1.4, // retune the adaptive law (basis / strength / direction / window)
+  // V434 — STACK LAYER operators (the ensemble stack in Invent):
+  vote_add:     1.5, // attach a 2–3 member strict consensus (n_of) entry
+  vote_del:     1.0, // drop the consensus back to the plain signal entry
+  vote_tweak:   2.0, // retune a member's params / swap a member / move k
+  lock_add:     1.2, // attach the profit-lock layer (leverage ×f after +thr%)
+  lock_del:     0.8, // drop the profit-lock layer
+  lock_tweak:   1.5, // retune the lock threshold / factor
+  lev2_add:     1.2, // upgrade the vol-target arm to the DOUBLE vol-target
+  lev2_del:     0.8, // drop back to the plain vol-target leverage
+  lev2_tweak:   1.5, // retune VT2 target / window / floor / ceiling
   polish_sig:    4,  // polish: fine signal param step
   polish_exit:   3,  // polish: fine exit param step
   polish_filter: 3,  // polish: fine filter param step
@@ -146586,6 +147070,19 @@ const LAB_FILTERS = [
     cond(p) { return `is_quiet(${p.m})`; },
   },
   {
+    // V434 — STORM GATE (the ensemble stack's layer ②): entries are
+    // allowed only while the symbol's realized ANNUALIZED volatility
+    // (vol(w), decimal — 1.5 = 150%/yr) is under the threshold. When the
+    // storm hits, new entries stop; closing the open position on the same
+    // signal is a one-line exit rule the user can add
+    // (exit: vol(80) >= t && pos.side != "flat" => close()).
+    // Side-agnostic by design — a storm blocks BOTH directions, exactly
+    // like the research's hard position multiplier.
+    id: 'storm_gate', label: 'Storm gate (calm only)', family: 'volatility',
+    params: { w: [40, 120, 10], t: [0.8, 2.5, 0.1] },
+    cond(p) { return `vol(${p.w}) < ${p.t}`; },
+  },
+  {
     id: 'squeeze_on', label: 'BB/KC squeeze', family: 'volatility',
     params: {},
     cond() { return 'squeeze()'; },
@@ -147533,6 +148030,18 @@ const LAB_EXITS = [
     mods(p) { return ` tsl(${p.t}%)`; },
   },
   {
+    // V434 — ATR TRAIL (the ensemble stack's layer ③): a chandelier exit —
+    // the trail sits at the rolling extreme minus mult × ATR(p)
+    // (.long = highest-high side, .short = lowest-low side). NOT an order
+    // modifier: it emits a real exit RULE after the entries (the mods()
+    // string is empty), because the level moves with ATR every bar.
+    // The k=6-style wide multipliers make it catastrophe insurance (fires
+    // rarely); k=3 makes it a working trend exit.
+    id: 'atr_trail', label: 'ATR trail (chandelier)', useSignalExit: false,
+    params: { p: [14, 30, 2], m: [3, 8, 0.5] },
+    mods(p, hp) { return ''; },
+  },
+  {
     id: 'opp_signal', label: 'Opposite signal', useSignalExit: true,
     params: {},
     mods() { return ''; },
@@ -147563,16 +148072,16 @@ function labSignalPool() {
 // quiet market dies the moment volatility doubles), so the pools are
 // weighted toward the volatility-agnostic opposite-signal exit and the
 // dedicated modes strip exactly what their name promises:
-//   'any'    — SL+TP, SL, TP, trailing and signal exits (signal 2× weight)
+//   'any'    — SL+TP, SL, TP, trailing, ATR trail and signal exits (signal 2× weight)
 //   'no_tp'  — NO take-profit orders (sl_tp collapses to SL-only; TP gone)
-//   'no_sl'  — NO stop-loss orders — sl AND trailing stop are both stops
+//   'no_sl'  — NO stop-loss orders — sl AND trailing stop AND the ATR trail are all stops
 //   'signal' — opposite-signal exits only, zero fixed-percent orders
 const LAB_EXITS_SIGNAL_ONLY = LAB_EXITS.filter((e) => e.id === 'opp_signal');
-const LAB_EXITS_NO_TP = ['sl', 'tsl', 'opp_signal', 'opp_signal']
+const LAB_EXITS_NO_TP = ['sl', 'tsl', 'atr_trail', 'opp_signal', 'opp_signal']
   .map((id) => LAB_EXITS.find((e) => e.id === id));
 const LAB_EXITS_NO_SL = ['tp', 'opp_signal', 'opp_signal']
   .map((id) => LAB_EXITS.find((e) => e.id === id));
-const LAB_EXITS_ANY = ['sl_tp', 'sl', 'tp', 'tsl', 'opp_signal', 'opp_signal']
+const LAB_EXITS_ANY = ['sl_tp', 'sl', 'tp', 'tsl', 'atr_trail', 'opp_signal', 'opp_signal']
   .map((id) => LAB_EXITS.find((e) => e.id === id));
 function labExitPool(mode) {
   if (mode === 'signal') return LAB_EXITS_SIGNAL_ONLY;
@@ -147597,10 +148106,113 @@ function labClampExit(exit, mode) {
   }
   if (mode === 'no_sl') {
     if (id === 'sl_tp') return { id: 'tp', params: { tp: exit.params?.tp ?? 14 } };
-    if (id === 'sl' || id === 'tsl') return { id: 'opp_signal', params: {} };
+    // V434 — the ATR trail IS a stop (a chandelier trailing stop): the
+    // no-sl law strips it to the signal exit, same as tsl.
+    if (id === 'sl' || id === 'tsl' || id === 'atr_trail') return { id: 'opp_signal', params: {} };
     return exit;
   }
   return exit;
+}
+
+// ============================================================
+// V434 — VOTE CATALOG (the ensemble stack's layer ①). STATE conditions
+// (line > signal, plus > minus, fast MA > slow MA) — NOT cross events:
+// a vote is "this genome is currently bullish/bearish", so members can
+// agree or disagree on any bar. The consensus entry is
+//   n_of(k, member1, member2, member3)
+// (at least k bullish for long, the mirrored conds for short), and the
+// consensus-break exit is its negation. Slow windows by design — the
+// research found classic fast parameters (MACD 12/26/9) break ensembles.
+// ============================================================
+
+const LAB_VOTES = [
+  {
+    id: 'macd_state', label: 'MACD state', family: 'trend',
+    params: { f: [15, 34, 1], s: [25, 60, 1], g: [30, 80, 5] },
+    cond(p, side, hp) {
+      const H = hp || ((k, v) => v);
+      const s = H('s', Math.max(p.s, p.f + 5));
+      const g = H('g', Math.max(p.g, s + 10));
+      return side === 'long'
+        ? `macd(${p.f}, ${s}, ${g}).line > macd(${p.f}, ${s}, ${g}).signal`
+        : `macd(${p.f}, ${s}, ${g}).line < macd(${p.f}, ${s}, ${g}).signal`;
+    },
+  },
+  {
+    id: 'vi_state', label: 'Vortex state', family: 'trend',
+    params: { p: [14, 45, 1] },
+    cond(p, side) {
+      return side === 'long'
+        ? `vi(${p.p}).plus > vi(${p.p}).minus`
+        : `vi(${p.p}).plus < vi(${p.p}).minus`;
+    },
+  },
+  {
+    id: 'tema_state', label: 'TEMA spread', family: 'trend',
+    params: { f: [20, 45, 5], s: [50, 90, 5] },
+    cond(p, side, hp) {
+      const H = hp || ((k, v) => v);
+      const s = H('s', Math.max(p.s, p.f + 15));
+      return side === 'long'
+        ? `tema(c, ${p.f}) > tema(c, ${s})`
+        : `tema(c, ${p.f}) < tema(c, ${s})`;
+    },
+  },
+  {
+    id: 'ema_state', label: 'EMA spread', family: 'trend',
+    params: { f: [15, 50, 5], s: [60, 200, 10] },
+    cond(p, side, hp) {
+      const H = hp || ((k, v) => v);
+      const s = H('s', Math.max(p.s, p.f + 20));
+      return side === 'long'
+        ? `ema(c, ${p.f}) > ema(c, ${s})`
+        : `ema(c, ${p.f}) < ema(c, ${s})`;
+    },
+  },
+  {
+    id: 'supertrend_state', label: 'SuperTrend side', family: 'trend',
+    params: { p: [10, 30, 2], m: [2, 4, 0.5] },
+    cond(p, side) {
+      return side === 'long'
+        ? `supertrend(${p.p}, ${p.m}).trend > 0`
+        : `supertrend(${p.p}, ${p.m}).trend < 0`;
+    },
+  },
+  {
+    id: 'kalman_state', label: 'Kalman side', family: 'trend',
+    params: {},
+    cond(_p, side) {
+      return side === 'long' ? 'c > kalman()' : 'c < kalman()';
+    },
+  },
+];
+
+function labVoteById(id) { return LAB_VOTES.find((v) => v.id === id); }
+
+// The genome's vote layer, or null. Corrupt JSON (missing members, < 2
+// usable members) degrades to null — codegen falls back to the plain
+// signal entry, it never breaks.
+function labVoteAlive(g) {
+  if (!g.vote || !Array.isArray(g.vote.members)) return null;
+  const usable = g.vote.members.filter((m) => m && labVoteById(m.id));
+  if (usable.length < 2) return null;
+  return { k: Math.min(Math.max(2, g.vote.k | 0 || 2), usable.length), members: usable };
+}
+
+// Build the consensus condition for one side. Member params are hoisted
+// under v1_ / v2_ / v3_ prefixes (no collisions with the main signal's
+// names, mirroring the s2_ combo convention).
+function labVoteCondition(g, side, lawFor) {
+  const v = labVoteAlive(g);
+  if (!v) return null;
+  const conds = [];
+  v.members.forEach((m, i) => {
+    const def = labVoteById(m.id);
+    const px = hoistProxy(m.params, def.params, (key) => ({ name: `v${i + 1}_${key}`, kind: key }), lawFor ? lawFor(`v${i + 1}`) : null);
+    conds.push(def.cond(px, side, px.__hp));
+  });
+  if (conds.length < 2) return null;
+  return `n_of(${v.k}, ${conds.join(', ')})`;
 }
 
 // ============================================================
@@ -147786,6 +148398,9 @@ function runLabOp(name, rng, g, sidesMode = 'both', specs = null, prof = null, c
   switch (name) {
 
     case 'tweak_sig': {
+      // V434 — with a consensus the signal entry is not in the code (the
+      // vote replaced it): tuning the dormant params is wasted budget.
+      if (labVoteAlive(g)) return null;
       const keys = Object.keys(g.signal.params);
       if (!keys.length) return null;
       const k = randChoice(rng, keys);
@@ -147825,6 +148440,9 @@ function runLabOp(name, rng, g, sidesMode = 'both', specs = null, prof = null, c
     }
 
     case 'swap_signal': {
+      // V434 — with a consensus the signal entry is dormant; swapping the
+      // hidden signal changes nothing in the code. vote_del is the way out.
+      if (labVoteAlive(g)) return null;
       // MTF PRESENCE — ~15% of full signal swaps reach for a higher-
       // timeframe variant when one exists (multi-timeframe strategies
       // used to be too rare in the boards: uniform sampling over the
@@ -147894,7 +148512,10 @@ function runLabOp(name, rng, g, sidesMode = 'both', specs = null, prof = null, c
     // combo_swap re-rolls the combo keeping the mode; combo_mode flips
     // AND<->OR; tweak_combo steps one combo parameter.
     case 'combo_add': {
-      if (g.combo) return null;
+      // V434 — the consensus already IS the multi-family combination;
+      // a combo twin on a vote genome would bloat the entry line for
+      // nothing (and the seed suppresses combos there too).
+      if (g.combo || labVoteAlive(g)) return null;
       const lab = ctx?.lab;
       const mainSig = lab ? labSignalById(g.signal.id) : null;
       const sig2 = lab && lab._pickComboSignal
@@ -148065,6 +148686,151 @@ function runLabOp(name, rng, g, sidesMode = 'both', specs = null, prof = null, c
       const pool = (wide ? [1, 2, 3, 5] : [1, 2, 3]).filter((x) => x !== child.lev);
       child.lev = randChoice(rng, pool);
       return { genome: child, desc: `leverage → ${child.lev}×` };
+    }
+
+    // ============================================================
+    // V434 — STACK LAYER OPERATORS (the ensemble stack in Invent)
+    // ============================================================
+
+    case 'vote_add': {
+      // Attach a strict consensus: 2–3 state families vote, the entry
+      // becomes n_of(k, members…) and the signal exit becomes its break.
+      // Not combinable with an order-modifier-only exit? It is — the vote
+      // only needs a SIGNAL exit to have something to negate; order exits
+      // (sl/tp/tsl/atr_trail) keep working as the sole exit path.
+      if (labVoteAlive(g)) return null;
+      const child = cloneGenome(g);
+      const n = rng() < 0.7 ? 3 : 2;
+      const members = [];
+      const used = new Set();
+      const fams = (prof && prof._votePool) || LAB_VOTES;
+      while (members.length < n && used.size < fams.length) {
+        const f = randChoice(rng, fams);
+        if (used.has(f.id)) continue;
+        used.add(f.id);
+        members.push({
+          id: f.id,
+          params: randomParams(rng, (specs && specs.votes && specs.votes[f.id]) || f.params),
+        });
+      }
+      if (members.length < 2) return null;
+      child.vote = { k: members.length === 2 ? 2 : (rng() < 0.8 ? 2 : 3), members };
+      return { genome: child, desc: `vote ${child.vote.k}/${members.length} consensus` };
+    }
+
+    case 'vote_del': {
+      if (!labVoteAlive(g)) return null;
+      const child = cloneGenome(g);
+      child.vote = null;
+      return { genome: child, desc: '− consensus (signal entry)' };
+    }
+
+    case 'vote_tweak': {
+      const v = labVoteAlive(g);
+      if (!v) return null;
+      const child = cloneGenome(g);
+      const r = rng();
+      if (r < 0.45) {
+        // one notch of one member's parameter
+        const mi = Math.floor(rng() * child.vote.members.length);
+        const mem = child.vote.members[mi];
+        const keys = Object.keys(mem.params);
+        if (!keys.length) return null;
+        const k = randChoice(rng, keys);
+        const def = labVoteById(mem.id);
+        const spec = (specs && specs.votes && specs.votes[mem.id]?.[k]) || def.params[k];
+        mem.params[k] = tweakInSpec(rng, spec, mem.params[k], jumpP);
+        return { genome: child, desc: `vote: ${def.label}.${k} → ${mem.params[k]}` };
+      } else if (r < 0.7) {
+        // swap a member for another family (not already present)
+        const mi = Math.floor(rng() * child.vote.members.length);
+        const have = new Set(child.vote.members.map((m) => m.id));
+        const pool = LAB_VOTES.filter((f) => !have.has(f.id) || f.id === child.vote.members[mi].id);
+        const f = randChoice(rng, pool);
+        child.vote.members[mi] = {
+          id: f.id,
+          params: randomParams(rng, (specs && specs.votes && specs.votes[f.id]) || f.params),
+        };
+        return { genome: child, desc: `vote member → ${f.label}` };
+      }
+      // move the quorum k (2 <-> 3; with 2 members k stays 2)
+      if (child.vote.members.length < 3) return null;
+      child.vote.k = child.vote.k === 2 ? 3 : 2;
+      return { genome: child, desc: `vote quorum → ${child.vote.k}` };
+    }
+
+    case 'lock_add': {
+      // Profit-lock needs leverage above 1× to be meaningful at all
+      // (a pinned leverage(1) genome cannot be de-levered further).
+      if (g.lock) return null;
+      if (ctx?.lab?.options?.levMode === 'none') return null;
+      if (!g.levVol && (g.lev | 0) < 2) return null;
+      const child = cloneGenome(g);
+      child.lock = {
+        thr: randChoice(rng, [25, 30, 35, 40, 45, 50]),
+        f:   randChoice(rng, [0.4, 0.5, 0.6]),
+      };
+      return { genome: child, desc: `+ lock ${child.lock.thr}%×${child.lock.f}` };
+    }
+
+    case 'lock_del': {
+      if (!g.lock) return null;
+      const child = cloneGenome(g);
+      child.lock = null;
+      return { genome: child, desc: '− lock' };
+    }
+
+    case 'lock_tweak': {
+      if (!g.lock) return null;
+      const child = cloneGenome(g);
+      if (rng() < 0.6) {
+        child.lock.thr = Math.max(20, Math.min(60, child.lock.thr + randChoice(rng, [-10, -5, 5, 10])));
+        return { genome: child, desc: `lock thr → ${child.lock.thr}%` };
+      }
+      const pool = [0.4, 0.5, 0.6].filter((x) => x !== child.lock.f);
+      child.lock.f = randChoice(rng, pool);
+      return { genome: child, desc: `lock factor → ×${child.lock.f}` };
+    }
+
+    case 'lev2_add': {
+      // Double vol-target only makes sense on the vol-target arm.
+      if (g.levVol2 || !g.levVol) return null;
+      if (ctx?.lab?.options?.levMode !== 'vol') return null;
+      const child = cloneGenome(g);
+      child.levVol2 = {
+        t2: randChoice(rng, [30, 40, 50, 60]),
+        w2: randChoice(rng, [40, 60, 80, 100]),
+        lo: randChoice(rng, [0.5, 0.6, 0.75]),
+        hi: randChoice(rng, [1, 1.25, 1.5]),
+        w1: 30,
+      };
+      return { genome: child, desc: `+ strat vol-target ${child.levVol2.t2}%` };
+    }
+
+    case 'lev2_del': {
+      if (!g.levVol2) return null;
+      const child = cloneGenome(g);
+      child.levVol2 = null;
+      return { genome: child, desc: '− strat vol-target' };
+    }
+
+    case 'lev2_tweak': {
+      if (!g.levVol2) return null;
+      const child = cloneGenome(g);
+      const v2 = child.levVol2;
+      const r = rng();
+      if (r < 0.35) {
+        v2.t2 = Math.max(20, Math.min(80, v2.t2 + randChoice(rng, [-10, -5, 5, 10])));
+        return { genome: child, desc: `strat VT target → ${v2.t2}%` };
+      } else if (r < 0.6) {
+        v2.w2 = Math.max(40, Math.min(120, v2.w2 + randChoice(rng, [-20, -10, 10, 20])));
+        return { genome: child, desc: `strat VT window → ${v2.w2}` };
+      } else if (r < 0.8) {
+        v2.lo = randChoice(rng, [0.4, 0.5, 0.6, 0.75]);
+        return { genome: child, desc: `strat VT floor → ${v2.lo}` };
+      }
+      v2.hi = randChoice(rng, [1, 1.25, 1.5, 2]);
+      return { genome: child, desc: `strat VT cap → ${v2.hi}` };
     }
 
     // GP CROSSOVER — recombination of two leaderboard genomes (sexual
@@ -148338,6 +149104,30 @@ function cloneGenome(g) {
     // runner derives the per-entry leverage from the symbol's own
     // trailing volatility (quiet coin → more, wild coin → less).
     levVol:  g.levVol || null,
+    // V434 — DOUBLE VOL-TARGET: { t2, w2, lo, hi, w1? } — when set, the
+    // levVol genome emits the product expression instead of leverage(vol(t)).
+    levVol2: g.levVol2 ? {
+      t2: Number(g.levVol2.t2) || 40,
+      w2: Number(g.levVol2.w2) || 60,
+      lo: isFinite(Number(g.levVol2.lo)) ? Number(g.levVol2.lo) : 0.5,
+      hi: isFinite(Number(g.levVol2.hi)) ? Number(g.levVol2.hi) : 1.5,
+      w1: Number(g.levVol2.w1) || 30,
+    } : null,
+    // V434 — PROFIT-LOCK: { thr, f } — leverage ×f once unrealized PnL
+    // crosses +thr% for this position (an @counter latch in the code).
+    lock:    g.lock ? {
+      thr: Number(g.lock.thr) || 40,
+      f:   isFinite(Number(g.lock.f)) ? Number(g.lock.f) : 0.5,
+    } : null,
+    // V434 — VOTE (strict consensus): { k, members: [{ id, params }] } —
+    // the entry hypothesis becomes n_of(k, member conds), the signal exit
+    // (when signal-based) becomes its negation. Deep-copied like combo.
+    vote:    g.vote ? {
+      k: Math.min(Math.max(2, g.vote.k | 0 || 2), 3),
+      members: (g.vote.members || []).map((m) => ({
+        id: m.id, params: { ...(m.params || {}) },
+      })).filter((m) => labVoteById(m.id)),
+    } : null,
   };
 }
 
@@ -148908,12 +149698,32 @@ function genomeLevLines(g) {
     out.push('leverage(1)');
     out.push('');
   } else if (g.levVol) {
+    if (g.levVol2) {
+      // V434 — DOUBLE VOL-TARGET (the ensemble stack's layer ⑦): ONE
+      // expression leverage multiplies two clips — VT1 (the symbol's price
+      // vol target, same t1 as the plain vol-target arm, window w1) ×
+      // VT2 (the STRATEGY's own equity vol target t2, window w2, its own
+      // floor/ceiling). strat_vol(n) is the strategy's realized annualized
+      // volatility as a decimal; while the equity is still flat it reads 0
+      // and the multiplier takes the hi clip (the same warmup convention
+      // as the plain vol-target's sd=0 → cap). The engine clamps the final
+      // leverage to [1, 125] — no sub-1× margin on a real exchange.
+      const t1 = hoistParam('levvol', g.levVol, null, 'levvol');
+      const w1 = hoistParam('levvolw', g.levVol2.w1 || 30, [20, 120, 10], 'levvolw');
+      const t2 = hoistParam('lev2t', g.levVol2.t2, [20, 80, 5], 'lev2t');
+      const w2 = hoistParam('lev2w', g.levVol2.w2, [40, 120, 10], 'lev2w');
+      const lo = hoistParam('lev2lo', g.levVol2.lo, [0.4, 0.8, 0.1], 'lev2lo');
+      const hi = hoistParam('lev2hi', g.levVol2.hi, [1, 2, 0.25], 'lev2hi');
+      out.push(`leverage = clip(${t1 ? mark(t1) : fmtNum(g.levVol)} / 100 / vol(${w1 ? mark(w1) : fmtNum(g.levVol2.w1 || 30)}), 1, 6) * clip(${t2 ? mark(t2) : fmtNum(g.levVol2.t2)} / 100 / strat_vol(${w2 ? mark(w2) : fmtNum(g.levVol2.w2)}), ${lo ? mark(lo) : fmtNum(g.levVol2.lo)}, ${hi ? mark(hi) : fmtNum(g.levVol2.hi)})`);
+      out.push('');
+    } else {
     // VOL-TARGET leverage: per-entry leverage from the symbol's own
     // trailing volatility (see the runner's applyVolLeverage). One code
     // works across coins with different volatility.
     const nm = hoistParam('levvol', g.levVol, null, 'levvol');
     out.push(`leverage(vol(${nm ? mark(nm) : fmtNum(g.levVol)}))`);
     out.push('');
+    }
   } else if (g.lev > 1) {
     const nm = hoistParam('lev', g.lev, null, 'lev');
     out.push(`leverage(${nm ? mark(nm) : fmtNum(g.lev)})`);
@@ -148956,6 +149766,13 @@ function genomeToCodeSingleBody(g) {
   const sigPx = hoistProxy(g.signal.params, sig.params, null, lawFor('sig'));
   const { entry, exit } = sig.gen(sigPx, g.side, sigPx.__hp);
 
+  // V434 — VOTE LAYER: when the genome carries a consensus, the entry
+  // hypothesis is n_of(k, members…) and the SIGNAL exit (when the exit
+  // family is signal-based) becomes the consensus BREAK — its negation.
+  // A corrupt vote degrades to null and the plain signal path runs.
+  const vote = labVoteAlive(g);
+  const voteCond = vote ? labVoteCondition(g, g.side, lawFor) : null;
+
   // U15 — FLIP (stop-and-reverse). When the run law (or the genome
   // itself) asks for it, a one-sided strategy never returns to flat on
   // its exit signal: it REVERSES into the opposite side at the same
@@ -148979,7 +149796,7 @@ function genomeToCodeSingleBody(g) {
   // close() is a no-op from flat. NOTE: the entry rule's @once/@cooldown
   // state (if the user adds one in the editor) now governs the initial
   // entry AND the flip-back — one setup, one state.
-  const flipOn  = !!g.flip && !g.dual && !!ex.useSignalExit && !!exit;
+  const flipOn  = !!g.flip && !g.dual && !!ex.useSignalExit && !!(voteCond || exit);
   const sideGuard = g.side === 'long' ? 'pos.side != "long"' : 'pos.side != "short"';
   const inPos     = g.side === 'long' ? 'pos.side == "long"' : 'pos.side == "short"';
   const verb      = g.side === 'long' ? 'buy' : 'short';
@@ -148996,6 +149813,9 @@ function genomeToCodeSingleBody(g) {
       ? `(${entry} || ${combo.entry2})`
       : `${entry} && ${combo.entry2}`;
   }
+  // V434 — the consensus REPLACES the signal entry when present (the
+  // genomes' own signal stays in the JSON for desc/fallback only).
+  if (voteCond) entryExpr = voteCond;
 
   // The hypothesis (signal + filters) — the entry condition. With U50
   // the SAME rule serves the initial entry (from flat) and the flip-back
@@ -149011,7 +149831,13 @@ function genomeToCodeSingleBody(g) {
 
   const expx = hoistProxy(g.exit.params, ex.params, (key) => ({ name: `x_${key}`, kind: key }));
 
+  // V434 — PROFIT-LOCK: with the latch the entry action resets the
+  // @counter lk first (the lock rule below re-arms per position).
+  const lockOn = !!g.lock;
+  const entryReset = lockOn ? 'lk = 0; ' : '';
+
   const lines = [];
+  if (lockOn) { lines.push('@counter lk'); lines.push(''); }
   lines.push('// Strategy Lab — auto-invented strategy');
   lines.push('// ' + genomeDesc(g));
   lines.push('// genome: ' + JSON.stringify(g));
@@ -149019,15 +149845,20 @@ function genomeToCodeSingleBody(g) {
   lines.push(...genomeLevLines(g));
   lines.push(`entry: ${entryConds.join(' && ')}`);
   lines.push(flipOn
-    ? `  => { close(); ${verb}(${genomeSizeMark(g)}%)${ex.mods(expx, expx.__hp)} }`
-    : `  => ${verb}(${genomeSizeMark(g)}%)${ex.mods(expx, expx.__hp)}`);
+    ? `  => { ${entryReset}close(); ${verb}(${genomeSizeMark(g)}%)${ex.mods(expx, expx.__hp)} }`
+    : lockOn
+      ? `  => { ${entryReset}${verb}(${genomeSizeMark(g)}%)${ex.mods(expx, expx.__hp)} }`
+      : `  => ${verb}(${genomeSizeMark(g)}%)${ex.mods(expx, expx.__hp)}`);
 
-  if (ex.useSignalExit && exit) {
+  if (ex.useSignalExit && (voteCond || exit)) {
     // U14 — with a combo the position leaves when EITHER hypothesis
     // flips to the opposite side (A.exit || B.exit); parentheses keep
     // the `&& ${inPos}` guard outside the alternation.
-    let exitExpr = exit;
-    if (combo && combo.exit2) exitExpr = `(${exit} || ${combo.exit2})`;
+    // V434 — with a consensus the position leaves when the vote BREAKS
+    // (fewer than k members still agree) or the (combo) alternate exit
+    // fires — whichever comes first.
+    let exitExpr = voteCond ? `!(${voteCond})` : exit;
+    if (combo && combo.exit2) exitExpr = `(${exitExpr} || ${combo.exit2})`;
     lines.push('');
     lines.push(`exit: ${exitExpr} && ${inPos}`);
     // U15/U50 — with flip the exit REVERSES into the opposite side
@@ -149035,6 +149866,27 @@ function genomeToCodeSingleBody(g) {
     lines.push(flipOn
       ? `  => { close(); ${oppVerb}(${genomeSizeMark(g)}%)${ex.mods(expx, expx.__hp)} }`
       : '  => close()');
+  }
+
+  // V434 — ATR TRAIL exit rule (the chandelier family carries NO order
+  // modifiers, so without this rule the family would exit nothing).
+  if (ex.id === 'atr_trail') {
+    lines.push('');
+    lines.push(g.side === 'long'
+      ? `exit: c < chandelier(${expx.p}, ${expx.m}).long && pos.side == "long"`
+      : `exit: c > chandelier(${expx.p}, ${expx.m}).short && pos.side == "short"`);
+    lines.push('  => close()');
+  }
+
+  // V434 — PROFIT-LOCK rule: once unrealized PnL is above the threshold,
+  // halve the leverage once for the rest of the position (lk latch; the
+  // entries above reset it, so the next position re-arms).
+  if (lockOn) {
+    const lThr = hoistParam('lockthr', g.lock.thr, [20, 60, 5], 'lockthr');
+    const lFac = hoistParam('lockf', g.lock.f, [0.4, 0.6, 0.1], 'lockf');
+    lines.push('');
+    lines.push(`lock: pos.side != "flat" && pos.pnl_pct > ${lThr ? mark(lThr) : fmtNum(g.lock.thr)} && lk == 0`);
+    lines.push(`  => { lk = 1; leverage = max(1, pos.leverage * ${lFac ? mark(lFac) : fmtNum(g.lock.f)}) }`);
   }
   return lines.join('\n');
 }
@@ -149062,6 +149914,11 @@ function genomeToCodeDualBody(g) {
   const L = sig.gen(LPx, 'long', LPx.__hp);
   const S = sig.gen(SPx, 'short', SPx.__hp);
 
+  // V434 — VOTE LAYER per side: the consensus replaces each side's signal
+  // entry, and the signal exit (when signal-based) becomes the vote BREAK.
+  const voteCondL = labVoteAlive(g) ? labVoteCondition(g, 'long', lawFor) : null;
+  const voteCondS = labVoteAlive(g) ? labVoteCondition(g, 'short', lawFor) : null;
+
   // U14 — combo conditions per side (mirrored like the main signal).
   const comboL = labComboConditions(g, 'long');
   const comboS = labComboConditions(g, 'short');
@@ -149072,14 +149929,19 @@ function genomeToCodeDualBody(g) {
       : `${mainEntry} && ${combo.entry2}`;
   };
 
+  // V434 — PROFIT-LOCK: both entries reset the latch; one shared lock rule.
+  const lockOn = !!g.lock;
+  const entryReset = lockOn ? 'lk = 0; ' : '';
+
   const lines = [];
+  if (lockOn) { lines.push('@counter lk'); lines.push(''); }
   lines.push('// Strategy Lab — auto-invented dual-side strategy');
   lines.push('// ' + genomeDesc(g));
   lines.push('// genome: ' + JSON.stringify(g));
   lines.push('');
   lines.push(...genomeLevLines(g));
 
-  const longConds = [withCombo(L.entry, comboL), 'pos.side != "long"'];
+  const longConds = [withCombo(voteCondL || L.entry, comboL), 'pos.side != "long"'];
   for (let i = 0; i < g.filters.length; i++) {
     const f = g.filters[i];
     const fDef = labFilterById(f.id);
@@ -149087,9 +149949,11 @@ function genomeToCodeDualBody(g) {
     longConds.push(fDef.cond(fpx, 'long', fpx.__hp));
   }
   lines.push(`entryLong: ${longConds.join(' && ')}`);
-  lines.push(`  => buy(${genomeSizeMark(g)}%)${ex.mods(expx, expx.__hp)}`);
+  lines.push(lockOn
+    ? `  => { ${entryReset}buy(${genomeSizeMark(g)}%)${ex.mods(expx, expx.__hp)} }`
+    : `  => buy(${genomeSizeMark(g)}%)${ex.mods(expx, expx.__hp)}`);
 
-  const shortConds = [withCombo(S.entry, comboS), 'pos.side != "short"'];
+  const shortConds = [withCombo(voteCondS || S.entry, comboS), 'pos.side != "short"'];
   for (let i = 0; i < g.filters.length; i++) {
     const f = g.filters[i];
     const fDef = labFilterById(f.id);
@@ -149098,18 +149962,42 @@ function genomeToCodeDualBody(g) {
   }
   lines.push('');
   lines.push(`entryShort: ${shortConds.join(' && ')}`);
-  lines.push(`  => short(${genomeSizeMark(g)}%)${ex.mods(expx, expx.__hp)}`);
+  lines.push(lockOn
+    ? `  => { ${entryReset}short(${genomeSizeMark(g)}%)${ex.mods(expx, expx.__hp)} }`
+    : `  => short(${genomeSizeMark(g)}%)${ex.mods(expx, expx.__hp)}`);
 
   if (ex.useSignalExit) {
     // U14 — combo exits: either signal's opposite side closes the position.
-    const exitL = comboL && comboL.exit2 ? `(${L.exit} || ${comboL.exit2})` : L.exit;
-    const exitS = comboS && comboS.exit2 ? `(${S.exit} || ${comboS.exit2})` : S.exit;
+    // V434 — with a consensus the exit is the vote BREAK per side.
+    const exitL0 = voteCondL ? `!(${voteCondL})` : L.exit;
+    const exitS0 = voteCondS ? `!(${voteCondS})` : S.exit;
+    const exitL = comboL && comboL.exit2 ? `(${exitL0} || ${comboL.exit2})` : exitL0;
+    const exitS = comboS && comboS.exit2 ? `(${exitS0} || ${comboS.exit2})` : exitS0;
     lines.push('');
     lines.push(`exitLong: ${exitL} && pos.side == "long"`);
     lines.push('  => close()');
     lines.push('');
     lines.push(`exitShort: ${exitS} && pos.side == "short"`);
     lines.push('  => close()');
+  }
+
+  // V434 — ATR TRAIL exit rules (both sides).
+  if (ex.id === 'atr_trail') {
+    lines.push('');
+    lines.push(`exitLong: c < chandelier(${expx.p}, ${expx.m}).long && pos.side == "long"`);
+    lines.push('  => close()');
+    lines.push('');
+    lines.push(`exitShort: c > chandelier(${expx.p}, ${expx.m}).short && pos.side == "short"`);
+    lines.push('  => close()');
+  }
+
+  // V434 — PROFIT-LOCK rule (shared by both sides).
+  if (lockOn) {
+    const lThr = hoistParam('lockthr', g.lock.thr, [20, 60, 5], 'lockthr');
+    const lFac = hoistParam('lockf', g.lock.f, [0.4, 0.6, 0.1], 'lockf');
+    lines.push('');
+    lines.push(`lock: pos.side != "flat" && pos.pnl_pct > ${lThr ? mark(lThr) : fmtNum(g.lock.thr)} && lk == 0`);
+    lines.push(`  => { lk = 1; leverage = max(1, pos.leverage * ${lFac ? mark(lFac) : fmtNum(g.lock.f)}) }`);
   }
   return lines.join('\n');
 }
@@ -149128,8 +150016,16 @@ function genomeDesc(g) {
   // U19 — the adaptive law in the description ("… · adaptive(lo←atr) · …")
   const law = labAdaptAlive(g, g.adapt);
   const adaptTag = law ? ` · adaptive(${law.key}←${law.basis})` : '';
-  const levTag = g.levNone ? 'no lev' : (g.levVol ? `vol ${g.levVol}%` : (g.lev > 1 ? `${g.lev}×` : ''));
-  return `${sideTag} · ${sig.label}${comboLbl} · ${ex.label}${flipTag}${adaptTag}` +
+  // V434 — the consensus in the description ("… · vote 2/3: MACD state+Vortex state+TEMA spread · …")
+  const vote = labVoteAlive(g);
+  const voteTag = vote
+    ? ` · vote ${vote.k}/${vote.members.length}: ${vote.members.map((m) => labVoteById(m.id)?.label || m.id).join('+')}`
+    : '';
+  // V434 — the profit-lock in the description ("… · lock 40%×0.5 · …")
+  const lockTag = g.lock ? ` · lock ${g.lock.thr}%×${g.lock.f}` : '';
+  const levTag = g.levNone ? 'no lev'
+    : (g.levVol ? `vol ${g.levVol}%${g.levVol2 ? `×strat ${g.levVol2.t2}%` : ''}` : (g.lev > 1 ? `${g.lev}×` : ''));
+  return `${sideTag} · ${sig.label}${comboLbl}${voteTag} · ${ex.label}${flipTag}${adaptTag}${lockTag}` +
     (f ? ` · ${f}` : '') + ` · ${g.size}%${levTag ? ` · ${levTag}` : ''}`;
 }
 
@@ -149996,6 +150892,9 @@ class StrategyLab {
       signals: scaleCat(LAB_SIGNALS),
       filters: scaleCat(LAB_FILTERS),
       exits:   scaleCat(LAB_EXITS),
+      // V434 — the vote catalog's scaled specs (the seed and vote_tweak
+      // read this.specs.votes[id][key]; the catalog params are the fallback).
+      votes:   scaleCat(LAB_VOTES),
     };
   }
 
@@ -150218,7 +151117,12 @@ class StrategyLab {
     // main one. Different-family only (a same-family twin adds nothing),
     // and its own random params. Profile-scaled probability: small
     // budgets stay mostly single-signal, wide budgets combine often.
-    const combo = this._maybeCombo(rng, sig);
+    // V434 — VOTE SEED: a small share of fresh genomes are born with a
+    // strict consensus (the ensemble stack's layer ①). A consensus REPLACES
+    // the signal entry, so a combo twin on the same genome is suppressed —
+    // n_of already IS the multi-family combination.
+    const vote = this._maybeVote(rng);
+    const combo = vote ? null : this._maybeCombo(rng, sig);
     const side = mode === 'long' ? 'long'
       : mode === 'short' ? 'short'
       : mode === 'dual'  ? 'dual'
@@ -150251,7 +151155,34 @@ class StrategyLab {
       lev:     noLev ? 1 : (volLev && rng() < 0.8 ? 1 : randChoice(rng, wide ? [1, 1, 1, 2, 2, 3, 3, 5] : [1, 1, 1, 2, 2, 3])),
       levVol:  !noLev && volLev && rng() < 0.8 ? randChoice(rng, [30, 40, 50, 60, 70]) : null,
       levNone: noLev || undefined,
+      // V434 — stack layers (all null unless the roll fires; the mutation
+      // ops add/remove/tune them on the board):
+      //   vote    — strict consensus ① (2–3 state families, n_of(k, …))
+      //   levVol2 — double vol-target ⑦ (VT2 on the strategy's own equity)
+      //   lock    — profit-lock ⑥ (leverage ×f after +thr% unrealized)
+      vote:    vote || null,
+      levVol2: null,
+      lock:    null,
     };
+    // V434 — DOUBLE VOL-TARGET seed: on the vol-target arm a share of
+    // genomes are born with the VT2 multiplier (the layer that took the
+    // research stack from Sharpe 1.91 / MDD −58.5% to 1.92 / −43.2%).
+    if (genome.levVol && !noLev && rng() < 0.25) {
+      genome.levVol2 = {
+        t2: randChoice(rng, [30, 40, 50, 60]),
+        w2: randChoice(rng, [40, 60, 80, 100]),
+        lo: randChoice(rng, [0.5, 0.6, 0.75]),
+        hi: randChoice(rng, [1, 1.25, 1.5]),
+        w1: 30,
+      };
+    }
+    // V434 — PROFIT-LOCK seed: only where leverage above 1× is possible.
+    if (!noLev && (genome.levVol || (genome.lev | 0) >= 2) && rng() < 0.15) {
+      genome.lock = {
+        thr: randChoice(rng, [25, 30, 35, 40, 45, 50]),
+        f:   randChoice(rng, [0.4, 0.5, 0.6]),
+      };
+    }
     // U19 — a small share of FRESH genomes are born adaptive: one
     // threshold already drifts with volatility/structure. The bandit
     // ops can add/remove laws later; this seed guarantees the feature
@@ -150281,6 +151212,27 @@ class StrategyLab {
   _maxFilters() {
     const rm = this.profile?.rangeMult || 1;
     return rm >= 3 ? 4 : rm >= 2 ? 3 : 2;
+  }
+
+  // V434 — VOTE SEED PICK: { k, members } | null. 2–3 distinct state
+  // families (the LAB_VOTES catalog) with their own random params; the
+  // quorum is 2 (the strict consensus the research confirmed) or, with
+  // three members, occasionally 3 (unanimity).
+  _maybeVote(rng) {
+    const rm = this.profile?.rangeMult || 1;
+    const p = rm >= 2 ? 0.16 : 0.08;
+    if (rng() >= p) return null;
+    const n = rng() < 0.7 ? 3 : 2;
+    const members = [];
+    const used = new Set();
+    while (members.length < n && used.size < LAB_VOTES.length) {
+      const f = randChoice(rng, LAB_VOTES);
+      if (used.has(f.id)) continue;
+      used.add(f.id);
+      members.push({ id: f.id, params: randomParams(rng, this.specs.votes?.[f.id] || f.params) });
+    }
+    if (members.length < 2) return null;
+    return { k: members.length === 2 ? 2 : (rng() < 0.8 ? 2 : 3), members };
   }
 
   // U14 — SIGNAL COMBO PICK: { mode, id, params } | null. Combines only
@@ -151278,13 +152230,12 @@ class StrategyLab {
       if (prev && prev.score >= part.fitness) continue;
       perCoin.set(coinName, {
         score: part.fitness,
-        genome: {
-          signal:  { id: g.signal.id, params: { ...g.signal.params } },
-          exit:    { id: g.exit.id, params: { ...g.exit.params } },
-          filters: (g.filters || []).map((f) => ({ id: f.id, params: { ...f.params } })),
-          side:    g.side, dual: g.dual, size: g.size,
-          lev:     g.lev, levVol: g.levVol, levNone: g.levNone,
-        },
+        // V434 — FULL deep copy (cloneGenome): the old field-by-field
+        // copy silently dropped combo / flip / adapt — and would have
+        // dropped the V434 stack layers (vote / lock / levVol2) too, so
+        // a promoted law champion would re-emit DIFFERENT code than the
+        // candidate that earned the spot.
+        genome: cloneGenome(g),
       });
     }
   }
@@ -154168,13 +155119,28 @@ window.__dslMarksV375 = (function () {
         return _symTf;
     }
     // the exposed record belongs to the current symbol/TF?
+    // V433 — FAIL-CLOSED (юзер: «загружается, но показываются марки
+    // сигнальные от старой свечи»): the old gate `if (!cur.sym && !cur.tf)
+    // return true` showed the record EVERYWHERE the current context could
+    // not be read — exactly the window in which a coin switch lives (the
+    // adapter is rebuilding, getSourceInfo still answers the OLD symbol or
+    // an empty one), so the old coin's marks were painted over the new
+    // chart. Now: an UNDETERMINED context hides the marks (fail-closed,
+    // they come back the frame the context is readable again), and a
+    // record WITHOUT its own sym+tf attribution never draws at all —
+    // unknown provenance must not claim any chart.
     function symTfMatch() {
         const a = state.active;
         if (!a) return false;
+        if (!a.sym && !a.tf) return false;      // unattributed record — hide
         const cur = curSymTf();
-        if (!cur.sym && !cur.tf) return true;   // source info unavailable — don't gate
+        if (!cur.sym && !cur.tf) return false;  // context unknown — hide
         if (cur.sym && a.sym && a.sym !== cur.sym) return false;
         if (cur.tf && a.tf && a.tf !== cur.tf) return false;
+        // only one axis is known: compare the axis we DO have; a record
+        // missing that axis is unattributed on it — hide.
+        if (cur.sym && !a.sym) return false;
+        if (cur.tf && !a.tf) return false;
         return true;
     }
 
@@ -154915,7 +155881,7 @@ window.__dslMarksV375 = (function () {
         const cur = curSymTf();
         const a = state.active;
         return {
-            version: 'v412',
+            version: 'v433',
             mode: state.mode,
             cfg: state.cfg,
             stamp: cur.stamp,
@@ -154937,7 +155903,7 @@ window.__dslMarksV375 = (function () {
     }
 
     return {
-        version: 'v412',
+        version: 'v433',
         setResult, clear, removeMarks: clear, clearIfOwnedBy, getActive,
         hasResult, isEnabled, setEnabled, getMode, setMode, renderOverlay,
         getConfig, setConfig,                   // V397: rich appearance settings
@@ -155239,8 +156205,19 @@ window.__dslMarksV375 = (function () {
         try { exp = a.exportAllCandles(); } catch (_) {}
         const arr = exp && exp.candles;
         if (!arr || arr.length < 30) return null;
-        const sym = String((exp && exp.symbol) || bind.sym || '').toUpperCase();
-        let tf = String((exp && exp.tf) || bind.tf || '');
+        // V433 — MID-SWAP GUARD (юзер: «переключаю на другую монету …
+        // показывается прошлая»): between the moment the binding flips to
+        // the NEW coin and the moment the NEW candles land in the store,
+        // exportAllCandles still serves the OLD coin's series. A watcher
+        // must never eat them (its signals would be computed on the wrong
+        // symbol and shown on the new chart): when BOTH sides know their
+        // identity and they disagree, the data is declared not ready.
+        const expSym = String((exp && exp.symbol) || '').trim().toUpperCase();
+        const expTf  = (() => { const t = String((exp && exp.tf) || '').trim(); return t === '1M' ? t : t.toLowerCase(); })();
+        if (expSym && expSym !== bind.sym) return null;
+        if (expTf && expTf !== bind.tf) return null;
+        const sym = expSym || bind.sym;
+        let tf = expTf || bind.tf;
         if (tf !== '1M') tf = tf.toLowerCase();
         const lastX = arr.length ? arr[arr.length - 1]._x : 0;
         if (_chartCache && _chartCache.len === arr.length && _chartCache.lastX === lastX &&
@@ -155261,7 +156238,8 @@ window.__dslMarksV375 = (function () {
         r.st = st;
         return changed;
     }
-    async function _evalOne(r) {
+    async function _evalOne(r, opts) {
+        const hard = !!(opts && opts.hard);    // explicit force — bypass the unchanged-dataset skip
         const st0 = r.st || {};
         // V429: chart-only data — the watcher eats the chart's own candles,
         // bit-identical with an editor run (точные-only).
@@ -155273,6 +156251,22 @@ window.__dslMarksV375 = (function () {
         const ast = _astFor(r.code);
         if (!ast) return _setErr(r, st0, 'parse error — fix the strategy code');
         const barT = ohlcv[ohlcv.length - 1].time;
+        // V433 — UNCHANGED-DATASET SKIP (юзер: «стратегии и данные не
+        // меняются — зачем считать?»): the signal set of a run is a pure
+        // function of the dataset; the activity clock below advances the
+        // window by wall clock WITHOUT re-running anything. So when the
+        // dataset signature (bar count + last bar OHLC — the forming candle
+        // mutates in place) is unchanged since the last SUCCESSFUL eval,
+        // the heavy StrategyRunner run is skipped and only the freshness
+        // stamp is refreshed (activity() hides states older than 90s).
+        // Exactness: identical inputs ⇒ identical signals — nothing is
+        // approximated, the run is just not repeated.
+        const lastC = ohlcv[ohlcv.length - 1];
+        const dsig = ohlcv.length + '|' + barT + '|' + lastC.open + '|' + lastC.high + '|' + lastC.low + '|' + lastC.close;
+        if (!hard && !st0.err && st0.dsig === dsig) {
+            st0.checkedAt = Date.now();        // freshness refresh — no re-run
+            return false;
+        }
         let res = null;
         try {
             // fee/slippage do not affect signals — and «пгл и прочее» never
@@ -155312,6 +156306,7 @@ window.__dslMarksV375 = (function () {
             nBars: ohlcv.length,
             checkedAt: Date.now(),
             err: null,
+            dsig: dsig,                        // V433 — the skip key of THIS eval
         };
         const changed = _sigKey(st) !== _sigKey(st0);
         r.st = st;
@@ -155323,21 +156318,40 @@ window.__dslMarksV375 = (function () {
     // current pass finishes. Every caller's promise resolves after its own
     // pass, so tests and UI actions can await real completion.
     let _chain = Promise.resolve();
-    function evalTick(force) {
-        const run = _chain.then(() => _evalAll(force === true), () => _evalAll(force === true));
+    function evalTick(force, noDefer) {
+        const run = _chain.then(() => _evalAll(force === true, noDefer === true), () => _evalAll(force === true, noDefer === true));
         _chain = run.then(() => {}, () => {});
         return run;
     }
     let _lastBindSig = null;
-    async function _evalAll(force) {
+    // V433 — SETTLE GATE: a coin/TF switch must not compete with the heavy
+    // engine runs («переключаю на другую монету … она может не загрузиться,
+    // особенно если оч много свечей»): a pass triggered right after the
+    // binding moved defers itself by BIND_SETTLE_MS so the new dataset
+    // finishes loading/painting first. Explicit user actions (add / enable /
+    // tab return) pass noDefer and run immediately.
+    const BIND_SETTLE_MS = 1200;
+    let _bindChangedAt = -1e12;
+    async function _evalAll(force, noDefer) {
         const bs = _bindSig();
-        if (!force && bs !== _lastBindSig) force = true;   // the chart moved — re-eval the new context immediately
+        const moved = (bs !== _lastBindSig);
+        if (moved) _bindChangedAt = Date.now();
+        if (!force && moved) force = true;   // the chart moved — re-eval the new context immediately
         _lastBindSig = bs;
+        if (!noDefer && (Date.now() - _bindChangedAt) < BIND_SETTLE_MS) {
+            setTimeout(() => { try { evalTick(force); } catch (_) {} }, BIND_SETTLE_MS);
+            return false;
+        }
         let changed = false;
         for (const r of _recs) {
             if (!r || !r.enabled || !r.code || !r.code.trim()) continue;
             if (!matchesChart(r)) continue;    // V429: asleep off its scope — no fetch, no eval, no error rows
-            try { if (await _evalOne(r)) changed = true; } catch (_) {}
+            try { if (await _evalOne(r, { hard: force === true })) changed = true; } catch (_) {}
+            // V433 — MACROTASK yield between watchers: each run is a long
+            // synchronous block; without a real event-loop pause several
+            // watchers chained into ONE unbroken block that froze
+            // pan/zoom/data loading for the whole pass.
+            await new Promise((res) => setTimeout(res, 0));
         }
         if (changed) _notify();
         else { try { _updateBadgeDom(); } catch (_) {} }
@@ -155578,21 +156592,24 @@ window.__dslMarksV375 = (function () {
     function _start() {
         if (_timer) return;
         _timer = setInterval(() => { try { evalTick(false); } catch (_) {} }, EVAL_MS);
-        // V429: three early kicks — the chart may still be loading at 2.5s
-        setTimeout(() => { try { evalTick(true); } catch (_) {} }, 2500);
-        setTimeout(() => { try { evalTick(true); } catch (_) {} }, 8000);
-        setTimeout(() => { try { evalTick(true); } catch (_) {} }, 15000);
+        // V429: three early kicks — the chart may still be loading at 2.5s.
+        // V433: force=false — the settle gate + dataset signature handle the
+        // late-arriving data honestly (an errored/changed state always
+        // re-runs), so the kicks no longer hard-re-run unchanged data.
+        setTimeout(() => { try { evalTick(false); } catch (_) {} }, 2500);
+        setTimeout(() => { try { evalTick(false); } catch (_) {} }, 8000);
+        setTimeout(() => { try { evalTick(false); } catch (_) {} }, 15000);
     }
     if (typeof document !== 'undefined') {
         document.addEventListener('visibilitychange', () => {
-            try { if (!document.hidden) evalTick(true); } catch (_) {}
+            try { if (!document.hidden) evalTick(true, true); } catch (_) {}   // V433: explicit — no settle defer
         });
     }
     _start();
 
     // ── public API ──
     window.__dslBgWatchV428 = {
-        version: 'v429',
+        version: 'v433',
         TF_LIST,
         list() { return _recs.slice(); },
         counts,
@@ -155625,7 +156642,7 @@ window.__dslMarksV375 = (function () {
             _recs.unshift(rec);
             _notify();
             try { _save(); } catch (_) {}   // V429: structural change → save NOW (a quick F5 must not lose it)
-            try { evalTick(true); } catch (_) {}
+            try { evalTick(true, true); } catch (_) {}   // V433: explicit add — run now, no settle defer
             return rec;
         },
         remove(id) {
@@ -155642,7 +156659,7 @@ window.__dslMarksV375 = (function () {
             r.enabled = !!on;
             _notify();
             try { _save(); } catch (_) {}   // V429: structural change → save NOW
-            if (r.enabled) { try { evalTick(true); } catch (_) {} }
+            if (r.enabled) { try { evalTick(true, true); } catch (_) {} }   // V433: explicit — no defer
             return true;
         },
         evalTick,
@@ -159756,7 +160773,15 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
         } else if (exp) {
             out.dyn = true;                       // leverage *= 2 / leverage++ …
         }
-        try { if (/volTarget|vol_target/i.test(code) || /\.\s*leverage\s*\(/.test(code)) out.dyn = true; } catch (_) {}
+        try {
+            // V433 — the dynamic set also covers EXPRESSION leverage
+            // (leverage = clip(1.5 / vol(80), 2, 3)): a leverage(...) call /
+            // assignment whose first token after `(` / `=` is not a digit
+            // (vol-target, clip(, @param, + …) marks the code as dynamic.
+            if (/volTarget|vol_target/i.test(code) ||
+                /\.\s*leverage\s*\(/.test(code) ||
+                /(?:\bset_)?\bleverage\s*(?:\(|\+=|-=|\*=|\/=|=)\s*[^0-9)\s]/.test(code)) out.dyn = true;
+        } catch (_) {}
         return out;
     }
     function _openAddBgDialog(preset) {
@@ -159805,7 +160830,7 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
             ? ('×' + seedLev + ' seed — ⚠ the code does not parse')
             : (levInfo.lev
                 ? ('×' + seedLev + ' — set by leverage(' + seedLev + ') in the code')
-                : ('×' + seedLev + ' seed (editor Lev)' + (levInfo.dyn ? ' — the code sets leverage dynamically (vol-target / per-order / +=)' : ' — no leverage(…) line in the code')));
+                : ('×' + seedLev + ' seed (editor Lev)' + (levInfo.dyn ? ' — the code sets leverage dynamically (vol-target / expression / per-order / +=)' : ' — no leverage(…) line in the code')));
         const dlg = document.createElement('div');
         dlg.className = 'ind-dsl-namedlg';
         // V430: grouped layout — WHAT / WHERE (scope checkboxes INLINE next to
