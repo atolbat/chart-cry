@@ -1,4 +1,12 @@
 <!DOCTYPE html>
+<!-- V436 — УМНЫЙ ИНВЕНТ: АНТИ-ОВЕРФИТ + ГЛАДКИЙ PNL + DSR + КОМПЛЕКСИТИ-ПЕРЕОЦЕНКА + TESTING-ТАБ + ЦЕНА-ФОН НА PnL-ГРАФИКЕ (юзер: «Улучши инвент, чтобы не было оверфитта и прочего. Сделай еще более интеллектуальным. Ищи работы по этой проблеме в инете. Плюс улучши комплексити очки — голосование и многопараметровые стратегии проходят с комплексити 5. Еще настройка: больше очков тому, чей PnL без провалов и держит прямую/экспоненту вверх. На графике PnL стратегии и холда — малозаметная линия цены в лог. WF/MC непонятны — засунь их и оптимайзер под одну вкладку с подтабами» — изучены Bailey & López de Prado «The Deflated Sharpe Ratio» (JPM 2014), «The Probability of Backtest Overfitting» (2015), CPCV из «Advances in Financial Machine Learning» (гл. 12), K-ratio Kestner/Zephyr, R²-линейность лог-эквити; взято на вооружение):
+① КОМПЛЕКСИТИ-ПЕРЕОЦЕНКА (degrees of freedom): правило-строка теперь несёт 1 + &&/||/clamp/clip + ПО ОДНОМУ ЗА КАЖДОЕ ТЮНИМОЕ ЧИСЛО (0/1/100 — структурные константы, бесплатны) + (члены−1) за каждый n_of(…) — выбор k-из-m сам является степенью свободы. Голос 2-из-3 «MACD 20/30/50 + VI(31) + TEMA 30/67» стоил 1 — теперь 11; двойной EMA-кросс 1 → 3. Парс n_of без полного парсинга: скобочная глубина, запятые верхнего уровня. Панцирный штраф и Max-complexity кап автоматически стали строже к параметровым стекам; кап/бейдж/фолбэк _cpx в UI — одна и та же метрика (движок — источник истины).
+② ГЛАДКИЙ PNL (поле «PnL shape»: Off/Mild/Normal/Strong, дефолт Normal; cfg.smooth → options.smoothMode, входит в _optsSig — кэши между рунами не смешиваются): очки за форму кривой эквити — R² регрессии лог-эквити на индекс бара (экспонента в лог-пространстве = прямая — обе желаемые формы), t-статистика наклона (K-ratio: наклон/SE — «выдерживает прямую вверх»), консистентность третей окна (первая/средняя/последняя треть зарабатывают), доп. штраф за просадку глубже 20% («без сильных провалов») и за отрицательные годы. Терм добавляется в labWindowScore ОБОИХ режимов (pnl/winrate) с тем же фактором малой выборки и в финальный full-period finalScore (тот же labSmoothBonus — поиск и публикация ранжируются одинаково). SLIM-СЕРИЯ: пуловые раннеры получают переиспользуемый Float64Array (slimArr, +8 к длине среза) — slim-режим теперь пишет эквити-% за бар (одна запись, ноль объектов), getResults отдаёт result.eqSeries {arr, n}; потребители читают сразу (массив переиспользуется ребайндом). МЕТРИКИ (labShapeStats/labEqMetrics — O(n) проходов, мемоизация result._eqM): r2∈[0,1], t=наклон/SE, трети, dd, per-bar Sharpe; цены логарифмируются, развал (v≤0) → метрик нет → бонуса нет.
+③ DSR-БЕЙДЖ (Bailey & López de Prado 2014, честная множественная проверка): на каждый полный eval движок собирает per-bar Sharpe тест-окна кандидата в Welford-статистику (_trackResultSr на трёх путях полного evalа); финальный rescore для каждой строки считает PSR по полному периоду (норм. CDF (Abramowitz–Stegun 7.1.26), skew/kurtosis доходностей) и ДУТЬЁТ её ожидаемым максимумом шума SR* = σ_trials·((1−γ)·Z(1−1/N) + γ·Z(1−1/(N·e))), N = число кандидатов рана, γ = 0.5772156649 (Эйлер) — labDeflatedSr. На карточках борда: «DSR 87%» (≥0.95 сильно, 0.5–0.95 вероятно, <0.5 похоже на удачу) + R² бейдж + «Y+ 6/9» лет в плюс. Всё display-only: DSR/Y+ не меняют ранжирование (финальный скор — только smooth-бонус).
+④ TESTING-ТАБ С ПОДТАБАМИ: Editor / Active / **Testing** / Invent — Optimize + Walk-Forward + Monte Carlo переехали под одну крышу с подтабами (сохранение ce_dsl_testsub_v1, легаси-значения 'optimize'/'wf'/'mc' маппятся в tests+подтаб), у каждого подтаба объяснение «What this does / When useful / How to read» — WF = «пере-оптимизация на скользящих train-окнах, проверка на СЛЕДУЮЩЕМ невиданном окне, WFE≈1 робастно», MC = «шаффл сделок последнего бэктеста — полоса удачи: CI доходностей, вероятность прибыли, распределение просадок; если 95%-полоса DD глубже исторического DD — исторический DD занижает риск», Optimize = «тюнинг @param-ов текущего драфта; параметр, переворачивающий PnL на ±1 шаг — оверфит, плато — робастность». Интро-хинт Invent перечисляет все анти-оверфит гейты.
+⑤ ЦЕНА-ФОН НА PnL-ГРАФИКЕ: _spark рисует МАЛОЗАМЕТНУЮ линию цены (rgba(139,148,158,.18), толщина 1) ПОД кривыми стратегии/холда в ЛОГ-шкале на СВОЕЙ оси (логарифм цены нормируется на высоту канвы — цена вверх = линия вверх), подпись «price·log»; данные: meta.price = [time, close] из ohlcv тестируемого окна (в warm-контексте — спроецированное окно), в снапшот рана пишется прореженная до 2000 точек серия — восстановление рана сохраняет фон.
+⑥ ИНТЕЛЛЕКТ/АНТИ-ОВЕРФИТ поверх существующего (бандит AOS, MAP-Elites, holdout, plateau, блочный бутстрап, WF-фолды, successive halving): (а) PnL-shape меняет ЛАНДШАФТ поиска — бандит автоматически награждает операторов, чьи мутации дают гладкие кривые; (б) DSR-бейдж делает множественную проверку видимой прямо на борде (N испытаний = сам ран); (в) годы Y+ — быстрая проверка «не один режим»; (г) панцирный штраф теперь честно считает параметровые стеки — «куча настраиваемых параметров» дороже. ЭКСПОРТ движка: labWindowScore/labSmoothBonus/labShapeStats/labYearsFromCurve/labPsrFromCurve/labDeflatedSr/normCdf/normInv — для тестов node. ТЕСТЫ: scripts/test_v436.js — метрики, кодеген-сложность, интеграционный ран StrategyLab (smoothMode:2) с DSR/годами на борде.
+-->
 <!-- V435 — V6-СЛОИ ИССЛЕДОВАНИЯ В DSL/INVENT + 4 UI-ФИКСА + MaxDD-ГЕЙТ + СКОРОСТЬ INVENT (юзер: «И где? Нет файла исправленного. Недоработал ты. И еще, доп исследование, включи из него полезности тоже» — во втором окне 2-часовая сессия-3 довела стек v3 → v6 на ETH-дейли 3412 дней: пирамидинг +8%/+16% → ×1.25/×1.5; заморозка двойного VT на неделю — ОКАЗАЛОСЬ ВРОЖДЁННОЙ лабе (applyVolLeverage/applyExprLeverage пересчитывают плечо ТОЛЬКО на входе — «freeze» бесплатно); шторм = НЕ закрывать позицию, а держать с ×0.25 плеча (порог 1.4); lock ×0.25 после +40%; первый день сделки ×0.5; кап итогового плеча 3.0×; финал C3/A3/A2/B3 sh 2.14–2.19, 10/10 лет в плюс, MC p05 ≥ 1.94):
 ① FIX _LEVManual — КОРЕНЬ ЛАТЕНТНОГО БАГА V434: правило-уровневое `leverage = …` (profit-lock!) звало applyLeverage → this._levManual = true → НАВСЕГДА (до конца рана) отключало volLevSpec/levExprSpec: после ПЕРВОГО срабатывания lock на VT-геноме все последующие входы открывались по застрявшему плечу (VT-рычаг мёртв). Теперь applyLeverage(value, ruleName, candle, opts) с opts.keepDynamic; executeAction для назначения `leverage = …` / `set_leverage(…)` / `leverage *= …` передаёт keepDynamic = !this._inInit — ИНИТ-строки кода сохраняют семантику V411 (числовое leverage после динамического выключает его), а правки плеча ПРАВИЛАМИ (lock/pyr/storm/day1 и юзерские rule-строки) больше не хоронят динамику: на следующем входе VT пересчитывается — ровно семантика v6-исследования (слои живут на текущей позиции, VT свежий на каждом входе).
 ② НОВЫЕ V6-СЛОИ КАК ГЕНОМНЫЕ ПОЛЯ + КОДГЕН + ОПЕРАТОРЫ (паттерн V434 vote/lock/lev2): ⑴ g.pyr = {thr1, m1, thr2, m2} ПИРАМИДИНГ — @counter py, сброс на обоих входах, два одноразовых правила: pos.pnl_pct > thr1 && py == 0 => { py = 1; leverage = [min(cap,)] max(1, pos.leverage * m1) } и py == 1 => { py = 2; ×m2 } (дефолты исследования 8%/×1.25, 16%/×1.5); ⑵ g.storm = {w, t, f} ШТОРМ-ДЕРЖИТ (v6-семантика «не закрывать, а ×0.25») — @counter stm, пара правил stormIn (vol(w) > t && stm == 0 => { stm = 1; leverage = max(1, pos.leverage * f) }) / stormOut (vol(w) <= t && stm == 1 => { stm = 0; leverage = max(1, pos.leverage / f) }) — мультипликативно честно (×0.25 потом ÷0.25), а точный VT-пересчёт всё равно приходит на следующем входе; ⑶ g.fd = {f} ПЕРВЫЙ ДЕНЬ ×0.5 — @counter fd, day1 (pos.duration == 0 && fd == 0 => { fd = 1; leverage = max(1, pos.leverage * f) } — срабатывает В ТОТ ЖЕ бар, где открылась позиция: resize по той же цене = «открыли половинкой»; SAME-BAR-гард не мешает — он глушит только undo-правила) и day1out (pos.duration >= 1 => { fd = 0; leverage = max(1, pos.leverage / f) }); ⑷ g.levCap = {cap} КАП ПЛЕЧА — в genomeLevLines: vol-плечо leverage(vol(t, 30, cap)) (3-й аргумент call-формы — САМ кап движка), двойной VT — min(expr, cap), фиксированное — leverage(min(lev, cap)) константой; пирамидинг/lock умножают ВНУТРИ того же капа. ГАРДЫ: storm/fd — только где плечо потенциально >1× (движок клампит плечо к ≥1: при 1× разрез не имеет смысла), pyr — levMode != none; levMode none санитайзером обнуляет все четыре поля. Prior'ы бандита: pyr_add 1.2/pyr_del 0.8/pyr_tweak 1.5, storm_add 1.1/storm_del 0.8/storm_tweak 1.4, fd_add 1/fd_del 0.8/fd_tweak 1.2, levcap_add 0.9/levcap_del 0.7; фазовые множители breadth/explore добавлены и для НЕ ЗАРЕГИСТРИРОВАННЫХ было V434 vote/lock/lev2 (см. ④).
@@ -92252,7 +92260,7 @@ class ChartFactory {
 
             const _errBox = (cls, txt) => '<div class="ind-dsl-errbox ' + cls + '">' + esc(txt) + '</div>';
 
-            const _spark = (eq, hold) => {
+            const _spark = (eq, hold, price) => {
                 const cv = outEl.querySelector('.ind-dsl-spark');
                 if (!cv) return;
                 try {
@@ -92278,6 +92286,37 @@ class ChartFactory {
                     lo -= pad; hi += pad;
                     const X = (i, n) => 4 + (i / Math.max(1, n - 1)) * (w - 8);
                     const Y = (v) => h - 6 - ((v - lo) / (hi - lo)) * (h - 12);
+                    // V436 — the instrument's own price as a FAINT background
+                    // line, log-scaled on its own axis (balance-% axes cannot
+                    // share a scale with absolute price).
+                    let priceLine = null;
+                    if (price && price.length > 1) {
+                        let plo = Infinity, phi = -Infinity;
+                        const lv = [];
+                        for (const p of price) {
+                            const v = Array.isArray(p) ? p[1] : p.value;
+                            if (!isFinite(v) || v <= 0) continue;
+                            const l = Math.log(v);
+                            lv.push(l);
+                            if (l < plo) plo = l;
+                            if (l > phi) phi = l;
+                        }
+                        if (lv.length > 1 && phi > plo) priceLine = { lv, lo: plo, hi: phi };
+                    }
+                    if (priceLine) {
+                        ctx.save();
+                        ctx.strokeStyle = 'rgba(139,148,158,.18)';
+                        ctx.lineWidth = 1;
+                        ctx.beginPath();
+                        const n = priceLine.lv.length;
+                        for (let i = 0; i < n; i++) {
+                            const x = X(i, n);
+                            const y = h - 6 - ((priceLine.lv[i] - priceLine.lo) / (priceLine.hi - priceLine.lo)) * (h - 12);
+                            if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+                        }
+                        ctx.stroke();
+                        ctx.restore();
+                    }
                     // baseline 100 (start equity) — dotted
                     if (100 > lo && 100 < hi) {
                         ctx.save();
@@ -92307,6 +92346,7 @@ class ChartFactory {
                     ctx.fillText('strategy', 8, 12);
                     ctx.fillStyle = 'rgba(139,148,158,.8)';
                     ctx.fillText('hold', 62, 12);
+                    if (priceLine) { ctx.fillStyle = 'rgba(139,148,158,.45)'; ctx.fillText('price·log', w - 54, 12); }
                 } catch (_) {}
             };
 
@@ -92349,7 +92389,7 @@ class ChartFactory {
                         _tradeRows(result.trades || []) +
                     '</div>';
                 outEl.innerHTML = html;
-                _spark(result.equityCurve, result.holdCurve);
+                _spark(result.equityCurve, result.holdCurve, meta.price);
                 try { outEl.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch (_) {}
             };
 
@@ -92451,7 +92491,7 @@ class ChartFactory {
                 // V382: a successful Builder run is a lab run — the range
                 // panels pick the current editor content up immediately.
                 try { if (window.__stratPnlRefreshFromDraft) window.__stratPnlRefreshFromDraft(api); } catch (_) {}
-                _showOk(result, { symbol: data.symbol, tf: data.tf, bars: data.arr.length }, warns);
+                _showOk(result, { symbol: data.symbol, tf: data.tf, bars: data.arr.length, price: ohlcv.map((c) => [c.time, c.close]) }, warns);
             };
 
             backdrop.querySelector('.ind-dsl-run').onclick = () => _run(false);
@@ -132137,6 +132177,15 @@ class StrategyRunner {
     // instead — same stats, a fraction of the garbage (the rest of the
     // progressive-slowdown puzzle). The optimizer keeps the full curve.
     this.slimEquity = this.light && !!options.slimEquity;
+    // V436 — SLIM SERIES: slim mode used to record ONLY peak/DD/final;
+    // the PnL-shape preference (smoothMode) and the DSR badge need the
+    // SHAPE of the equity curve too. When the caller provides a reusable
+    // Float64Array, the slim path writes the per-bar equity % into it —
+    // one number write per bar, zero object churn — and getResults()
+    // exposes it as result.eqSeries. The array is REUSED across runs
+    // (the runner pool rebinds), so consumers read it immediately.
+    this.slimArr = (options.slimArr instanceof Float64Array) ? options.slimArr : null;
+    this._eqN = 0;
     this._eqPeakPct = -Infinity;
     this._eqMaxDD   = 0;
     this._eqFinalPct = 100;
@@ -132349,6 +132398,7 @@ class StrategyRunner {
     // (a reused runner must not see the previous candidate's equity marks).
     this._stratEqInit();
     if (!this.light) this.holdCurve = [];
+    this._eqN = 0;   // V436 — the slim series restarts with the strategy
     this._eqPeakPct  = -Infinity;
     this._eqMaxDD    = 0;
     this._eqFinalPct = 100;
@@ -135003,6 +135053,10 @@ class StrategyRunner {
           if (dd > this._eqMaxDD) this._eqMaxDD = dd;
         }
         this._eqFinalPct = pct;
+        // V436 — the shape record for the PnL-shape preference / DSR
+        if (this.slimArr && this._eqN < this.slimArr.length) {
+          this.slimArr[this._eqN++] = pct;
+        }
       } else {
         this.equityCurve.push({
           time:  candle.time,
@@ -135072,6 +135126,8 @@ class StrategyRunner {
           const dd = ((this._eqPeakPct - pct) / this._eqPeakPct) * 100;
           if (dd > this._eqMaxDD) this._eqMaxDD = dd;
         }
+        // V436 — the settled value REPLACES the last sampled point
+        if (this.slimArr && this._eqN > 0) this.slimArr[this._eqN - 1] = pct;
       } else if (this.equityCurve.length > 0) {
         this.equityCurve[this.equityCurve.length - 1] = {
           time:  lastCandle.time,
@@ -142115,6 +142171,10 @@ class StrategyRunner {
     return {
       signals:     this.light ? [] : this.signals,
       equityCurve: this.equityCurve,
+      // V436 — compact per-bar equity for slim runs (shape metrics for
+      // the PnL-shape preference + the DSR trials); null when no array
+      // was provided or the run is not slim.
+      eqSeries:    (this.slimEquity && this.slimArr) ? { arr: this.slimArr, n: this._eqN } : null,
       holdCurve:   this.holdCurve || [],
       trades:      this.trades,
       stats: {
@@ -145961,37 +146021,62 @@ function labParse(code) {
   return ast;
 }
 
-// CODE COMPLEXITY — the number of conjuncts across all entry/exit
-// rules. Each conjunct is one degree of freedom the search could have
-// overfitted, so the fitness carries a small parsimony penalty per
-// conjunct (POLI, "Parsimony Pressure Made Easy", 2008; LUKE et al.,
-// "A Comparison of Bloat Control Methods for Genetic Programming").
-// Simple strategies win ties — and generalize better (Occam).
+// CODE COMPLEXITY — degrees of freedom the search could have overfitted.
+// V436 — RE-PRICED (юзер: «голосование и стратегии с кучей настраиваемых
+// параметров проходят с комплексити 5»): the old count was CONJUNCTS ONLY
+// — a strict consensus `n_of(2, macd(20,30,50)…, vi(31)…, tema(30,67)…)`
+// priced like ONE condition and its nine tunable numbers priced ZERO, so
+// vote stacks and parameter-heavy rules sailed under any complexity cap.
+// Every rule line now charges:
+//   1 per rule line,
+//   +1 per && / || / clamp( / clip(   (combo + adaptive conjuncts),
+//   +1 per tunable NUMBER on the line — every literal is a knob the
+//      search can tune (0 / 1 / 100 stay free: structural constants),
+//   +(members−1) per n_of(…) — choosing k-of-m members is itself a
+//      degree of freedom (Bailey & López de Prado, "Pseudo-Mathematics
+//      and Financial Charlatanism", 2014: every extra choice inflates
+//      the best-of-N luck a backtest can harvest).
+// The leverage-expression line keeps its clip/clamp pricing.
 function codeComplexity(code) {
   let conj = 0;
-  // entry / exit prefixes with optional suffixes (entryLong:, exitShort: …)
-  // U14 — `||` counts too: an OR-combo is one more degree of freedom
-  // (plain non-combo code contains no `||`, so legacy codes are unaffected).
-  // V435 — the layer rules (pyr/storm/day1) are degrees of freedom too.
   const ruleLine = /^(entry|exit|lock|pyr|storm|day1)[a-zA-Z0-9_]*:/;
   for (const line of String(code || '').split('\n')) {
     const t = line.trim();
     if (ruleLine.test(t)) {
-      // U19 — an adaptive (clamp-ed) threshold is one more degree of
-      // freedom: count it like a conjunct so the parsimony pressure
-      // keeps variable-parameter laws honest.
-      // V434 — clip( counts the same way on rule lines.
       conj += 1 + (t.match(/&&/g) || []).length + (t.match(/\|\|/g) || []).length
         + (t.match(/clamp\(/g) || []).length + (t.match(/clip\(/g) || []).length;
+      // V436 — tunable numeric literals (0 / 1 / 100 are structural):
+      for (const m of t.matchAll(/\b\d+(?:\.\d+)?\b/g)) {
+        const v = parseFloat(m[0]);
+        if (v !== 0 && v !== 1 && v !== 100) conj += 1;
+      }
+      // V436 — vote members: a k-of-m consensus, +1 per extra member.
+      conj += nOfMembers(t);
     } else if (/^leverage\s*=/.test(t)) {
-      // V434 — an EXPRESSION-LEVERAGE line (`leverage = clip(…) * clip(…)`,
-      // the double vol-target) is two sizing degrees of freedom per clip;
-      // plain `leverage(vol(40))` / `leverage(3)` carry none, so legacy
-      // genomes and the complexity cap are unaffected.
       conj += (t.match(/clip\(/g) || []).length + (t.match(/clamp\(/g) || []).length;
     }
   }
   return conj;
+}
+// V436 — top-level members of every n_of(…) in the line (nested-call
+// commas do not count; the k itself is priced as a normal number).
+function nOfMembers(t) {
+  let total = 0;
+  let i = t.indexOf('n_of(');
+  while (i !== -1) {
+    let depth = 0, mem = 1;
+    for (let j = i + 5; j < t.length; j++) {
+      const ch = t[j];
+      if (ch === '(') depth++;
+      else if (ch === ')') { if (depth === 0) break; depth--; }
+      else if (depth === 0 && ch === ',') mem++;
+    }
+    // V436 — args = commas+1, members = args−1 (the first arg is k,
+    // already charged as a tunable number), extra degrees = members−1.
+    total += Math.max(0, mem - 2);
+    i = t.indexOf('n_of(', i + 5);
+  }
+  return total;
 }
 
 // FITNESS BLEND — the robust two-window combination plus parsimony.
@@ -150572,17 +150657,232 @@ function labWinrateScore(winRate, trades, maxDrawdown, minTrades) {
   return lb * (0.3 + 0.7 * tf) + bonus - ddGuard;
 }
 
-function labWindowScore(result, minTrades, scoreMode) {
+// ============================================================
+// V436 — CURVE-SHAPE STATISTICS (the "smooth PnL" preference and the
+// DSR badge). Grounded in:
+//   • Kestner 2003 / Zephyr K-ratio — the slope of the log-equity
+//     regression divided by its standard error: a steady upward ride
+//     scores high, a jagged one does not;
+//   • R² of the log-equity regression — the "equity looks like a
+//     straight line" goodness of fit (exponential compounding becomes
+//     a straight line in log space — both shapes the user asked for);
+//   • thirds consistency — the first/middle/last third of the window
+//     each earn (the strategy does not free-ride one regime);
+//   • Bailey & López de Prado, "The Deflated Sharpe Ratio", JPM 2014 —
+//     PSR/DSR: the probability that a strategy's Sharpe exceeds a
+//     benchmark, corrected for skewness, kurtosis and the number of
+//     trials behind the selection.
+// All metrics are a few O(n) passes over the compact per-bar equity
+// (slim series) or the full curve — no allocations of note.
+// ============================================================
+
+// Standard normal CDF (Abramowitz & Stegun 7.1.26, |err| < 1.5e-7).
+function normCdf(x) {
+  const t = 1 / (1 + 0.2316419 * Math.abs(x));
+  const d = 0.3989422804014327 * Math.exp(-x * x / 2);
+  const p = d * t * (0.319381530 + t * (-0.356563782 + t * (1.781477937 + t * (-1.821255978 + t * 1.330274429))));
+  return x >= 0 ? 1 - p : p;
+}
+// Standard normal inverse CDF (Acklam's rational approximation).
+function normInv(p) {
+  if (!(p > 0) || p >= 1) return NaN;
+  const a = [-39.6968302866538, 220.9460984245205, -275.9285104469687, 138.3577518672690, -30.66479806614716, 2.506628277459239];
+  const b = [-54.4760987982241, 161.5858368580410, -155.6989798598866, 66.80131188771972, -13.28068155288572];
+  const c = [-0.007784894002430293, -0.3223964580411365, -2.400758277161838, -2.549732539343734, 4.374664141464968, 2.938163982698783];
+  const d = [0.007784695709041462, 0.3224671290800394, 2.445134137142996, 3.754408661907416];
+  const pl = 0.02425;
+  let q, r;
+  if (p < pl) {
+    q = Math.sqrt(-2 * Math.log(p));
+    return (((((c[0] * q + c[1]) * q + c[2]) * q + c[3]) * q + c[4]) * q + c[5]) /
+      ((((d[0] * q + d[1]) * q + d[2]) * q + d[3]) * q + 1);
+  }
+  if (p > 1 - pl) {
+    q = Math.sqrt(-2 * Math.log(1 - p));
+    return -(((((c[0] * q + c[1]) * q + c[2]) * q + c[3]) * q + c[4]) * q + c[5]) /
+      ((((d[0] * q + d[1]) * q + d[2]) * q + d[3]) * q + 1);
+  }
+  q = p - 0.5; r = q * q;
+  return (((((a[0] * r + a[1]) * r + a[2]) * r + a[3]) * r + a[4]) * r + a[5]) * q /
+    (((((b[0] * r + b[1]) * r + b[2]) * r + b[3]) * r + b[4]) * r + 1);
+}
+// Shape metrics of a per-bar equity series (values > 0 assumed):
+// r2 — log-linearity; t — slope t-stat (K-ratio style); thirds —
+// per-third returns %; dd — max drawdown %; sr — per-bar Sharpe.
+function labShapeStats(vals, n) {
+  if (!vals || !(n >= 16)) return null;
+  const lg = new Float64Array(n);
+  for (let i = 0; i < n; i++) {
+    const v = vals[i];
+    if (!isFinite(v) || v <= 0) return null;   // blown up — no shape
+    lg[i] = Math.log(v);
+  }
+  // OLS of lg on the bar index
+  let sx = 0, sy = 0, sxx = 0, sxy = 0;
+  for (let i = 0; i < n; i++) { sx += i; sy += lg[i]; sxx += i * i; sxy += i * lg[i]; }
+  const denom = n * sxx - sx * sx;
+  if (!(denom > 0)) return null;
+  const slope = (n * sxy - sx * sy) / denom;
+  const intercept = (sy - slope * sx) / n;
+  let ssRes = 0, ssTot = 0;
+  const meanY = sy / n;
+  for (let i = 0; i < n; i++) {
+    const e = lg[i] - (intercept + slope * i);
+    ssRes += e * e;
+    ssTot += (lg[i] - meanY) * (lg[i] - meanY);
+  }
+  const r2 = ssTot > 0 ? Math.max(0, Math.min(1, 1 - ssRes / ssTot)) : 0;
+  const sxxC = sxx - sx * sx / n;
+  const seSlope = n > 2 && ssRes > 0 && sxxC > 0 ? Math.sqrt((ssRes / (n - 2)) / sxxC) : 0;
+  const t = seSlope > 0 ? slope / seSlope : (slope > 0 ? 99 : -99);
+  // thirds returns (value space, %)
+  const thirds = [];
+  for (let k = 0; k < 3; k++) {
+    const a = Math.floor(n * k / 3), b = Math.min(n - 1, Math.floor(n * (k + 1) / 3) - 1);
+    if (b <= a) { thirds.push(0); continue; }
+    const v0 = Math.exp(lg[a]), v1 = Math.exp(lg[b]);
+    thirds.push((v1 / v0 - 1) * 100);
+  }
+  // max drawdown on the value series
+  let peak = vals[0], dd = 0;
+  for (let i = 1; i < n; i++) {
+    const v = vals[i];
+    if (v > peak) peak = v;
+    else if (peak > 0) { const d2 = (peak - v) / peak * 100; if (d2 > dd) dd = d2; }
+  }
+  // per-bar Sharpe (log returns)
+  let m = 0, m2 = 0;
+  for (let i = 1; i < n; i++) {
+    const r = lg[i] - lg[i - 1];
+    m += r; m2 += r * r;
+  }
+  const k = n - 1;
+  const mu = k > 0 ? m / k : 0;
+  const va = k > 0 ? Math.max(0, m2 / k - mu * mu) : 0;
+  const sr = va > 0 ? mu / Math.sqrt(va) : 0;
+  return { r2, t, thirds, dd, sr, n };
+}
+// Shape metrics of a backtest RESULT — slim series first, full curve as
+// the fallback; memoized on the result object (call sites reuse it for
+// the SR trials without recomputing).
+function labEqMetrics(result) {
+  if (!result) return null;
+  if (result._eqM !== undefined) return result._eqM;
+  let m = null;
+  if (result.eqSeries && result.eqSeries.arr && result.eqSeries.n >= 16) {
+    m = labShapeStats(result.eqSeries.arr, result.eqSeries.n);
+  } else if (Array.isArray(result.equityCurve) && result.equityCurve.length >= 16) {
+    const vals = result.equityCurve.map((p) => (p && isFinite(p.value)) ? p.value : NaN);
+    m = labShapeStats(vals, vals.length);
+  }
+  try { result._eqM = m; } catch (_) {}
+  return m;
+}
+// The PnL-shape bonus: smooth, compounding, trough-free rides earn more.
+// mode 0 off / 1 mild (×0.5) / 2 normal (×1) / 3 strong (×2).
+function labSmoothBonus(m, years, mode) {
+  const W = mode === 1 ? 0.5 : mode === 2 ? 1 : mode === 3 ? 2 : 0;
+  if (!(W > 0)) return 0;
+  let b = 0;
+  if (m) {
+    b += 5 * (m.r2 - 0.5);                 // straight/exponential-line bonus
+    b += 3 * Math.tanh(m.t / 8);           // K-ratio slope steadiness
+    const t3 = m.thirds || [];
+    if (t3.length === 3) {
+      if (t3.every((r) => r > 0)) b += 1.5;
+      else if (t3.some((r) => r < -5)) b -= 1.5;
+    }
+    if (m.dd > 20) b -= Math.min(12, (m.dd - 20) * 0.3);   // «без провалов»
+  }
+  if (Array.isArray(years) && years.length >= 3) {
+    const pos = years.filter((y) => (y.pnl || 0) > 0).length / years.length;
+    b += 3 * (pos - 0.5);                  // +1.5 all years up, −1.5 all down
+  }
+  return W * b;
+}
+// Calendar-year returns of a full equity curve → [{y, pnl}].
+function labYearsFromCurve(curve) {
+  if (!Array.isArray(curve) || curve.length < 30) return null;
+  const years = [];
+  let cur = null;
+  for (const p of curve) {
+    if (!p || !isFinite(p.value) || !(p.value > 0)) continue;
+    let y = 0;
+    try { y = new Date(p.time * 1000).getUTCFullYear(); } catch (_) { continue; }
+    if (!cur || cur.y !== y) {
+      if (cur) years.push(cur);
+      cur = { y, open: p.value, close: p.value };
+    } else {
+      cur.close = p.value;
+    }
+  }
+  if (cur) years.push(cur);
+  if (years.length < 2) return null;
+  return years.map((o) => ({ y: o.y, pnl: o.open > 0 ? Math.round(((o.close / o.open) - 1) * 1000) / 10 : 0 }));
+}
+// PSR (Bailey & López de Prado 2014): the probability that the TRUE
+// Sharpe of this equity curve is positive, given its skew/kurtosis.
+// Returns { srBar, psr, n, skew, kurt } or null (thin/broken data).
+function labPsrFromCurve(curve) {
+  if (!Array.isArray(curve) || curve.length < 40) return null;
+  const n = curve.length - 1;
+  if (n < 30) return null;
+  let m = 0, m2 = 0;
+  const rs = [];
+  for (let i = 1; i < curve.length; i++) {
+    const a = curve[i - 1], b = curve[i];
+    if (!a || !b || !isFinite(a.value) || !isFinite(b.value) || !(a.value > 0)) return null;
+    const r = Math.log(b.value / a.value);
+    rs.push(r); m += r; m2 += r * r;
+  }
+  const mu = m / n, va = Math.max(0, m2 / n - mu * mu);
+  const sd = Math.sqrt(va);
+  if (!(sd > 1e-12)) return null;
+  const sr = mu / sd;
+  let s3 = 0, s4 = 0;
+  for (const r of rs) { const z = (r - mu) / sd; s3 += z * z * z; s4 += z * z * z * z; }
+  const skew = s3 / n, kurt = s4 / n;   // γ4: normal = 3
+  const den = 1 - skew * sr + ((kurt - 1) / 4) * sr * sr;
+  if (!(den > 0)) return { srBar: sr, psr: 0, n, skew, kurt };
+  return { srBar: sr, psr: normCdf(sr * Math.sqrt(n - 1) / Math.sqrt(den)), n, skew, kurt };
+}
+// V436 — DEFLATED Sharpe probability of a board row: PSR against the
+// expected best-of-N noise Sharpe of the run's OWN trial distribution
+// (the Welford SR stats). This is the Bailey–López de Prado DSR with
+// SR* = E[max SR of N noise candidates].
+function labDeflatedSr(meta, trials) {
+  if (!meta || !trials || !(trials.n >= 20)) return null;
+  const sd = Math.sqrt(Math.max(0, trials.m2 / (trials.n - 1)));
+  if (!(sd > 0)) return null;
+  const eg = 0.5772156649015329;   // Euler–Mascheroni
+  const srStar = sd * ((1 - eg) * normInv(1 - 1 / trials.n) + eg * normInv(1 - 1 / (trials.n * Math.E)));
+  const den = 1 - meta.skew * meta.sr + ((meta.kurt - 1) / 4) * meta.sr * meta.sr;
+  if (!(den > 0)) return 0;
+  return normCdf((meta.sr - srStar) * Math.sqrt(meta.n - 1) / Math.sqrt(den));
+}
+
+function labWindowScore(result, minTrades, scoreMode, smoothMode) {
   const stats = result?.stats;
   if (!stats) return -Infinity;
   if (stats.runtimeErrors && stats.runtimeErrors.length) return -Infinity;
   const trades = stats.totalTrades || 0;
   if (trades === 0) return -Infinity;
+  const tradesFactor = Math.min(1, trades / Math.max(1, minTrades));
+
+  // V436 — the PnL-shape preference: smooth compounding curves earn a
+  // bonus, trough-heavy rides a penalty (labSmoothBonus above). The
+  // term rides BOTH score modes and is shrunk with the same sample
+  // factor so a thin trade sample cannot buy shape points.
+  let shape = 0;
+  if ((smoothMode | 0) > 0) {
+    const m = labEqMetrics(result);
+    if (m) shape = labSmoothBonus(m, null, smoothMode) * (0.3 + 0.7 * tradesFactor);
+  }
 
   if (scoreMode === 'winrate') {
     // U13 — winrate mode: Wilson-bound win rate priced by sample size,
     // rewarded for more trades, guarded against blowup drawdowns.
-    return labWinrateScore(stats.winRate || 0, trades, stats.maxDrawdown || 0, minTrades);
+    return labWinrateScore(stats.winRate || 0, trades, stats.maxDrawdown || 0, minTrades) + shape;
   }
 
   const pnl = stats.totalPnl || 0;                 // % of starting balance
@@ -150593,8 +150893,7 @@ function labWindowScore(result, minTrades, scoreMode) {
 
   // Core: profit, penalized by deep drawdowns, rewarded a bit for a
   // decent profit factor, shrunk when the sample is thin (few trades).
-  const tradesFactor = Math.min(1, trades / Math.max(1, minTrades));
-  let s = pnl - Math.max(0, dd - 12) * 1.2 + Math.min(2, pf) * 2;
+  let s = pnl - Math.max(0, dd - 12) * 1.2 + Math.min(2, pf) * 2 + shape;
   s *= 0.3 + 0.7 * tradesFactor;
   return s;
 }
@@ -150726,6 +151025,14 @@ class StrategyLab {
       // upgradeScreen kill them on the test window, and the final rescore
       // drops board rows whose FULL-period DD still exceeds the cap.
       maxDD:        Math.max(0, Number(options.maxDD) || 0),
+      // V436 — SMOOTH PNL PREFERENCE (юзер: «больше очков тому, чей PnL
+      // без сильных провалов и график держит прямую/экспоненту вверх»):
+      // 0 = off (legacy runs are bit-identical), 1 mild / 2 normal /
+      // 3 strong. Adds a bonus/penalty priced from the log-equity
+      // linearity (R²), the slope t-stat (K-ratio, Kestner 2003 /
+      // Zephyr), thirds consistency and an extra deep-drawdown charge —
+      // see labSmoothBonus below. Part of the eval-cache key (_optsSig).
+      smoothMode:   Math.max(0, Math.min(3, Math.round(Number(options.smoothMode) || 0))),
       // Which sides the search may use: 'both' (each chain picks and
       // may flip), 'long' / 'short' (forced), or 'dual' (every
       // candidate holds BOTH a long and a short entry in one code).
@@ -151036,6 +151343,7 @@ class StrategyLab {
       this.options.minTrades,
       this.options.scoreMode,   // U13 — scoring mode changes every score
       this.options.maxDD,       // V435 — the DD cap changes every gate decision
+      this.options.smoothMode,  // V436 — the PnL-shape preference changes every score
       ro.initialBalance, ro.feePercent, ro.slippage, ro.leverage,
     ].join(',');
     // MULTI-COIN: the fingerprint covers EVERY coin (length + first/last
@@ -151093,6 +151401,10 @@ class StrategyLab {
     // is indistinguishable from multiple-testing luck (Bailey & López
     // de Prado — deflated Sharpe / multiple-testing haircut).
     this._fitN = 0; this._fitMean = 0; this._fitM2 = 0;
+    // V436 — per-candidate per-bar Sharpe trials (Welford): the spread
+    // the Deflated Sharpe badge needs to price the expected best noise
+    // Sharpe of N candidates (Bailey & López de Prado, JPM 2014).
+    this._srN = 0; this._srMean = 0; this._srM2 = 0;
 
     // MARKET REGIME probe for the seed bias (see detectRegime()).
     this._regime = null;
@@ -151861,6 +152173,22 @@ class StrategyLab {
     this._fitMean += d / this._fitN;
     this._fitM2 += d * (f - this._fitMean);
   }
+  // V436 — one Welford step per candidate's test-window per-bar Sharpe
+  // (raw, non-annualized). The board's DSR badge deflates each finalist
+  // against the best of THIS distribution — the multiple-testing
+  // haircut of Bailey & López de Prado (2014), estimated on the run's
+  // own trials instead of an assumed N.
+  _trackSr(sr) {
+    if (!Number.isFinite(sr)) return;
+    this._srN++;
+    const d = sr - this._srMean;
+    this._srMean += d / this._srN;
+    this._srM2 += d * (sr - this._srMean);
+  }
+  _trackResultSr(res) {
+    const m = labEqMetrics(res);
+    if (m && Number.isFinite(m.sr)) this._trackSr(m.sr);
+  }
 
   // A seed/restart genome that is (almost surely) logically NEW for
   // this run: re-rolls up to 6 candidates against the seen-set and
@@ -151912,6 +152240,10 @@ class StrategyLab {
         ...this.options.runnerOptions,
         light: true,
         slimEquity: true,   // numbers-only equity tracking (see runner)
+        // V436 — reusable per-bar equity series (shape metrics for the
+        // PnL-shape preference and the DSR trials). One Float64Array per
+        // data slice, refilled on every run — no per-eval allocations.
+        slimArr: new Float64Array(d.length + 8),
       });
       pool.set(d, r);
       return r;
@@ -151956,7 +152288,7 @@ class StrategyLab {
       this.rejects++;
       return { fitness: -Infinity, code, dead: true };
     }
-    const train = labWindowScore(trainRes, this.options.minTrades, this.options.scoreMode);
+    const train = labWindowScore(trainRes, this.options.minTrades, this.options.scoreMode, this.options.smoothMode);
     // V435 — DEAD-TRAIN SKIP: the fitness is a min(train, test) blend, so a
     // candidate that does not trade (or crashes) on the train window is
     // −∞ REGARDLESS of the test window. The old code always paid both
@@ -151978,7 +152310,8 @@ class StrategyLab {
       return { fitness: -Infinity, code, dead: true };
     }
 
-    const test  = labWindowScore(testRes,  this.options.minTrades, this.options.scoreMode);
+    const test  = labWindowScore(testRes,  this.options.minTrades, this.options.scoreMode, this.options.smoothMode);
+    this._trackResultSr(testRes);   // V436 — DSR trial (full evals)
     // V435 — MaxDD gate on the test leg.
     if (this.options.maxDD > 0 && (testRes.stats?.maxDrawdown || 0) > this.options.maxDD) {
       this.rejects++;
@@ -152054,6 +152387,24 @@ class StrategyLab {
     };
     const t10 = this._t10FromRun(res);
     if (t10) out.t10 = t10;
+    // V436 — curve-shape evidence for the board badges and the smooth
+    // final score: log-linearity R², slope t-stat, thirds, calendar
+    // years, PSR (probability the Sharpe is real, skew/kurt-adjusted).
+    const m = labEqMetrics(res);
+    if (m) out.smooth = {
+      r2: Math.round(m.r2 * 100) / 100,
+      t: Math.round(m.t * 10) / 10,
+      thirds: m.thirds.map((r) => Math.round(r * 10) / 10),
+      dd: Math.round(m.dd * 10) / 10,
+    };
+    const yrs = labYearsFromCurve(res.equityCurve);
+    if (yrs) out.years = yrs;
+    const pr = labPsrFromCurve(res.equityCurve);
+    if (pr) {
+      out.psr = Math.round(pr.psr * 1000) / 1000;
+      out.psrMeta = { sr: pr.srBar, n: pr.n,
+        skew: Math.round(pr.skew * 100) / 100, kurt: Math.round(pr.kurt * 100) / 100 };
+    }
     return out;
   }
 
@@ -152132,7 +152483,7 @@ class StrategyLab {
     } catch (_e) {
       return null;   // dead coin for this candidate
     }
-    const train0 = labWindowScore(trainRes, this.options.minTrades, this.options.scoreMode);
+    const train0 = labWindowScore(trainRes, this.options.minTrades, this.options.scoreMode, this.options.smoothMode);
     // V435 — dead train cannot be rescued (min(train,test) blend) and an
     // over-DD train leg is dead by the cap: both skip the test backtest.
     if (!Number.isFinite(train0)) return null;
@@ -152144,7 +152495,8 @@ class StrategyLab {
       return null;   // dead coin for this candidate
     }
     const train = train0;
-    const test  = labWindowScore(testRes,  this.options.minTrades, this.options.scoreMode);
+    const test  = labWindowScore(testRes,  this.options.minTrades, this.options.scoreMode, this.options.smoothMode);
+    this._trackResultSr(testRes);   // V436 — DSR trial (per-coin windows)
     // V435 — MaxDD gate on this coin's test window: the coin is dead.
     if (this.options.maxDD > 0 && (testRes.stats?.maxDrawdown || 0) > this.options.maxDD) return null;
     const stats = testRes.stats || trainRes.stats || {};
@@ -152370,7 +152722,7 @@ class StrategyLab {
       return { fitness: -Infinity, train: -Infinity, code, dead: true };
     }
 
-    const train = labWindowScore(trainRes, this.options.minTrades, this.options.scoreMode);
+    const train = labWindowScore(trainRes, this.options.minTrades, this.options.scoreMode, this.options.smoothMode);
     // V435 — MaxDD SCREEN GATE: a mutant whose TRAIN window already blew
     // past the drawdown cap dies here, BEFORE the (expensive) test backtest
     // of the upgrade stage ever runs. With the cap on, garbage mutants cost
@@ -152436,7 +152788,8 @@ class StrategyLab {
           this.rejects++;
           continue;   // dead primary coin → DEAD penalty in the combine
         }
-        const test = labWindowScore(testRes, this.options.minTrades, this.options.scoreMode);
+        const test = labWindowScore(testRes, this.options.minTrades, this.options.scoreMode, this.options.smoothMode);
+        this._trackResultSr(testRes);   // V436 — DSR trial (upgrade path)
         // V435 — MaxDD gate on the primary's test window (percent; 0 = off):
         // an over-DD candidate is dead, exactly like a crashed one.
         if (this.options.maxDD > 0 && (testRes.stats?.maxDrawdown || 0) > this.options.maxDD) {
@@ -152557,7 +152910,7 @@ class StrategyLab {
       this.rejects++;
       return { score: -Infinity, stats: null };
     }
-    const score = labWindowScore(res, this.options.minTrades, this.options.scoreMode);
+    const score = labWindowScore(res, this.options.minTrades, this.options.scoreMode, this.options.smoothMode);
     const stats = res.stats || {};
     return {
       score,
@@ -154347,6 +154700,14 @@ class StrategyLab {
         // e.full) shows the same numbers the PnL column and a chart
         // re-run show, with the honest full-scope mark.
         entry.full = entry.stats;
+        // V436 — primary-coin shape/robustness evidence on the entry:
+        // smooth metrics, calendar years and the PSR inputs the DSR
+        // badge deflates (multi-coin: the primary coin, consistent with
+        // the winRate column).
+        const pcV436 = perCoin[this.primary.name] || null;
+        if (pcV436?.smooth) entry.smooth = pcV436.smooth;
+        if (pcV436?.years) entry.years = pcV436.years;
+        if (pcV436?.psr != null) { entry.psr = pcV436.psr; entry.psrMeta = pcV436.psrMeta || null; }
         // U11b — combine the per-coin tail splits into one entry-level
         // metric: weighted-average PnL per segment (the same combination
         // the PnL column uses), summed trades, primary-coin win rates.
@@ -154407,7 +154768,26 @@ class StrategyLab {
           : Math.round(
             ((st.totalPnl || 0) - Math.max(0, (st.maxDrawdown || 0) - 12) * 1.2) * 100
           ) / 100;
+        // V436 — the full-period final score honors the PnL-shape
+        // preference with the SAME labSmoothBonus the search windows
+        // used (exact full-history curve metrics, not sampled).
+        if (this.options.smoothMode > 0) {
+          entry.finalScore += labSmoothBonus(entry.smooth || null, entry.years || null, this.options.smoothMode);
+          entry.finalScore = Math.round(entry.finalScore * 100) / 100;
+        }
         if (entry.fragile) entry.finalScore *= 0.75;
+      }
+      // V436 — DEFLATED SHARPE per row (Bailey & López de Prado, JPM
+      // 2014): the probability the row's full-period Sharpe clears the
+      // expected best-of-N noise Sharpe, where N = this run's evaluated
+      // candidates and their spread = the run's own SR trial stats.
+      if (this._srN >= 20) {
+        const trialsV436 = { n: this._srN, mean: this._srMean, m2: this._srM2 };
+        for (const entry of this.leaderboard) {
+          if (entry.seedRow === true || !entry.psrMeta) continue;
+          const d = labDeflatedSr(entry.psrMeta, trialsV436);
+          if (d != null) entry.dsr = Math.round(d * 1000) / 1000;
+        }
       }
       // PUBLISHED ORDER — by full-history final score; rank (search
       // fitness + holdout blend) stays attached as metadata.
@@ -154821,7 +155201,7 @@ class StrategyLab {
       } catch (_e) {
         continue;
       }
-      scores.push(labWindowScore(res, this.options.minTrades, this.options.scoreMode));
+      scores.push(labWindowScore(res, this.options.minTrades, this.options.scoreMode, this.options.smoothMode));
     }
     const out = scores.length === 3 ? scores : null;
     LAB_FOLD_CACHE.set(wkey, out);
@@ -155603,6 +155983,15 @@ const __ENGINE_V376 = {
     WalkForwardOptimizer,
     StrategyLab,
     labEntryLite,
+    /* V436 — curve-shape / anti-overfit metrics (board badges, tests) */
+    labWindowScore,
+    labSmoothBonus,
+    labShapeStats,
+    labYearsFromCurve,
+    labPsrFromCurve,
+    labDeflatedSr,
+    normCdf,
+    normInv,
     TokenType,
     Lexer,
     highlight,
@@ -157450,6 +157839,8 @@ window.__dslTabsV376 = (function () {
         const page = root.querySelector('#tab-optimize');
 
         page.innerHTML =
+            // V436 — say WHAT this does and HOW to read it (Testing sub-tab)
+            '<div class="ind-dsl-hint" style="margin:0 0 6px"><b>What this does:</b> tunes the @param values of the CURRENT editor draft on this chart\'s data (needs ≥1 @param with [min, max, step]). <b>When useful:</b> the logic is right, the numbers are not. <b>How to read:</b> a parameter that flips the PnL on a ±1 step is overfit — broad plateaus are robust; the multi-coin Sweep optimizes the same draft on each coin\'s full history.</div>' +
             '<div class="ind-dsl-cfgrow">' +
                 field('Method', sel('dsl-opt-method', [['walk', 'Walk'], ['grid', 'Grid'], ['random', 'Random'], ['annealing', 'Annealing'], ['genetic', 'Genetic']], cfg.method), 'walk=random local search · grid=full lattice sweep · genetic=islands') +
                 field('Iterations', num('dsl-opt-iters', cfg.iterations, 5, 100000, 10), 'evaluation budget') +
@@ -158175,6 +158566,8 @@ window.__dslTabsV376 = (function () {
         const page = root.querySelector('#tab-wf');
 
         page.innerHTML =
+            // V436 — say WHAT this does and HOW to read it (Testing sub-tab)
+            '<div class="ind-dsl-hint" style="margin:0 0 6px"><b>What this does:</b> re-optimizes the draft on rolling TRAIN windows and checks on the following UNSEEN window (Classic WFA), or follows the best params through time (Trajectory). <b>When useful:</b> after Optimize — it answers «do the tuned params survive fresh data?». <b>How to read:</b> walk-forward efficiency ≈1 = robust; ≪1 = the optimizer chased noise; negative out-of-sample PnL = the edge does not generalize.</div>' +
             '<div class="ind-dsl-cfgrow">' +
                 field('Mode', sel('dsl-wf-mode', [['wfa', 'Classic WFA'], ['u21', 'Trajectory (U21)']], cfg.mode), 'classic = train/test windows · trajectory = best params over time') +
                 field('Windows', num('dsl-wf-win', cfg.windows, 2, 12, 1)) +
@@ -158366,6 +158759,8 @@ window.__dslTabsV376 = (function () {
         const page = root.querySelector('#tab-mc');
 
         page.innerHTML =
+            // V436 — say WHAT this does and HOW to read it (Testing sub-tab)
+            '<div class="ind-dsl-hint" style="margin:0 0 6px"><b>What this does:</b> shuffles / re-samples the trade PnL sequence of the LAST backtest (1000+×) to build a luck band: confidence interval of returns, profit probability, drawdown distribution. <b>When useful:</b> it answers «is this result just lucky trade ORDERING?». <b>How to read:</b> if the 95% drawdown band is much deeper than the historical DD, the historical DD underestimates real risk; profit probability ≥95% = the sequence is not carrying the result.</div>' +
             '<div class="ind-dsl-cfgrow">' +
                 field('Simulations', num('dsl-mc-sims', cfg.simulations, 100, 20000, 100)) +
                 field('Confidence', sel('dsl-mc-conf', [[90, '90%'], [95, '95%'], [99, '99%']], cfg.confidence)) +
@@ -158449,6 +158844,7 @@ window.__dslTabsV376 = (function () {
             seed: '', onlyFns: '', exploreSeed: false,
             maxCpx: 0,   // V428 — Max complexity cap, 0 = unlimited
             maxDD: 0,    // V435 — Max drawdown cap in %, 0 = unlimited
+            smooth: 2,   // V436 — PnL shape preference: 0 off / 1 mild / 2 normal / 3 strong
         });
         const page = root.querySelector('#tab-lab');
 
@@ -158461,8 +158857,9 @@ window.__dslTabsV376 = (function () {
                 field('Exits', sel('dsl-lab-exits', [['any', 'Any'], ['no_tp', 'No TP'], ['no_sl', 'No SL'], ['signal', 'Signal only']], cfg.exitMode), 'which stop/target orders the generator may use') +
                 field('Leverage', sel('dsl-lab-lev', [['fixed', 'Fixed'], ['vol', 'Vol-target'], ['none', 'None']], cfg.levMode)) +
                 field('Min trades', num('dsl-lab-mintr', cfg.minTrades, 2, 200, 1)) +
-                field('Max complexity', num('dsl-lab-maxcpx', cfg.maxCpx, 0, 99, 1), 'V428 — hard cap on strategy complexity (number of && / || / clamp conjuncts across entry+exit rules). Invented strategies above the cap are discarded. 0 = unlimited') +
+                field('Max complexity', num('dsl-lab-maxcpx', cfg.maxCpx, 0, 99, 1), 'V428/V436 — hard cap on strategy complexity in DEGREES OF FREEDOM: rule lines + && / || / clamp + tunable numbers + n_of vote members (a k-of-m consensus). Invented strategies above the cap are discarded. 0 = unlimited') +
                 field('Max DD %', num('dsl-lab-maxdd', cfg.maxDD, 0, 100, 1), 'V435 — hard cap on the maximum drawdown a candidate may show, in percent (the same DD the board cards and the editor stats display). Candidates whose train/test windows exceed the cap are discarded before their test backtest is paid; board rows whose full-history DD still exceeds it are dropped at the final rescore. 0 = unlimited') +
+                field('PnL shape', sel('dsl-lab-smooth', [['0', 'Off'], ['1', 'Mild'], ['2', 'Normal'], ['3', 'Strong']], String(cfg.smooth === undefined ? 2 : cfg.smooth)), 'V436 — prefer strategies whose equity rides close to a straight/exponential line with no deep troughs: log-equity R² + slope steadiness (K-ratio) + thirds consistency + an extra deep-DD charge. Strong = search aggressively for smooth compounding curves; Off = classic PnL ranking') +
                 field('Seed', '<input type="text" id="dsl-lab-seed" value="' + escH(cfg.seed) + '" placeholder="random" />', 'reproducible runs: any number or word') +
                 field('Use fns', '<input type="text" id="dsl-lab-fns" value="' + escH(cfg.onlyFns) + '" placeholder="e.g. rsi, bb" />', 'restrict the indicator pool (comma separated)') +
                 '<label class="ind-dsl-chip' + (cfg.exploreSeed ? ' on' : '') + '" title="Explore around the CURRENT editor draft instead of random starts"><input type="checkbox" id="dsl-lab-explore"' + (cfg.exploreSeed ? ' checked' : '') + ' /><span>Seed: editor</span></label>' +
@@ -158474,7 +158871,7 @@ window.__dslTabsV376 = (function () {
                 '<div class="ind-dsl-progbar"><span id="dsl-lab-progfill"></span></div>' +
                 '<div class="ind-dsl-progtext" id="dsl-lab-progtext"></div>' +
             '</div>' +
-            '<div class="ind-dsl-out" id="dsl-lab-out"><div class="ind-dsl-hint">Invents strategies from scratch: hill-climb islands over a catalog of signals/filters/exits, anti-overfit gates (train/test, holdout, plateau, bootstrap), quality-diversity board. Results are copy-paste ready DSL with an embedded genome.</div></div>';
+            '<div class="ind-dsl-out" id="dsl-lab-out"><div class="ind-dsl-hint">Invents strategies from scratch: hill-climb islands over a catalog of signals/filters/exits. Anti-overfit gates: train/test + holdout, plateau (±1-step neighbors), block bootstrap, walk-forward folds, Deflated Sharpe vs the run\'s own trial noise (Bailey–López de Prado), parsimony priced in tunable params + vote members, Max DD cap. The PnL-shape preference rewards smooth, trough-free compounding curves. Results are copy-paste ready DSL with an embedded genome.</div></div>';
 
         const q = (s) => page.querySelector(s);
         const out = q('#dsl-lab-out');
@@ -158607,6 +159004,7 @@ window.__dslTabsV376 = (function () {
             cfg.minTrades = Math.max(2, Number(q('#dsl-lab-mintr').value) || 4);
             cfg.maxCpx = Math.max(0, Math.min(99, Number(q('#dsl-lab-maxcpx').value) || 0));   // V428
             cfg.maxDD = Math.max(0, Math.min(100, Number(q('#dsl-lab-maxdd') ? q('#dsl-lab-maxdd').value : 0) || 0));   // V435
+            cfg.smooth = Math.max(0, Math.min(3, Number(q('#dsl-lab-smooth') ? q('#dsl-lab-smooth').value : 2) || 0));   // V436
             cfg.seed = q('#dsl-lab-seed').value.trim();
             cfg.onlyFns = q('#dsl-lab-fns').value.trim();
             cfg.exploreSeed = q('#dsl-lab-explore').checked;
@@ -158681,11 +159079,30 @@ window.__dslTabsV376 = (function () {
             // the user sees how heavy each found strategy is.
             const _cpx = (code) => {
                 try { if (ENG && typeof ENG.codeComplexity === 'function') return ENG.codeComplexity(code) | 0; } catch (_) {}
+                // V436 fallback — mirrors the engine metric: rules +
+                // conjuncts + tunable numbers + n_of vote members.
                 let conj = 0;
-                const ruleLine = /^(entry|exit)[a-zA-Z0-9_]*:/;
+                const ruleLine = /^(entry|exit|lock|pyr|storm|day1)[a-zA-Z0-9_]*:/;
                 for (const line of String(code || '').split('\n')) {
                     const t = line.trim();
-                    if (ruleLine.test(t)) conj += 1 + (t.match(/&&/g) || []).length + (t.match(/\|\|/g) || []).length + (t.match(/clamp\(/g) || []).length;
+                    if (!ruleLine.test(t)) continue;
+                    conj += 1 + (t.match(/&&/g) || []).length + (t.match(/\|\|/g) || []).length + (t.match(/clamp\(/g) || []).length;
+                    for (const m of t.matchAll(/\b\d+(?:\.\d+)?\b/g)) {
+                        const v = parseFloat(m[0]);
+                        if (v !== 0 && v !== 1 && v !== 100) conj += 1;
+                    }
+                    let k = t.indexOf('n_of(');
+                    while (k !== -1) {
+                        let depth = 0, mem = 1;
+                        for (let j = k + 5; j < t.length; j++) {
+                            const ch = t[j];
+                            if (ch === '(') depth++;
+                            else if (ch === ')') { if (depth === 0) break; depth--; }
+                            else if (depth === 0 && ch === ',') mem++;
+                        }
+                        conj += Math.max(0, mem - 2);
+                        k = t.indexOf('n_of(', k + 5);
+                    }
                 }
                 return conj;
             };
@@ -158727,6 +159144,12 @@ window.__dslTabsV376 = (function () {
                 const st = e.full || e.stats || null;
                 const stScope = (e.full || e.rescored) ? 'full' : 'search';
                 const ck = _codeKey(e.code);
+                // V436 — shape / robustness evidence (prefers the
+                // entry-level rescore values, falls back to the live
+                // full-stats sweep attached to e.full)
+                const smV436 = e.smooth || (e.full && e.full.smooth) || null;
+                const yrV436 = e.years || (e.full && e.full.years) || null;
+                const dsrV436 = (e.dsr != null) ? e.dsr : ((e.full && e.full.psr != null) ? e.full.psr : null);
                 // V393: TWO-ROW card — line 1 = rank · fitness · strategy name
                 // (full row width now), line 2 = stat pills + action buttons.
                 // The old ONE-row layout had un-shrinkable pills that pushed
@@ -158741,7 +159164,10 @@ window.__dslTabsV376 = (function () {
                     '</div>' +
                     '<div class="ind-dsl-lab-actions">' +
                         pills(st, stScope) +
-                        '<span class="ind-dsl-pill" title="complexity: ' + _cpx(e.code) + ' conjuncts (&amp;&amp; / || / clamp) across entry/exit rules — the «Max complexity» cap in settings discards candidates above it">ⓒ ' + _cpx(e.code) + '</span>' +
+                        '<span class="ind-dsl-pill" title="complexity: ' + _cpx(e.code) + ' degrees of freedom — rule lines + &amp;&amp; / || / clamp + tunable numbers + n_of vote members. The «Max complexity» cap in settings discards candidates above it">ⓒ ' + _cpx(e.code) + '</span>' +
+                        (dsrV436 != null ? '<span class="ind-dsl-pill" title="V436 — Deflated Sharpe (Bailey &amp; López de Prado 2014): the probability this strategy\'s full-period Sharpe is a real edge, corrected for return skew/kurtosis AND the number of candidates this run tested (multiple-testing haircut). ≥0.95 strong · 0.5–0.95 probable · &lt;0.5 likely luck">DSR ' + Math.round(dsrV436 * 100) + '%</span>' : '') +
+                        (smV436 ? '<span class="ind-dsl-pill" title="V436 — equity shape: R² of the log-equity regression (1.0 = a perfect straight/exponential ride) · slope t-stat = steadiness (K-ratio)">R² ' + smV436.r2.toFixed(2) + '</span>' : '') +
+                        (yrV436 && yrV436.length >= 3 ? '<span class="ind-dsl-pill" title="V436 — profitable calendar years / all years of the full period">Y+ ' + yrV436.filter((y) => (y.pnl || 0) > 0).length + '/' + yrV436.length + '</span>' : '') +
                         '<span class="ind-dsl-lab-btns">' +
                             '<button class="ind-dsl-btn tiny primary" data-load="' + i + '" title="Apply: transfer this code into the MAIN Strategy Lab editor, switch to it and run it — the search keeps running">→ Editor</button>' +
                             '<button class="ind-dsl-btn tiny" data-show="' + i + '" title="Run on the CURRENT chart data and draw the marks right now — the editor is untouched">Show</button>' +
@@ -158944,6 +159370,7 @@ window.__dslTabsV376 = (function () {
                 minTrades: cfg.minTrades,
                 maxComplexity: cfg.maxCpx | 0,   // V428 — Invent complexity cap
                 maxDD: cfg.maxDD || 0,           // V435 — Invent max drawdown cap (%)
+                smoothMode: Math.max(0, Math.min(3, Number(cfg.smooth) || 0)),   // V436 — PnL shape preference (0 off / 1..3 strength)
                 sides: cfg.sides, scoreMode: cfg.scoreMode, exitMode: cfg.exitMode,
                 levMode: cfg.levMode, flip: cfg.flip,
                 seed: seedNum,
@@ -159121,6 +159548,7 @@ window.__dslTabsV376 = (function () {
                         minTrades: cfg.minTrades,
                         maxComplexity: cfg.maxCpx | 0,   // V428 — Invent complexity cap (every shard)
                         maxDD: cfg.maxDD || 0,           // V435 — max drawdown cap, every shard
+                        smoothMode: Math.max(0, Math.min(3, Number(cfg.smooth) || 0)),   // V436 — PnL shape preference, every shard
                         sides: cfg.sides,
                         scoreMode: cfg.scoreMode,
                         exitMode: cfg.exitMode,
@@ -160093,7 +160521,13 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
     if (!Array.isArray(custom)) custom = [];
     let curTab = 'editor';
     try { curTab = _readKeyVal(LS_TAB) || 'editor'; } catch (_) {}
-    if (!['editor', 'active', 'optimize', 'wf', 'mc', 'lab'].includes(curTab)) curTab = 'editor';
+    // V436 — legacy tabs (optimize / wf / mc) folded into «Testing»:
+    // restore the Testing tab and its saved sub-tab instead.
+    if (['optimize', 'wf', 'mc'].includes(curTab)) {
+        try { _persistKeyVal('ce_dsl_testsub_v1', curTab); } catch (_) {}
+        curTab = 'tests';
+    }
+    if (!['editor', 'active', 'tests', 'lab'].includes(curTab)) curTab = 'editor';
     // V390: collapsed backtest settings — the open/closed state persists
     let setopen = false;
     try { setopen = _readKeyVal('ce_dsl_setopen_v1') === '1'; } catch (_) {}
@@ -160108,9 +160542,7 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
                     '<div class="ind-dsl-tabs" id="dsl-tabs">' +
                         '<button data-tab="editor" class="on">Editor</button>' +
                         '<button data-tab="active" title="V429 — invisible (background) strategies: what is watching, what has signaled">Active</button>' +
-                        '<button data-tab="optimize">Optimize</button>' +
-                        '<button data-tab="wf">Walk-Forward</button>' +
-                        '<button data-tab="mc">Monte Carlo</button>' +
+                        '<button data-tab="tests" title="V436 — Optimize / Walk-Forward / Monte Carlo under one roof, each with a «what this does» note">Testing</button>' +
                         '<button data-tab="lab">Invent</button>' +
                     '</div>' +
                     '<div class="ind-dsl-tabpage on" id="tab-editor">' +
@@ -160158,9 +160590,19 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
                             '<div class="ind-dsl-out" id="dsl-out"></div>' +
                     '</div>' +
                     '<div class="ind-dsl-tabpage" id="tab-active"></div>' +
-                    '<div class="ind-dsl-tabpage" id="tab-optimize"></div>' +
-                    '<div class="ind-dsl-tabpage" id="tab-wf"></div>' +
-                    '<div class="ind-dsl-tabpage" id="tab-mc"></div>' +
+                    // V436 — Testing = Optimize + Walk-Forward + Monte Carlo
+                    // as sub-tabs under one roof (they answer related
+                    // questions: tune → survive fresh data → luck band).
+                    '<div class="ind-dsl-tabpage" id="tab-tests">' +
+                        '<div class="ind-dsl-tabs" id="dsl-testtabs" style="margin-bottom:8px">' +
+                            '<button data-tsub="optimize" class="on" title="Tune the @param values of the current draft">Optimize</button>' +
+                            '<button data-tsub="wf" title="Do the tuned params survive fresh, unseen data?">Walk-Forward</button>' +
+                            '<button data-tsub="mc" title="Is the result luck — trade-order noise?">Monte Carlo</button>' +
+                        '</div>' +
+                        '<div class="ind-dsl-tabpage on" id="tab-optimize"></div>' +
+                        '<div class="ind-dsl-tabpage" id="tab-wf"></div>' +
+                        '<div class="ind-dsl-tabpage" id="tab-mc"></div>' +
+                    '</div>' +
                     '<div class="ind-dsl-tabpage" id="tab-lab"></div>' +
                 '</div>' +
                 '<div class="ind-dsl-actions"><button class="ind-dsl-back" type="button">Back</button></div>' +
@@ -161127,17 +161569,40 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
 
 
     // ═════════════════ tabs ═════════════════
+    // V436 — Testing sub-tabs (Optimize / Walk-Forward / Monte Carlo)
+    let curTestSub = 'optimize';
+    try { const _s = _readKeyVal('ce_dsl_testsub_v1'); if (['optimize', 'wf', 'mc'].includes(_s)) curTestSub = _s; } catch (_) {}
+    function switchTestSub(s) {
+        curTestSub = s;
+        try { _persistKeyVal('ce_dsl_testsub_v1', s); } catch (_) {}
+        root.querySelectorAll('#dsl-testtabs button').forEach((b) => b.classList.toggle('on', b.dataset.tsub === s));
+        ['optimize', 'wf', 'mc'].forEach((id) => {
+            const p = root.querySelector('#tab-' + id);
+            if (p) p.classList.toggle('on', id === s);
+        });
+    }
     function switchTab(t) {
         curTab = t;
         _persistKeyVal(LS_TAB, t);
         root.querySelectorAll('#dsl-tabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === t));
-        root.querySelectorAll('.ind-dsl-tabpage').forEach((p) => p.classList.toggle('on', p.id === 'tab-' + t));
+        // V436 — the Testing tab holds three SUB-pages: the wrapper page
+        // and the active sub-page must both carry the .on class (the
+        // generic toggle below would otherwise strip the sub-page's).
+        if (t === 'tests') {
+            root.querySelectorAll('.ind-dsl-tabpage').forEach((p) => {
+                p.classList.toggle('on', p.id === 'tab-tests' || p.id === 'tab-' + curTestSub);
+            });
+            switchTestSub(curTestSub);
+        } else {
+            root.querySelectorAll('.ind-dsl-tabpage').forEach((p) => p.classList.toggle('on', p.id === 'tab-' + t));
+        }
         if (t === 'editor') setTimeout(renderHighlight, 30);
         // V428: the Active (background strategies) tab renders lazily and
         // refreshes on every entry — its content is live state.
         if (t === 'active') { try { _renderActiveTab(); } catch (e) { try { console.error('active tab', e); } catch (_) {} } }
     }
     root.querySelectorAll('#dsl-tabs button').forEach((b) => { b.onclick = () => switchTab(b.dataset.tab); });
+    root.querySelectorAll('#dsl-testtabs button').forEach((b) => { b.onclick = () => switchTestSub(b.dataset.tsub); });
 
     // ═════════════════ V428: ACTIVE TAB — background (invisible) strategies ═════════════════
     // «Там может одновременно быть так запущено множество стратегий… новый
@@ -161944,7 +162409,7 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
         return h;
     }
 
-    function _spark(eq, hold) {
+    function _spark(eq, hold, price) {
         const cv = outEl.querySelector('.ind-dsl-spark');
         if (!cv) return;
         try {
@@ -161957,6 +162422,24 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
             const series = [];
             if (eq && eq.length > 1) series.push({ data: eq, color: '#58a6ff', width: 1.6 });
             if (hold && hold.length > 1) series.push({ data: hold, color: 'rgba(139,148,158,.55)', width: 1 });
+            // V436 — the instrument's own price as a FAINT background
+            // line, log-scaled on its own axis (balance-% axes cannot
+            // share a scale with absolute price). At a glance: does the
+            // strategy ride the price or trade around it.
+            let priceLine = null;
+            if (price && price.length > 1) {
+                let plo = Infinity, phi = -Infinity;
+                const lv = [];
+                for (const p of price) {
+                    const v = Array.isArray(p) ? p[1] : p.value;
+                    if (!isFinite(v) || v <= 0) continue;
+                    const l = Math.log(v);
+                    lv.push(l);
+                    if (l < plo) plo = l;
+                    if (l > phi) phi = l;
+                }
+                if (lv.length > 1 && phi > plo) priceLine = { lv, lo: plo, hi: phi };
+            }
             if (!series.length) return;
             let lo = Infinity, hi = -Infinity;
             for (const s of series) for (const p of s.data) { if (!isFinite(p.value)) continue; if (p.value < lo) lo = p.value; if (p.value > hi) hi = p.value; }
@@ -161964,6 +162447,20 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
             const pad = (hi - lo) * 0.08; lo -= pad; hi += pad;
             const X = (i, n) => 4 + (i / Math.max(1, n - 1)) * (w - 8);
             const Y = (v) => h - 6 - ((v - lo) / (hi - lo)) * (h - 12);
+            if (priceLine) {
+                ctx.save();
+                ctx.strokeStyle = 'rgba(139,148,158,.18)';
+                ctx.lineWidth = 1;
+                ctx.beginPath();
+                const n = priceLine.lv.length;
+                for (let i = 0; i < n; i++) {
+                    const x = X(i, n);
+                    const y = h - 6 - ((priceLine.lv[i] - priceLine.lo) / (priceLine.hi - priceLine.lo)) * (h - 12);
+                    if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+                }
+                ctx.stroke();
+                ctx.restore();
+            }
             if (100 > lo && 100 < hi) {
                 ctx.save(); ctx.strokeStyle = 'rgba(139,148,158,.4)'; ctx.setLineDash([3, 3]); ctx.lineWidth = 1;
                 ctx.beginPath(); ctx.moveTo(4, Y(100)); ctx.lineTo(w - 4, Y(100)); ctx.stroke(); ctx.restore();
@@ -161982,6 +162479,7 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
             ctx.font = '700 9px -apple-system, sans-serif';
             ctx.fillStyle = '#58a6ff'; ctx.fillText('strategy', 8, 12);
             ctx.fillStyle = 'rgba(139,148,158,.8)'; ctx.fillText('hold', 62, 12);
+            if (priceLine) { ctx.fillStyle = 'rgba(139,148,158,.45)'; ctx.fillText('price·log', w - 54, 12); }
         } catch (_) {}
     }
 
@@ -162220,7 +162718,7 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
             (meta.ast ? '<details class="ind-dsl-ast"><summary>AST</summary><pre>' + escH(safeAstStringify(meta.ast, 4000)) + '</pre></details>' : '');
         outEl.innerHTML = html;
         wireMarkRow();
-        _spark(result.equityCurve, result.holdCurve);
+        _spark(result.equityCurve, result.holdCurve, meta.price);
         // v377: scroll minimally — the results must not snap over the editor
         try { outEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); } catch (_) {}
     }
@@ -162349,6 +162847,19 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
                 signals: (result.signals || []).slice(-400),
                 equity: (result.equityCurve || []).filter((p) => p && isFinite(p.value)).slice(-2000)
                     .map((p) => [p.time, Math.round(p.value * 100) / 100]),
+                // V436 — decimated price series so the restored spark
+                // keeps the faint log-price background line
+                price: (() => {
+                    const src = (meta.price && meta.price.length) ? meta.price : [];
+                    if (src.length < 2) return [];
+                    const stride = Math.max(1, Math.ceil(src.length / 2000));
+                    const outP = [];
+                    for (let i = 0; i < src.length; i += stride) {
+                        const c = src[i];
+                        if (c && isFinite(c[1]) && c[1] > 0) outP.push([c[0], Math.round(c[1] * 100) / 100]);
+                    }
+                    return outP;
+                })(),
                 hold: (result.holdCurve || []).filter((p) => p && isFinite(p.value)).slice(-2000)
                     .map((p) => [p.time, Math.round(p.value * 100) / 100]),
             };
@@ -162443,7 +162954,7 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
         const volAllZero = ohlcv.every((c) => !c.volume);
         const usedVol = usesVolumeFns(codeEl.value);
         if (usedVol && volAllZero) warns.push('this dataset has NO volume — volume-based fns (mfi/obv/vwap…) return NaN');
-        _showOk(result, { symbol: data.symbol, tf: data.tf, bars: ohlcv.length, fullBars: fullLen, opts: optsUsed, ast }, warns);
+        _showOk(result, { symbol: data.symbol, tf: data.tf, bars: ohlcv.length, fullBars: fullLen, opts: optsUsed, ast, price: ohlcv.map((c) => [c.time, c.close]) }, warns);
         if ((result.stats.totalTrades | 0) === 0 && !(result.stats.runtimeErrors || []).length) {
             outEl.insertAdjacentHTML('afterbegin', diagnostics(data, result, optsUsed, volAllZero, usedVol));
         }
@@ -162676,7 +163187,7 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
                 equityCurve: (lr.equity || []).map((a) => ({ time: a[0], value: a[1] })),
                 holdCurve: (lr.hold || []).map((a) => ({ time: a[0], value: a[1] })),
             };
-            _showOk(result, { symbol: lr.sym, tf: lr.tf, bars: lr.bars, fullBars: lr.fullBars, opts: lr.opts, ast: null }, lr.warns || []);
+            _showOk(result, { symbol: lr.sym, tf: lr.tf, bars: lr.bars, fullBars: lr.fullBars, opts: lr.opts, ast: null, price: lr.price || null }, lr.warns || []);
             const cur0 = getOpts();
             const rangeMoved = (cur0.from || '') !== (lr.opts.from || '') || (cur0.to || '') !== (lr.opts.to || '');
             const _w = (n) => String(n).padStart(2, '0');
