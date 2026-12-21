@@ -1,4 +1,12 @@
 <!DOCTYPE html>
+<!-- V443 — СОВМЕСТНАЯ ОПТИМИЗАЦИЯ СРАЗУ НА НЕСКОЛЬКО МОНЕТ (▶ Joint) + ЛЕВЕРЕДЖ НА КАЖДОМ ВХОДЕ + ЧИП МАРОК ЗАЗИКЛЕН БЕЗ ВЫКЛЮЧЕНИЯ + ЛОГ-СКЕЙЛ PNL В РЕДАКТОРЕ + ПРИМЕР «НАОБОРОТ» ДЛЯ vol(x). Запрос юзера: «Иногда на марках не показывается леверэдж»; «добавь в эдитор стратегии возможность смотреть пнл в лог скейле»; «в дсл vol(x) увеличит плечо если высокая волатильность? Если да, то как сделать наоборот»; «добавь в оптимайз возможность оптимизировать сразу на несколько монет — загружается данные вписанных монет на том же промежутке, и оптимизирует, чтобы на всех шло хорошо»; «на графике… кнопка поменять лэйблы… после нескольких нажатий она не исчезала, а зацикливалась, чтобы исчезла надо на ней крестик нажать». МЕТРИКИ ВСЕГДА ТОЧНЫЕ — без аппроксимаций.
+① СОВМЕСТНАЯ МУЛЬТИМОНЕТНАЯ ОПТИМИЗАЦИЯ («сразу на несколько монет»): в Optimize новая строка ▶ JOINT рядом с per-coin Sweep. Монеты — то же поле Coins (или From picker), Max bars общий. ОКНО ОДНО ДЛЯ ВСЕХ: диапазон дат ЗАГРУЖЕННЫХ ДАННЫХ ГРАФИКА — каждая монета скачивается (Binance REST, пагинация, spot→perp) и ОБРЕЗАЕТСЯ к этому же промежутку. ОДИН StrategyOptimizer получает datasets[]: КАЖДЫЙ кандидат оценивается НА ВСЕХ монетах тем же движком (light-режим, те же опции/метрика), и по-монетные скоры сворачиваются в ОДИН: combine=WORST — максимизируется самая слабая монета («чтобы на всех шло хорошо»: кандидат, провалившийся на любой монете, провален целиком); combine=MEAN — среднее по монетам. Методы (walk/grid/random/annealing/genetic), трекер, live-таблица, sensitivity — без изменений, они видят только комбинированный скор. Результат: Best-карточка с ЧИПОМ ПО КАЖДОЙ МОНЕТЕ (pnl% · wr · dd · трейды — «хорошо на всех» проверяется глазами), Top-таблица с колонкой PnL на каждую монету, «✓ Apply» пишет ОДИН набор параметров. Монета без данных в окне — честная строка «✕ only N bars», ей нужен минимум 2 валидных монеты. Синтезированная статистика: totalPnl = среднее, winRate = среднее, maxDD = максимум, trades = сумма; perCoin хранит каждую монету отдельно. Ноль-аппроксимаций: каждый чип — точные числа монеты.
+② ЛЕВЕРЕДЖ ТЕПЕРЬ НА КАЖДОМ ВХОДЕ («иногда на марках не показывается леверэдж»): в режиме Labels ×-тег рисовался только при lev > 1 — входы волатилити-таргета, упёршиеся в пол ×1, и стратегии leverage(1) выглядели «без плеча». Теперь ×N пишется на КАЖДОМ входе, ×1 включительно (×Lev-режим и так рисовал). Плюс 6 лэйн-дорожек на сторону вместо 4 — плотные графики дольше держат лэйблы до само-прореживания.
+③ ЧИП МАРОК ЗАЗИКЛЕН («после нескольких нажатий она не исчезала, а зацикливалась»): клик по телу чипа гонял цикл off→Marks→×Lev→Labels→off — попадание в off прятало чип целиком, и он «исчезал» посреди кликов. Теперь тело циклит только видимые режимы Marks→×Lev→Labels→Marks…; выключение — ТОЛЬКО ✕ на чипе (она уже была), плюс режимы в шестерёнке-поповере не тронуты.
+④ PNL В ЛОГ-СКЕЙЛЕ В РЕДАКТОРЕ («возможность смотреть пнл в лог скейле»): над спарклайном эквити кнопка LOG. Лог-ось = равные ОТНОШЕНИЯ на равных расстояниях: +50%→+100% занимает столько же пикселей, сколько +100%→+200%; сложный процент читается прямой линией, просадки ×2 видны честно. Диапазон оси — только ПОЛОЖИТЕЛЬНЫЕ значения; значения ≤ 0 (слитый счёт) прижимаются к нижней кромке — лог-ось не может показать их честно, подпись «Y·log» в легенде. Выбор сохраняется (ce_dsl_sparklog_v1), кнопка перерисовывает сохранённые серии мгновенно. Линия цены — как была на своей лог-оси.
+⑤ vol(x) «НАОБОРОТ» — в пример volLev добавлена документированная форма vol-СЛЕДОВАНИЯ: leverage = clip(vol(14) * 4, 1, 3) — высокая волатильность ПОВЫШАЕТ плечо (vol — десятичное: 0.4 = 40%/год). Сам vol-таргет leverage(vol(target%, window, cap)) = clamp(target/vol, 1, cap) — это НАОБОРОТ: тихая монета получает больше плеча, дикая меньше; юзеру отвечено в чате.
+РЕГРЕСС-БАЗА: vm.Script на все блоки; node-тесты: joint-оптимизатор на 3 синтетических датасетах (worst=мин по монетам, mean=среднее; perCoin-статы; лучший кандидат не проигрывает одиночному на каждой монете по отдельности), паритет best-скора трекера, синтаксис чип-цикла и ×-тега; браузерный смоук: бут без pageerror, ▶ Joint e2e на подменённом fetch (3 монеты, worst), LOG-кнопка перерисовывает спарк, чип марок циклит без исчезновения.
+-->
 <!-- V442 — СТРАТЕГИИ БОЛЬШЕ НЕ ПРОПАДАЮТ (конверт + newest-wins + зеркала в IndexedDB) + РАН ИЗ РЕДАКТОРА НА WORKERЕ + СНАРЯД ЧИПА БЕЗ PER-FRAME LAYOUT + ФИКС РАЗМЕРА ПОЗИЦИИ В ИНВЕНТЕ + СВЁРТКА НАСТРОЕК ИНВЕНТА + БЕЗ АВТОФОКУСА ПОИСКА. Запрос юзера: «Все еще тормозит, когда запускаю стратегию в эдиторе. Впечатление будто там какой-то паразитный процесс сидит или утечка»; «в середине работы ни с того ни с сего при сохранении стратегии пропали. Не все. Одна-три из десятка остались. Остальные хз где»; «в инвенте сделай настройку чтобы размер позиции был всегда 100% (или произвольный) и сделай настройки там коллапсибл»; «когда я открываю сохранённые стратегии то текстбокс поиска там не фокусился автоматом»; «сфокусируйся на багах и перформанс статтерах вообще, они бесят уже. Явно есть утечки». МЕТРИКИ ВСЕГДА ТОЧНЫЕ — без аппроксимаций.
 ① ПРОПАЖА СОХРАНЁННЫХ СТРАТЕГИЙ НАЙДЕНА И ИСПРАВЛЕНА (ce_dsl_custom_v1): на переполненном origin свежий список писал только в _safeStorage-memory + sessionStorage (LS падал по квоте), а полки не несли временных меток — при следующей перезагрузке чтение выбирало УСТАРЕВШИЙ localStorage-экземпляр (LS приоритетнее зеркала сессии), и следующее 💾 сохранение перезаписывало ВСЕ полки этим устаревшим коротким списком — «одна-три из десятка остались». Теперь каждая запись — конверт {v:3, at, items}; чтение берёт НОВЕЙШУЮ копию по штампу across sessionStorage/_safeStorage/LS (легаси-массив парсится с at=0 и выиграть не может); КАЖДАЯ запись дополнительно зеркалится в IndexedDB (отдельная квота, не трогается переполненным LS); на буте IDB-копия строго новее — побеждает, меню перерисовывается. Плюс тот же last-resort бэкап для драфта (IDB-копия принимается только когда полки вернули ПУСТОТУ — свежая полковая копия всегда старше).
 ② ЛОКАЛСТОРАДЖ БОЛЬШЕ НЕ ПЕРЕПОЛНЯЕТСЯ ПРИ ИНВЕНТЕ: снапшот датасета поиска ce_dsl_run_data_v1 (0.3–2.6 МБ на каждый старт рана — главный пожиратель квоты 5 МБ, именно он выдавливал сохранённые стратегии) переехал в IndexedDB (write-through + чтение из зеркала, легаси-LS-копия остаётся как фолбэк и чистится при следующем снапшоте); lastrun обрезан (300 сигналов, 1200 точек кривых). На заполненном origin каждая запись драфта/opts перестала вызывать evict-скан всего LS на каждый чих.
@@ -145275,6 +145283,9 @@ exit: cross_down(c, lowest(l[-1], 10)) && pos.side == "long"
 //   leverage(vol(25, 60, 3))   — calmer profile: 60-bar window, max 3×
 //   leverage(vol(60, 14, 8))   — aggressive short-window profile
 //   leverage = clip(1.5 / vol(80), 2, 3)   — your own inverse-vol curve
+//   leverage = clip(vol(14) * 4, 1, 3)     — the OPPOSITE of vol-target:
+//       high volatility RAISES the leverage (vol-following; vol is a
+//       DECIMAL — 0.4 = 40%/yr, so ×4 ≈ 1.6× at 40% and caps at 3×)
 `,
 
   // ============================================================
@@ -146078,6 +146089,22 @@ class StrategyOptimizer {
     // progress payload (mapParamNames) and the final result once.
     this.mapParamNames = Object.keys(this.space);
     this.mapBuf = [];
+
+    // V443 — JOINT MULTI-COIN OPTIMIZATION: `datasets` carries ONE ohlcv
+    // array per coin (all clipped to the SAME date window). Every candidate
+    // is evaluated on ALL of them and the per-coin scores collapse into ONE
+    // combined score before the tracker/best/map ever see it:
+    //   combine 'worst' — min across coins («чтобы на всех шло хорошо»:
+    //                     a param set that fails on ANY coin fails overall);
+    //   combine 'mean'  — the average across coins.
+    // The search methods (walk/grid/random/annealing/genetic) are untouched —
+    // they only ever call evaluate(). The synthesized stats carry perCoin[]
+    // so the UI can show per-coin PnL columns.
+    this.datasets = (Array.isArray(options.datasets) && options.datasets.length > 1)
+      ? options.datasets : null;
+    this.combine = options.combine === 'mean' ? 'mean' : 'worst';
+    this.datasetNames = Array.isArray(options.datasetNames)
+      ? options.datasetNames.map((s) => String(s || '')) : null;
   }
 
   isBetter(a, b) {
@@ -146086,6 +146113,8 @@ class StrategyOptimizer {
 
   evaluate(params) {
     try {
+      // V443 — joint multi-coin: ONE candidate, ALL datasets
+      if (this.datasets) return this._evaluateMulti(params);
       // LIGHT MODE — evaluations only need stats + equityCurve + trades.
       // holdCurve and the UI signal list are skipped (runner option),
       // saving two per-bar array builds and an object per signal.
@@ -146135,6 +146164,95 @@ class StrategyOptimizer {
     } catch (e) {
       return this.options.minimize ? Infinity : -Infinity;
     }
+  }
+
+  // V443 — ONE candidate against ALL coins. Same runner, same options, same
+  // per-coin metric as the single-dataset path; the combined score (worst /
+  // mean) is what the search sees. perCoin stats ride along so the UI table
+  // can show what each coin contributed. A coin whose backtest throws or
+  // scores non-finite contributes the worst possible value — with 'worst'
+  // that honestly kills the candidate (a strategy that crashes on one coin
+  // is not «хорошо на всех»).
+  _evaluateMulti(params) {
+    const ds = this.datasets;
+    const n = ds.length;
+    const scores = new Array(n);
+    const statsArr = new Array(n);
+    const results = new Array(n);
+    for (let i = 0; i < n; i++) {
+      try {
+        const runner = new StrategyRunner(this.ast, ds[i], {
+          ...this.options.runnerOptions,
+          params,
+          light: this.options.light,
+        });
+        const r = runner.run();
+        results[i] = r;
+        statsArr[i] = r.stats || {};
+        const s = scoreResult(r, this.options.metric);
+        scores[i] = isFinite(s) ? s : (this.options.minimize ? Infinity : -Infinity);
+      } catch (e) {
+        results[i] = null;
+        statsArr[i] = {};
+        scores[i] = this.options.minimize ? Infinity : -Infinity;
+      }
+      if (this.cancelled) return this.options.minimize ? Infinity : -Infinity;
+    }
+    let score;
+    if (this.combine === 'mean') {
+      let sum = 0;
+      for (const s of scores) sum += s;
+      score = sum / n;
+    } else {
+      score = Math.min.apply(null, scores);
+    }
+    if (!isFinite(score)) return this.options.minimize ? Infinity : -Infinity;
+
+    // Synthesized combined stats — the tracker/top/pills need ONE object;
+    // perCoin keeps each coin's own numbers for the UI columns.
+    const mean = (f) => {
+      let sum = 0, cnt = 0;
+      for (const st of statsArr) { const v = Number(st[f]); if (isFinite(v)) { sum += v; cnt++; } }
+      return cnt ? sum / cnt : 0;
+    };
+    const stats = {
+      totalPnl: mean('totalPnl'),
+      winRate: mean('winRate'),
+      maxDrawdown: Math.max.apply(null, statsArr.map((st) => Number(st.maxDrawdown) || 0)),
+      totalTrades: statsArr.reduce((a, st) => a + (st.totalTrades | 0), 0),
+      perCoin: statsArr.map((st, i) => ({
+        sym: (this.datasetNames && this.datasetNames[i]) || ('#' + (i + 1)),
+        totalPnl: Number(st.totalPnl) || 0,
+        winRate: isFinite(Number(st.winRate)) ? Number(st.winRate) : 0,
+        maxDrawdown: Number(st.maxDrawdown) || 0,
+        totalTrades: st.totalTrades | 0,
+      })),
+    };
+    this.tracker.add(params, score, stats);
+
+    // U25 param-map point — same shape as the single path (combined score)
+    const pt = [score, stats.totalPnl, stats.maxDrawdown, stats.winRate, stats.totalTrades];
+    let ptOk = true;
+    for (const nm of this.mapParamNames) {
+      const v = Number(params[nm]);
+      if (!isFinite(v)) { ptOk = false; break; }
+      pt.push(v);
+    }
+    if (ptOk) this.mapBuf.push(pt);
+
+    if (this.isBetter(score, this.bestScore)) {
+      this.bestScore = score;
+      this.bestParams = { ...params };
+      // Synthesized full result — buildResults()/pills() read .stats;
+      // perCoinResults keeps each coin's own light result for the UI.
+      this.bestFullResult = {
+        stats,
+        equityCurve: [],
+        trades: [],
+        perCoinResults: results,
+      };
+    }
+    return score;
   }
 
   yield() {
@@ -158300,7 +158418,7 @@ window.__dslMarksV375 = (function () {
         return state.active;
     }
 
-    // V395 — per-mode text composition, FULL parity with the standalone
+    // V395/V443 — per-mode text composition, FULL parity with the standalone
     // page's markerForSig: labels = «SHORT entry ×10» / «BUY exit» /
     // «COVER exit» / «SELL exit» / «⚠ LIQ» / «⏹ END» / leverage step
     // «2→4x»; ×Lev = the entry leverage ALWAYS (a spot entry is «×1», the
@@ -158399,7 +158517,11 @@ window.__dslMarksV375 = (function () {
         const parts = [];
         if (cfg.showSide !== false) parts.push(String(m.side || '').toUpperCase());
         if (m.rule && cfg.showRule !== false) parts.push(String(m.rule).slice(0, 18));
-        if (cfg.showLev !== false && isEntry && m.lev > 1) parts.push('×' + (Math.round(m.lev * 10) / 10));
+        // V443 — the leverage tag on EVERY entry, ×1 included («иногда на
+        // марках не показывается леверэдж»: the old m.lev > 1 gate silenced
+        // vol-target entries floored at 1 and lev(1) strategies — the trader
+        // could not tell WHICH entries the ×Lev numbers belonged to).
+        if (cfg.showLev !== false && isEntry) parts.push('×' + (Math.round((m.lev || 1) * 10) / 10));
         return parts.join(' ');
     }
 
@@ -158479,8 +158601,13 @@ window.__dslMarksV375 = (function () {
                 ev.stopPropagation();
                 if (ev.target === x || x.contains(ev.target)) { clear(); _notify(); _dirty(); return; }
                 if (ev.target === gear || gear.contains(ev.target)) { _togglePop(); return; }   // V397: settings popover
-                const i = MODES.indexOf(state.mode);
-                setMode(MODES[(i + 1) % MODES.length]);
+                // V443 — cycle ONLY the visible modes (plain → ×Lev → labels
+                // → plain …). 'off' left the cycle: hitting it hid the whole
+                // chip mid-clicking («после нескольких нажатий она не
+                // исчезала, а зацикливалась»). Removal is the ✕'s job.
+                const CYCLE = MODES.filter((m) => m !== 'off');
+                const ci = CYCLE.indexOf(state.mode);
+                setMode(CYCLE[(ci + 1) % CYCLE.length] || CYCLE[0]);
                 _dirty();
             } catch (_) {}
         });
@@ -158874,12 +159001,14 @@ window.__dslMarksV375 = (function () {
         // inspect zooms of 150-400 bars the bar width is 3-6px, so Labels/×Lev were
         // ALWAYS empty; (б) a single x-cursor per side — one wide label blocked every
         // following label of that side for dozens of bars. Now: texts draw from a
-        // 3px bar (×Lev — 2.5px, its texts are short), each side owns 4 vertical
+        // 3px bar (×Lev — 2.5px, its texts are short), each side owns 6 vertical
         // lanes stepping AWAY from the bar (11px), a label takes the first free lane
         // and is clamped into the plot so edge marks stay labeled.
-        const LANE_H = 11, LANES = 4;
-        const laneEndUp = [-1e9, -1e9, -1e9, -1e9];    // dir 'up'  — text hangs below the bar
-        const laneEndDown = [-1e9, -1e9, -1e9, -1e9];  // dir 'down' — text hangs above the bar
+        // V443 — 6 lanes per side (was 4): dense charts keep more labels
+        // alive before the self-thinning starts dropping them.
+        const LANE_H = 11, LANES = 6;
+        const laneEndUp = new Array(LANES).fill(-1e9);    // dir 'up'  — text hangs below the bar
+        const laneEndDown = new Array(LANES).fill(-1e9);  // dir 'down' — text hangs above the bar
         state.lastRender = { barPx0: barPxAt(marks[0].tMs), labelsDrawn: 0, marksSeen: 0, labelRects: [] };
         for (let i = 0; i < marks.length; i++) {
             const m = marks[i];
@@ -159947,6 +160076,7 @@ window.__dslTabsV376 = (function () {
         lab: 'ce_dsl_labcfg_v1',
         sweep: 'ce_dsl_sweepcfg_v1',   // V404: multi-coin sweep settings
         sweepRes: 'ce_dsl_sweep_v1',   // V404: multi-coin sweep results table (survives reload)
+        joint: 'ce_dsl_jointcfg_v1',   // V443: JOINT multi-coin optimize settings (one param set, ALL coins)
         enh: 'ce_dsl_enhcfg_v1',       // V437: Enhance (structural upgrades) settings
     };
     // V392: OFFLINE-PERSISTENT tab settings — «настройки инвента, как и
@@ -160054,6 +160184,10 @@ window.__dslTabsV376 = (function () {
         const cfg = _ls(LS.opt, { method: 'walk', iterations: 120, metric: 'pnl', population: 24, topN: 12 });
         // V404: multi-coin sweep settings (separate from the single-run cfg)
         const swCfg = _ls(LS.sweep, { coins: '', pickerTop: 10, maxBars: 5000 });
+        // V443: joint multi-coin optimize — ONE param set evaluated on ALL
+        // coins («чтобы на всех шло хорошо»); combine picks how per-coin
+        // scores collapse into the single number the search maximizes.
+        const jtCfg = _ls(LS.joint, { combine: 'worst' });
         const page = root.querySelector('#tab-optimize');
 
         page.innerHTML =
@@ -160078,6 +160212,20 @@ window.__dslTabsV376 = (function () {
                 '<button class="ind-dsl-btn stop" id="dsl-sweep-stop" style="display:none">■ Stop</button>' +
                 '<button class="ind-dsl-btn" id="dsl-sweep-csv" style="display:none" title="Export the sweep table as CSV">⬇ CSV</button>' +
             '</div>' +
+            // V443: JOINT MULTI-COIN OPTIMIZE — one param set, ALL coins, the
+            // SAME window (= the chart's loaded range). Coins + Max bars are
+            // shared with the sweep row above; ▶ Sweep stays per-coin.
+            '<div class="ind-dsl-cfgrow" style="margin-top:2px">' +
+                field('Combine', sel('dsl-joint-combine', [['worst', 'Worst coin'], ['mean', 'Average']], jtCfg.combine), 'worst = the param set must do well on EVERY coin — the search maximizes the weakest coin («чтобы на всех шло хорошо»); mean = maximizes the average across coins') +
+                '<span class="ind-dsl-f" title="The window is the CURRENTLY LOADED chart data range — every coin is fetched and clipped to that same period. Coins and Max bars are shared with the sweep row above."><span>Window</span><span class="ind-dsl-hint" id="dsl-joint-window" style="display:inline-block;max-width:230px">chart\'s loaded range</span></span>' +
+                '<button class="ind-dsl-btn run" id="dsl-joint-run" title="Optimize ONE param set on ALL entered coins at once — each coin clipped to the same window; combine = worst coin / average">▶ Joint</button>' +
+                '<button class="ind-dsl-btn stop" id="dsl-joint-stop" style="display:none">■ Stop</button>' +
+            '</div>' +
+            '<div class="ind-dsl-progwrap" id="dsl-joint-progwrap" style="display:none">' +
+                '<div class="ind-dsl-progbar"><span id="dsl-joint-progfill"></span></div>' +
+                '<div class="ind-dsl-progtext" id="dsl-joint-progtext"></div>' +
+            '</div>' +
+            '<div id="dsl-joint-out"></div>' +
             '<div class="ind-dsl-progwrap" id="dsl-opt-progwrap" style="display:none">' +
                 '<div class="ind-dsl-progbar"><span id="dsl-opt-progfill"></span></div>' +
                 '<div class="ind-dsl-progtext" id="dsl-opt-progtext"></div>' +
@@ -160109,6 +160257,10 @@ window.__dslTabsV376 = (function () {
                 swCfg.pickerTop = Math.max(1, Math.min(100, Number(q('#dsl-sweep-top').value) || 10));
                 swCfg.maxBars = Math.max(200, Math.min(30000, Number(q('#dsl-sweep-bars').value) || 5000));
                 _lsSave(LS.sweep, swCfg);
+            } catch (_) {}
+            try {
+                jtCfg.combine = (q('#dsl-joint-combine') && q('#dsl-joint-combine').value === 'mean') ? 'mean' : 'worst';
+                _lsSave(LS.joint, jtCfg);
             } catch (_) {}
         };
         _wireCfgAutosave(page, saveCfg);   // V392: settings persist offline on any change
@@ -160256,6 +160408,7 @@ window.__dslTabsV376 = (function () {
             if (job) return;
             // V404: don't fight the multi-coin sweep for the main thread
             if (swRunning) { toast('multi-coin sweep is running — stop it first'); return; }
+            if (jtRunning) { toast('joint multi-coin optimize is running — stop it first'); return; }
             saveCfg();
             _jobCkptSave('opt', 'running', cfg);   // V399-resume
             const data = getData();
@@ -160684,6 +160837,7 @@ window.__dslTabsV376 = (function () {
         async function runSweep() {
             if (swRunning) { toast('sweep already running'); return; }
             if (job) { toast('single optimize is running — stop it first'); return; }
+            if (jtRunning) { toast('joint multi-coin optimize is running — stop it first'); return; }   // V443
             saveCfg();
             const syms = String(swQ('#dsl-sweep-coins').value || '').toUpperCase().split(/[,;\s]+/).map((s) => s.trim()).filter(Boolean)
                 .filter((s, i, a) => a.indexOf(s) === i).slice(0, 60);
@@ -160763,6 +160917,219 @@ window.__dslTabsV376 = (function () {
             } catch (_) {}
             _swPersist(swStop ? 'stopped' : 'done');
         }
+
+        // ═══ V443: JOINT MULTI-COIN OPTIMIZE — one param set, ALL coins ═══
+        // «оптимизировать сразу на несколько монет — загружается данные
+        // вписанных монет на том же промежутке, и оптимизирует, чтобы на
+        // всех шло хорошо». The Coins field and Max bars are shared with the
+        // sweep row above (▶ Sweep stays per-coin: best params PER coin);
+        // ▶ Joint is the opposite: ONE param set that must hold on EVERY
+        // coin. The window = the currently loaded chart data's date range —
+        // each coin is fetched and CLIPPED to that same period. The engine's
+        // StrategyOptimizer runs with `datasets` + `combine`: every candidate
+        // is evaluated on ALL coins, the per-coin scores collapse into one
+        // (worst = maximize the weakest coin; mean = the average).
+        let jtJob = null, jtRunning = false, jtStop = false;
+        const jtout = page.querySelector('#dsl-joint-out');
+        const jtQ = (s) => page.querySelector(s);
+
+        function _jtProgress(i, total, text, p) {
+            try {
+                jtQ('#dsl-joint-progwrap').style.display = '';
+                jtQ('#dsl-joint-progfill').style.width = (total ? Math.max(2, Math.min(100, (i / total) * 100)) : 2) + '%';
+                const pTxt = p ? (' · ' + (p.current | 0) + '/' + (p.total | 0) + ' evals · best ' + fmtN2(p.bestScore)) : '';
+                jtQ('#dsl-joint-progtext').textContent = 'Joint ' + text + pTxt;
+            } catch (_) {}
+        }
+        function _jtSetButtons(running) {
+            try {
+                jtQ('#dsl-joint-run').style.display = running ? 'none' : '';
+                jtQ('#dsl-joint-stop').style.display = running ? '' : 'none';
+            } catch (_) {}
+        }
+
+        // joint top table — the fixed-grid rule holds: every column under its
+        // header; one extra PnL column per coin (same order everywhere).
+        function _jtTopTableHTML(top, names) {
+            const num3 = (v) => (v != null && isFinite(v) ? (Math.round(v * 10) / 10).toFixed(1) : '—');
+            const cols = '24px 220px 56px ' + names.map(() => '52px').join(' ') + ' 48px 56px 48px';
+            const style = 'style="display:grid;grid-template-columns:' + cols + ';gap:6px"';
+            let h = '<div class="ind-dsl-table">' +
+                '<div class="ind-dsl-tr grid th" ' + style + '><span>#</span><span>params</span><span class="r">score</span>' +
+                names.map((nm) => '<span class="r" title="PnL % on ' + escH(nm) + '">' + escH(nm.slice(0, 6)) + '</span>').join('') +
+                '<span class="r">wr</span><span class="r">dd</span><span class="r">trades</span></div>';
+            top.forEach((r, i) => {
+                const s = r.stats || {};
+                const pcs = Array.isArray(s.perCoin) ? s.perCoin : [];
+                h += '<div class="ind-dsl-tr grid" ' + style + '><span>' + (i + 1) + '</span>' +
+                    '<span class="mono" style="max-width:none">' + escH(Object.keys(r.params || {}).map((k) => k + '=' + r.params[k]).join(' ')) + '</span>' +
+                    '<span class="r">' + fmtN2(r.score) + '</span>' +
+                    names.map((nm, ni) => {
+                        const pc = pcs[ni];
+                        const v = pc ? pc.totalPnl : null;
+                        return '<span class="r ' + ((v || 0) >= 0 ? 'pos' : 'neg') + '">' + num3(v) + '</span>';
+                    }).join('') +
+                    '<span class="r">' + num3(s.winRate) + '%</span>' +
+                    '<span class="r neg">' + num3(s.maxDrawdown) + '%</span>' +
+                    '<span class="r">' + (s.totalTrades | 0) + '</span></div>';
+            });
+            return h + '</div>';
+        }
+
+        function _jtRenderResults(res, names, info) {
+            const bp = res.bestParams || {};
+            const st = res.bestResult && res.bestResult.stats ? res.bestResult.stats : null;
+            const cls = (v) => (v > 0.0001 ? ' pos' : (v < -0.0001 ? ' neg' : ''));
+            let h = '<div class="ind-dsl-bestcard">' +
+                '<div class="ind-dsl-besthead"><b>Best joint ' + escH(res.method) + ' · ' + escH(res.metric) + ' · ' + (res.combine || 'worst') + '</b>' +
+                    '<span class="ind-dsl-pill">score ' + fmtN2(res.bestScore) + '</span>' +
+                    '<button class="ind-dsl-btn tiny" id="dsl-joint-apply">✓ Apply to editor</button></div>';
+            // per-coin chips — «чтобы на всех шло хорошо» is VERIFIABLE: each
+            // coin's own PnL / wr / dd / trades for the best param set
+            if (st && Array.isArray(st.perCoin) && st.perCoin.length) {
+                h += '<div class="ind-dsl-bestparams">' + st.perCoin.map((pc) =>
+                    '<span class="ind-dsl-pchip"><b>' + escH(pc.sym) + '</b> <span class="' + cls(pc.totalPnl) + '">' + fmtN2(pc.totalPnl) + '%</span>' +
+                    ' · wr ' + fmtN2(pc.winRate) + '% · dd ' + fmtN2(pc.maxDrawdown) + '% · ' + (pc.totalTrades | 0) + ' tr</span>'
+                ).join(' ') + '</div>';
+            }
+            h += '</div>';
+            const top = res.topResults || [];
+            if (top.length) {
+                h += '<div class="ind-dsl-tblhead">Top ' + top.length + ' parameter sets — joint score (' + (res.combine || 'worst') + ' across ' + names.length + ' coins)</div>' + _jtTopTableHTML(top, names);
+            }
+            const sens = res.sensitivity || {};
+            const skeys = Object.keys(sens);
+            if (skeys.length) {
+                h += '<div class="ind-dsl-tblhead">Parameter sensitivity (joint score)</div>';
+                const sv = Object.values(sens).map((s) => s.stdDev);
+                const mx = Math.max.apply(null, sv.concat([1]));
+                for (const n of skeys) {
+                    const s = sens[n];
+                    const norm = mx > 0 ? s.stdDev / mx : 0;
+                    const lvl = norm > 0.66 ? 'high' : norm > 0.33 ? 'medium' : 'low';
+                    h += barRow(escH(n) + (s.bestValue !== undefined && s.bestValue !== null ? ' → ' + s.bestValue : ''), norm, lvl,
+                        'std ' + fmtN2(s.stdDev) + ' · range ' + escH(String(s.min ?? '')) + '–' + escH(String(s.max ?? '')));
+                }
+            }
+            jtout.innerHTML = h;
+            const ap = jtQ('#dsl-joint-apply');
+            if (ap) ap.onclick = () => {
+                applyBestParams(bp);
+                toast('Best joint params written to the editor draft');
+            };
+        }
+
+        async function runJoint() {
+            if (jtRunning) { toast('joint optimize already running'); return; }
+            if (job) { toast('single optimize is running — stop it first'); return; }
+            if (swRunning) { toast('multi-coin sweep is running — stop it first'); return; }
+            saveCfg();
+            const syms = String(jtQ('#dsl-sweep-coins').value || '').toUpperCase().split(/[,;\s]+/).map((s) => s.trim()).filter(Boolean)
+                .filter((s, i, a) => a.indexOf(s) === i).slice(0, 60);
+            if (syms.length < 2) { jtout.innerHTML = '<div class="ind-dsl-errbox warn">Joint optimize needs ≥ 2 coins — fill the Coins field (or press From picker)</div>'; return; }
+            let ast;
+            try { ast = ENG.parseStrategy(getDraft()); }
+            catch (e) {
+                let msg = 'parse error';
+                try { msg = ENG.formatParseError(getDraft(), e); } catch (_) { msg = String((e && e.message) || e); }
+                jtout.innerHTML = '<div class="ind-dsl-errbox">' + escH(msg) + '</div>';
+                return;
+            }
+            let space;
+            try { space = ENG.extractParameterSpace(ast); } catch (_) { space = {}; }
+            if (!space || !Object.keys(space).length) {
+                jtout.innerHTML = '<div class="ind-dsl-errbox warn">No parameters to optimize — add @param lines with in, max, step], e.g.\n@param p = 21 [5, 60, 2]</div>';
+                return;
+            }
+            const data0 = getData();
+            if (!data0 || !data0.ohlcv || data0.ohlcv.length < 30) { jtout.innerHTML = '<div class="ind-dsl-errbox">no chart data — open a symbol first (need ≥ 30 candles)</div>'; return; }
+            const tf = String(data0.tf || '4h');
+            const maxBars = Math.max(200, Math.min(30000, Number(jtQ('#dsl-sweep-bars').value) || 5000));
+            // THE SAME WINDOW for every coin: the chart's loaded date range
+            const w0 = data0.ohlcv[0].time, w1 = data0.ohlcv[data0.ohlcv.length - 1].time;
+            try { jtQ('#dsl-joint-window').textContent = _swDstr(w0) + ' → ' + _swDstr(w1) + ' · ' + tf; } catch (_) {}
+            jtRunning = true; jtStop = false;
+            _jtSetButtons(true);
+            const t0 = Date.now();
+            try {
+                // 1) fetch + clip every coin to the chart window
+                const datasets = [], names = [], info = [];
+                for (let i = 0; i < syms.length; i++) {
+                    if (jtStop) break;
+                    const sym = syms[i];
+                    _jtProgress(i, syms.length, 'fetching ' + sym + ' (' + tf + ')…', null);
+                    let candles = null, err = '';
+                    try { candles = await _swFetchKlines(sym, tf, maxBars, () => jtStop); }
+                    catch (e) { err = String((e && e.message) || e).slice(0, 60); }
+                    if (jtStop) break;
+                    if (candles) candles = candles.filter((c) => c && c.time >= w0 && c.time <= w1);
+                    if (!candles || candles.length < 60) {
+                        info.push({ sym, err: candles ? ('only ' + candles.length + ' bars in the window') : (err || 'no data'), bars: candles ? candles.length : 0 });
+                        continue;
+                    }
+                    datasets.push(candles); names.push(sym);
+                    info.push({ sym, bars: candles.length, from: _swDstr(candles[0].time), to: _swDstr(candles[candles.length - 1].time) });
+                    await new Promise((res) => setTimeout(res, 120));   // gentle to the REST endpoint
+                }
+                if (jtStop) return;
+                if (datasets.length < 2) {
+                    const lines = info.map((r) => r.sym + ': ' + (r.err ? ('✕ ' + r.err) : (r.bars + ' bars')));
+                    jtout.innerHTML = '<div class="ind-dsl-errbox warn">Need ≥ 2 coins with data in the window ' + _swDstr(w0) + ' → ' + _swDstr(w1) + ':' + lines.map((l) => '\n' + l).join('') + '</div>';
+                    return;
+                }
+                // 2) ONE joint optimizer over all datasets (the engine runs
+                //    every candidate on every coin; worst/mean collapses the
+                //    per-coin metric into the single search score)
+                jtQ('#dsl-joint-progwrap').style.display = 'none';
+                jtout.innerHTML = '<div class="ind-dsl-hint">Joint ' + escH(cfg.method) + ' · ' + escH(cfg.metric) + ' · ' + (jtCfg.combine === 'mean' ? 'average' : 'worst coin') +
+                    ' · window ' + _swDstr(w0) + ' → ' + _swDstr(w1) + ' · 1 eval = 1 backtest × ' + datasets.length + ' coins</div>' +
+                    '<div class="ind-dsl-hint">' + names.map((s2, i2) => escH(s2) + ' ' + info[i2].bars + ' bars (' + escH(info[i2].from || '') + '→' + escH(info[i2].to || '') + ')').join(' · ') + '</div>' +
+                    '<div class="ind-dsl-progwrap" style="display:block"><div class="ind-dsl-progbar"><span id="dsl-joint-livefill"></span></div><div class="ind-dsl-progtext" id="dsl-joint-livetext"></div></div>' +
+                    '<div id="dsl-joint-live"></div>';
+                const jobJ = new ENG.StrategyOptimizer(ast, data0.ohlcv, {
+                    method: cfg.method, iterations: cfg.iterations, metric: cfg.metric,
+                    population: cfg.population, topN: cfg.topN,
+                    runnerOptions: Object.assign({}, getOpts(), { params: getParamOverrides() }),
+                    datasets, datasetNames: names, combine: jtCfg.combine,
+                    onProgress: (p) => {
+                        if (!p || jtStop) return;
+                        try {
+                            const lf = jtQ('#dsl-joint-livefill'), lt = jtQ('#dsl-joint-livetext');
+                            if (lf) lf.style.width = Math.max(2, Math.min(100, p.percent || 0)) + '%';
+                            if (lt) lt.textContent = (p.current | 0) + '/' + (p.total | 0) + ' evals (× ' + datasets.length + ' coins) · best ' + fmtN2(p.bestScore);
+                        } catch (_) {}
+                        // live top table while the search runs
+                        if (p.topResults && p.topResults.length) {
+                            try {
+                                const lv = jtQ('#dsl-joint-live');
+                                if (lv) lv.innerHTML = '<div class="ind-dsl-tblhead">Top ' + p.topResults.length + ' — live, search still running</div>' + _jtTopTableHTML(p.topResults, names);
+                            } catch (_) {}
+                        }
+                    },
+                });
+                jtJob = jobJ;
+                const res = await jobJ.optimize();
+                jtJob = null;
+                if (!res || !res.bestParams) throw new Error('optimizer stopped — no candidates evaluated');
+                res.combine = jtCfg.combine;
+                _jtRenderResults(res, names, info);
+                try {
+                    jtQ('#dsl-joint-progwrap').style.display = '';
+                    jtQ('#dsl-joint-progfill').style.width = '100%';
+                    jtQ('#dsl-joint-progtext').textContent = (jtStop ? 'Joint stopped' : 'Joint done') + ' · ' + res.iterations + ' evals × ' + datasets.length + ' coins · ' + ((Date.now() - t0) / 1000).toFixed(0) + 's';
+                } catch (_) {}
+            } catch (e) {
+                jtout.innerHTML = '<div class="ind-dsl-errbox">' + escH(String((e && e.message) || e)) + '</div>';
+            } finally {
+                jtJob = null; jtRunning = false;
+                _jtSetButtons(false);
+            }
+        }
+        jtQ('#dsl-joint-run').onclick = () => { runJoint(); };
+        jtQ('#dsl-joint-stop').onclick = () => {
+            jtStop = true;
+            if (jtJob) { try { jtJob.cancelled = true; } catch (_) {} }
+        };
 
         // V404: restore a previous sweep table (each coin was persisted as it
         //   finished — a reload never loses the results; apply buttons work
@@ -165608,10 +165975,19 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
         return h;
     }
 
+    // V443 — LOG-SCALE PnL: the editor's equity spark gets a LOG toggle
+    // (юзер: «возможность смотреть пнл в лог скейле»). A log axis puts
+    // equal RATIOS at equal distances: +50% → +100% spans the same pixels
+    // as +100% → +200% — compounding reads as a straight line. Values ≤ 0
+    // (a blown account) clamp to the bottom edge: no axis can show them
+    // honestly on log10. Persisted (ce_dsl_sparklog_v1).
+    let _sparkLog = false, _sparkLast = null;
+    try { _sparkLog = localStorage.getItem('ce_dsl_sparklog_v1') === '1'; } catch (_) {}
     function _spark(eq, hold, price) {
         const cv = outEl.querySelector('.ind-dsl-spark');
         if (!cv) return;
         try {
+            _sparkLast = { eq, hold, price };
             const dpr = (typeof window !== 'undefined' && window.devicePixelRatio) || 1;
             const w = Math.max(200, cv.clientWidth || 560), h = 84;
             cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
@@ -165645,7 +166021,31 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
             if (!isFinite(lo) || hi <= lo) { lo -= 1; hi += 1; }
             const pad = (hi - lo) * 0.08; lo -= pad; hi += pad;
             const X = (i, n) => 4 + (i / Math.max(1, n - 1)) * (w - 8);
-            const Y = (v) => h - 6 - ((v - lo) / (hi - lo)) * (h - 12);
+            // V443 — LOG Y: the range comes from the POSITIVE values only
+            // (log10); v ≤ 0 clamps to the axis floor — a blown account
+            // paints at the very bottom, never off-canvas.
+            let Y, show100 = (100 > lo && 100 < hi);
+            if (_sparkLog && hi > 0) {
+                let plo = Infinity, phi = -Infinity;
+                for (const s of series) for (const p of s.data) {
+                    const v = Number(p.value);
+                    if (!isFinite(v) || v <= 0) continue;
+                    const l = Math.log10(v);
+                    if (l < plo) plo = l;
+                    if (l > phi) phi = l;
+                }
+                if (!isFinite(plo) || phi <= plo) { plo -= 1; phi += 1; }
+                const lpad = (phi - plo) * 0.08; plo -= lpad; phi += lpad;
+                const floor = Math.max(1e-12, Math.pow(10, plo));
+                show100 = (100 > 0 && Math.log10(100) >= plo && Math.log10(100) <= phi);
+                Y = (v) => {
+                    const vv = (Number(v) > 0) ? Number(v) : floor;
+                    const l = Math.log10(Math.max(vv, floor));
+                    return h - 6 - Math.max(0, Math.min(1, (l - plo) / (phi - plo))) * (h - 12);
+                };
+            } else {
+                Y = (v) => h - 6 - ((v - lo) / (hi - lo)) * (h - 12);
+            }
             if (priceLine) {
                 ctx.save();
                 ctx.strokeStyle = 'rgba(139,148,158,.18)';
@@ -165660,7 +166060,7 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
                 ctx.stroke();
                 ctx.restore();
             }
-            if (100 > lo && 100 < hi) {
+            if (show100) {
                 ctx.save(); ctx.strokeStyle = 'rgba(139,148,158,.4)'; ctx.setLineDash([3, 3]); ctx.lineWidth = 1;
                 ctx.beginPath(); ctx.moveTo(4, Y(100)); ctx.lineTo(w - 4, Y(100)); ctx.stroke(); ctx.restore();
             }
@@ -165678,6 +166078,7 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
             ctx.font = '700 9px -apple-system, sans-serif';
             ctx.fillStyle = '#58a6ff'; ctx.fillText('strategy', 8, 12);
             ctx.fillStyle = 'rgba(139,148,158,.8)'; ctx.fillText('hold', 62, 12);
+            if (_sparkLog) { ctx.fillStyle = 'rgba(88,166,255,.75)'; ctx.fillText('Y·log', w - (priceLine ? 96 : 54), 12); }
             if (priceLine) { ctx.fillStyle = 'rgba(139,148,158,.45)'; ctx.fillText('price·log', w - 54, 12); }
         } catch (_) {}
     }
@@ -165920,6 +166321,10 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
                 lines.push('Fix: lower the leverage, size down (buy(30%) keeps the rest of the wallet out of margin), or add .sl()/.tp() protection — protective stops fire BEFORE the liquidation check on the same bar.');
                 return _errBox('warn', lines.join('\n'));
             })() : '') +
+            '<div class="ind-dsl-sparkbar" style="display:flex;align-items:center;gap:8px;margin:8px 0 2px">' +
+                '<span style="font-size:11px;color:#8b94a3">equity · strategy vs hold</span>' +
+                '<button class="ind-dsl-btn tiny" id="dsl-spark-log" title="Logarithmic Y — equal RATIOS at equal distances (+50%→+100% spans the same pixels as +100%→+200%). Values ≤ 0 (a blown account) clamp to the bottom — a log axis cannot show them.">' + (_sparkLog ? 'LOG ✓' : 'LOG') + '</button>' +
+            '</div>' +
             '<canvas class="ind-dsl-spark" height="84"></canvas>' +
             _yearChips(result) +
             '<div class="ind-dsl-trades">' +
@@ -165930,6 +166335,14 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
         outEl.innerHTML = html;
         wireMarkRow();
         _spark(result.equityCurve, result.holdCurve, meta.price);
+        // V443 — the LOG toggle re-renders the stored spark
+        const _sl = outEl.querySelector('#dsl-spark-log');
+        if (_sl) _sl.onclick = () => {
+            _sparkLog = !_sparkLog;
+            try { localStorage.setItem('ce_dsl_sparklog_v1', _sparkLog ? '1' : '0'); } catch (_) {}
+            _sl.textContent = _sparkLog ? 'LOG ✓' : 'LOG';
+            if (_sparkLast) _spark(_sparkLast.eq, _sparkLast.hold, _sparkLast.price);
+        };
         // v377: scroll minimally — the results must not snap over the editor
         try { outEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); } catch (_) {}
     }
