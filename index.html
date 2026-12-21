@@ -1,4 +1,15 @@
 <!DOCTYPE html>
+<!-- V442 — СТРАТЕГИИ БОЛЬШЕ НЕ ПРОПАДАЮТ (конверт + newest-wins + зеркала в IndexedDB) + РАН ИЗ РЕДАКТОРА НА WORKERЕ + СНАРЯД ЧИПА БЕЗ PER-FRAME LAYOUT + ФИКС РАЗМЕРА ПОЗИЦИИ В ИНВЕНТЕ + СВЁРТКА НАСТРОЕК ИНВЕНТА + БЕЗ АВТОФОКУСА ПОИСКА. Запрос юзера: «Все еще тормозит, когда запускаю стратегию в эдиторе. Впечатление будто там какой-то паразитный процесс сидит или утечка»; «в середине работы ни с того ни с сего при сохранении стратегии пропали. Не все. Одна-три из десятка остались. Остальные хз где»; «в инвенте сделай настройку чтобы размер позиции был всегда 100% (или произвольный) и сделай настройки там коллапсибл»; «когда я открываю сохранённые стратегии то текстбокс поиска там не фокусился автоматом»; «сфокусируйся на багах и перформанс статтерах вообще, они бесят уже. Явно есть утечки». МЕТРИКИ ВСЕГДА ТОЧНЫЕ — без аппроксимаций.
+① ПРОПАЖА СОХРАНЁННЫХ СТРАТЕГИЙ НАЙДЕНА И ИСПРАВЛЕНА (ce_dsl_custom_v1): на переполненном origin свежий список писал только в _safeStorage-memory + sessionStorage (LS падал по квоте), а полки не несли временных меток — при следующей перезагрузке чтение выбирало УСТАРЕВШИЙ localStorage-экземпляр (LS приоритетнее зеркала сессии), и следующее 💾 сохранение перезаписывало ВСЕ полки этим устаревшим коротким списком — «одна-три из десятка остались». Теперь каждая запись — конверт {v:3, at, items}; чтение берёт НОВЕЙШУЮ копию по штампу across sessionStorage/_safeStorage/LS (легаси-массив парсится с at=0 и выиграть не может); КАЖДАЯ запись дополнительно зеркалится в IndexedDB (отдельная квота, не трогается переполненным LS); на буте IDB-копия строго новее — побеждает, меню перерисовывается. Плюс тот же last-resort бэкап для драфта (IDB-копия принимается только когда полки вернули ПУСТОТУ — свежая полковая копия всегда старше).
+② ЛОКАЛСТОРАДЖ БОЛЬШЕ НЕ ПЕРЕПОЛНЯЕТСЯ ПРИ ИНВЕНТЕ: снапшот датасета поиска ce_dsl_run_data_v1 (0.3–2.6 МБ на каждый старт рана — главный пожиратель квоты 5 МБ, именно он выдавливал сохранённые стратегии) переехал в IndexedDB (write-through + чтение из зеркала, легаси-LS-копия остаётся как фолбэк и чистится при следующем снапшоте); lastrun обрезан (300 сигналов, 1200 точек кривых). На заполненном origin каждая запись драфта/opts перестала вызывать evict-скан всего LS на каждый чих.
+③ РАН ИЗ РЕДАКТОРА — НА WORKERЕ («все еще тормозит, когда запускаю стратегию в эдиторе — как будто паразитный процесс»): ▶ Run гонял полный бэктест СИНХРОННО в главном потоке — фриз на сотни мс на большой истории, двойной клик ставил два полных бэктеста в очередь. Теперь ран живёт в отдельном eval-воркере: ТЕКСТ ДВИЖКА ТОТ ЖЕ, StrategyRunner ТОТ ЖЕ, опции те же — числа бит-в-бит; свечи уходят transferable Float64Array, результат — structured clone; главный поток парсит/валидирует (быстро), рисует марки и рендерит отчёт. Кнопка/модалка не блокируются; повторный клик во время рана — честный тост вместо очереди из бэктестов. ЛЮБАЯ проблема воркера (нет Worker/blob, ошибка postMessage, крах, таймаут 180с) — честный фолбэк на прежний синхронный путь, поведение не меняется. В воркере — свой парс стратегии (ошибки парса/рантайма пробрасываются с теми же сообщениями).
+④ ЧИП СТРАТЕГИИ БОЛЬШЕ НЕ ДЁРГАЕТ LAYOUT КАЖДЫЙ КАДР: _syncChip читал offsetWidth/offsetHeight и переписывал position/left/top на КАЖДОМ кадре рендера графика (а график перерисовывается на каждом тике) — хронический налог на весь UI. Теперь размер кэшируется (пересчёт при смене текста или раз в 2с), идентичные позиционные записи пропускаются — DOM не грязнится, форс-рефлоу исчез.
+⑤ ФИКС РАЗМЕРА ПОЗИЦИИ В ИНВЕНТЕ («размер позиции был всегда 100% или произвольный»): новое поле «Size %» (0 = свободный поиск 10–100% как раньше; 1–100 = КАЖДАЯ изобретённая стратегия открывает ровно этот размер — мутации size/polish_size отключены, сиды/импорты/мигранты/базлайн/enum-пробы клампятся, резюм-сид переклампится). Поле входит в eval-cache ключ (_optsSig) — кэши старых ранов не подмешиваются. В.summary свёртки видно «size 100%» или «size search».
+⑥ НАСТРОЙКИ ИНВЕНТА СВЁРНУТЫ: панель из 16 контролов теперь <details> (класс настроек бэктеста), по умолчанию СВЁРНУТА, в summary — ключевые значения (evals · chains · sides · lev · size · DD · fns), открытость переживает перезагрузку (ce_dsl_labsetopen_v1).
+⑦ ПОИСК В «СОХРАНЁННЫХ» БОЛЬШЕ НЕ ПЕРЕТЯГИВАЕТ ФОКУС: открытие 📚 примеров фокусило текстбокс поиска — каретка ускакала из редактора. Убрано (при наборе после явного клика фокус удерживается, как и было).
+⑧ МЕЛКИЕ УТЕЧКИ: blob-URL bgwatch-воркера отзывается после бута; пул воркеров Инвента (N движков в памяти — сотни МБ) выгружается через 120с после конца рана (следующий Старт пересобирает его лениво, вотчдог бута уже это учитывает); lastrun срезан; evict-скан localStorage на переполненном origin ограничен раз в 10с (раньше каждый неудавшийся проб/письмо сканировал ВСЕ ключи LS — налог на каждое нажатие).
+РЕГРЕСС-БАЗА: vm.Script на все блоки; node-тесты: sizeLock (при 100 — все борд-коды с buy(100%), события «size →» отсутствуют, кэш-ключ отличается), паритет ран-воркер↔главный поток (totalPnl бит-в-бит), конверт custom (новейший-побеждает, легаси-массив мигрирует), браузерный смоук: бут без pageerror, ран из редактора через воркер с неотрисованным UI, сохранение стратегий при ЗАПОЛНЕННОМ localStorage переживает перезагрузку (через IDB), нет автофокуса поиска, свёртка настроек Инвента открывается/закрывается.
+-->
 <!-- V441 — ТОРМОЗА ПРИ ПЕРЕКЛЮЧЕНИИ ТИКЕРОВ И ИНВЕНТЕ + PNL НА МАРКАХ С ПЛЕЧОМ + USE FNS ЧЕСТНО + STRONG РЕАЛЬНО ВЫПРЯМЛЯЕТ. Запрос юзера: «гоняю стратегии то на одном тикере, то на другом — через какое-то время всё ужасно тормозит. Особенно юай. Кст, при инвенте юай тоже тормозит, хотя не должен блочить мэйн»; «пнл на марках стратегии не учитывает плечо походу»; «в инвенте перестали работать текстбокс где указывать необходимые индикаторы. Пытал Tema, WMA — все сует другие»; «ставя выпрямленную пнл strong он все равно делает пнл с сильными горбами и впадинами». МЕТРИКИ ВСЕГДА ТОЧНЫЕ — без аппроксимаций.
 ① ЭВАЛ ФОНОВЫХ СТРАТЕГИЙ УШЁЛ С ГЛАВНОГО ПОТОКА (тормоза при смене тикеров): каждый фоновый вотчер (bgwatch) пересчитывал StrategyRunner СИНХРОННО на главном потоке — принудительно при каждом свитче монеты/ТФ, каждые 10с при живой свече (сигнатура датасета меняется каждым тиком) и при каждом возврате во вкладку. На больших историях это давало многократные фризы по сотни мс на вотчер за свитч («через какое-то время всё ужасно тормозит» — чем больше накоплено свечей и стратегий, тем хуже). Теперь ран живёт в ОТДЕЛЬНОМ эвал-воркере: данные уходят нуль-копированием transferable Float64Array (одна конверсия на датасет, формирующаяся свеча патчится на месте), воркер парсит ТОТ ЖЕ код и гоняет ТОТ ЖЕ движок с теми же опциями — сигналы бит-в-бит; главный поток только собирает компактные сигналы. Бут ленивый; если воркер недоступен (CSP/blob-запрет) — навсегда честный фолбэк на прежний синхронный путь, поведение не меняется.
 ② ИНВЕНТ БОЛЬШЕ НЕ ДЁРГАЕТ ПЕРЕРИСОВКУ ГРАФИКА КАЖДУЮ СЕКУНДУ: RT.notify во время рана пинал markAllDirtyAndRender раз в 1с ради мини-пилюли «⚙ 42% · 5» — полный ре-рендер тяжёлого графика 100-500мс, UI заметно дёргался весь ран («при инвенте юай тормозит, хотя не должен блочить мэйн»). Пилюля — DOM-элемент: текст/позиция синхронсятся напрямую из последнего лэйаута (новый marks.syncMiniDom, микросекунды), реальный рендер пинается ТОЛЬКО на переходах состояния (появилась/исчезла/стала зелёной «done»).
@@ -7150,6 +7161,19 @@ const _safeStorage = (() => {
         return { freed, n };
     }
 
+    // V442 — THROTTLED EVICTION: on a pad-full origin every failed probe
+    // / write used to scan ALL localStorage keys (_evictCaches) — a
+    // per-keystroke tax while the quota was full. Cap the sweep to once
+    // per 10s; the probe itself stays cheap.
+    let _lastEvictAt = 0;
+    const EVICT_MIN_GAP_MS = 10000;
+    function _evictCachesThrottled() {
+        const now = Date.now();
+        if (now - _lastEvictAt < EVICT_MIN_GAP_MS) return { freed: 0, n: 0 };
+        _lastEvictAt = now;
+        return _evictCaches();
+    }
+
     function _probe() {
         const testKey = '__chartEngine_storage_test__';
         window.localStorage.setItem(testKey, '1');
@@ -7184,7 +7208,7 @@ const _safeStorage = (() => {
         } catch (e) {
             _available = false;
             _lastProbeFail = Date.now();
-            const ev = _evictCaches();
+            const ev = _evictCachesThrottled();   // V442 — throttled
             if (ev.n > 0) {
                 try {
                     _probe();
@@ -7241,7 +7265,7 @@ const _safeStorage = (() => {
                 // V178: mid-session quota — evict refreshable caches and retry
                 // once before falling back to the memory map.
                 try {
-                    const ev = _evictCaches();
+                    const ev = _evictCachesThrottled();   // V442 — throttled
                     window.localStorage.setItem(key, value);
                     _fallbackKeys.delete(key);
                     if (ev.n > 0) console.warn('[safeStorage] quota hit on write — evicted ' + ev.n + ' cache key(s) (~' + Math.round(ev.freed / 1024) + ' KB freed) and retried OK');
@@ -150688,6 +150712,7 @@ function runLabOp(name, rng, g, sidesMode = 'both', specs = null, prof = null, c
     }
 
     case 'size': {
+      if ((ctx?.lab?.options?.sizeLock || 0) > 0) return null;   // V442 — size is pinned
       const child = cloneGenome(g);
       child.size = Math.max(10, Math.min(100, child.size + randChoice(rng, [-15, -10, -5, 5, 10, 15])));
       return { genome: child, desc: `size → ${child.size}%` };
@@ -151158,6 +151183,7 @@ function runLabOp(name, rng, g, sidesMode = 'both', specs = null, prof = null, c
     }
 
     case 'polish_size': {
+      if ((ctx?.lab?.options?.sizeLock || 0) > 0) return null;   // V442 — size is pinned
       const child = cloneGenome(g);
       child.size = Math.max(10, Math.min(100, child.size + randChoice(rng, [-5, -3, 3, 5])));
       return { genome: child, desc: `polish size → ${child.size}%` };
@@ -152819,6 +152845,12 @@ class StrategyLab {
       // upgradeScreen kill them on the test window, and the final rescore
       // drops board rows whose FULL-period DD still exceeds the cap.
       maxDD:        Math.max(0, Number(options.maxDD) || 0),
+      // V442 — FIXED POSITION SIZE («размер позиции всегда 100%»):
+      // 1..100 = every invented strategy opens with THIS size and the
+      // search never mutates it (the 'size'/'polish_size' operators die,
+      // seeds/imports/migrants are clamped). 0 = classic free search
+      // (sizes 10–100% mutate as before). Part of the eval-cache key.
+      sizeLock:     Math.max(0, Math.min(100, Math.round(Number(options.sizeLock) || 0))),
       // V436 — SMOOTH PNL PREFERENCE (юзер: «больше очков тому, чей PnL
       // без сильных провалов и график держит прямую/экспоненту вверх»):
       // 0 = off (legacy runs are bit-identical), 1 mild / 2 normal /
@@ -153144,6 +153176,7 @@ class StrategyLab {
       this.options.scoreMode,   // U13 — scoring mode changes every score
       this.options.maxDD,       // V435 — the DD cap changes every gate decision
       this.options.smoothMode,  // V436 — the PnL-shape preference changes every score
+      this.options.sizeLock,    // V442 — a pinned size changes every candidate code
       ro.initialBalance, ro.feePercent, ro.slippage, ro.leverage,
       // V438 — the dynamic-leverage retarget switches change every
       // backtest, so cached results computed with them off can never
@@ -153822,7 +153855,7 @@ class StrategyLab {
       // genomes flip on exit when the run asked for it; dual genomes
       // never flip (they already hold both sides).
       flip:    this.options.flip && mode !== 'dual' ? true : undefined,
-      size:    randChoice(rng, wide ? [25, 30, 40, 50, 60, 75, 100] : [25, 30, 40, 50, 60, 75]),
+      size:    (this.options.sizeLock > 0) ? this.options.sizeLock : randChoice(rng, wide ? [25, 30, 40, 50, 60, 75, 100] : [25, 30, 40, 50, 60, 75]),
       lev:     noLev ? 1 : (volLev && rng() < 0.8 ? 1 : randChoice(rng, wide ? [1, 1, 1, 2, 2, 3, 3, 5] : [1, 1, 1, 2, 2, 3])),
       levVol:  !noLev && volLev && rng() < 0.8 ? randChoice(rng, [30, 40, 50, 60, 70]) : null,
       levNone: noLev || undefined,
@@ -155369,7 +155402,7 @@ class StrategyLab {
         exit:    { id: 'opp_signal', params: {} },
         side:    isDual ? 'long' : (side || 'long'),
         dual:    isDual,
-        size:    50,
+        size:    this.options.sizeLock > 0 ? this.options.sizeLock : 50,   // V442
         lev:     1,
         levNone: this.options.levMode === 'none' || undefined,
       };
@@ -155444,6 +155477,9 @@ class StrategyLab {
     // migrants included. Flip also needs a SIGNAL exit (order exits
     // close through the engine and cannot reverse), so a flip run
     // clamps single-side exits to the opposite-signal family.
+    // V442 — FIXED SIZE: imports / migrants / law seeds / recovered
+    // seeds / the classic baseline all obey the run's size lock.
+    if (this.options.sizeLock > 0) out.size = this.options.sizeLock;
     out.flip = out.dual ? undefined : (this.options.flip ? true : undefined);
     if (this.options.flip && !out.dual) {
       out.exit = labClampExit(out.exit, 'signal');
@@ -155482,7 +155518,7 @@ class StrategyLab {
           dual:    side === 'dual',
           // U15 — enum probes obey the flip law like any other genome.
           flip:    this.options.flip && side !== 'dual' ? true : undefined,
-          size:    50,
+          size:    this.options.sizeLock > 0 ? this.options.sizeLock : 50,   // V442
           lev:     1,
           levNone: this.options.levMode === 'none' || undefined,
         };
@@ -156229,6 +156265,9 @@ class StrategyLab {
         genome.exit = labClampExit(genome.exit, this.options.exitMode);
         // U15 — the restored genome obeys THIS run's flip law.
         genome.flip = genome.dual ? undefined : (this.options.flip ? true : undefined);
+        // V442 — and THIS run's fixed size (the setting may have changed
+        // between the interrupted run and this resume).
+        if (this.options.sizeLock > 0) genome.size = this.options.sizeLock;
         seedName = 'resume best';
       } else if (i === 0 && opt.baseline !== false && !this.options.onlyFns.length) {
         // A sane, classic starting point: EMA cross with a trend
@@ -158448,6 +158487,10 @@ window.__dslMarksV375 = (function () {
         host.appendChild(_chip);
         return _chip;
     }
+    // V442 — per-frame chip cache: sizes re-measured only on text change
+    // or every 2s; identical position writes skipped (no forced layout).
+    let _chipWCache = 0, _chipHCache = 0, _chipDirty = true;
+    let _chipLastMeasure = 0, _chipPosMode = '', _chipLastL = -1, _chipLastT = -1;
     function _syncChip(octx, ls) {
         try {
             if (!octx || !octx.canvas) { _syncMini(null, null); return; }
@@ -158460,9 +158503,9 @@ window.__dslMarksV375 = (function () {
             const label = '⚡ ' + state.active.name;
             const nameEl = chip.querySelector('.mc-name');
             const modeEl = chip.querySelector('.mc-mode');
-            if (nameEl.textContent !== label) nameEl.textContent = label;
+            if (nameEl.textContent !== label) { nameEl.textContent = label; _chipDirty = true; }
             const ml = MODE_LABEL[state.mode] || state.mode;
-            if (modeEl.textContent !== ml) modeEl.textContent = ml;
+            if (modeEl.textContent !== ml) { modeEl.textContent = ml; _chipDirty = true; }
             const panel = ls && ls.panels && ls.panels.main;
             if (!panel) { chip.style.display = 'none'; state.chipRect = null; _syncMini(octx, ls); return; }
             // V390: the chip moved to the TOP-RIGHT, right-aligned UNDER the
@@ -158487,9 +158530,17 @@ window.__dslMarksV375 = (function () {
             let fixed = false;
             try { fixed = getComputedStyle(host).position === 'static'; } catch (_) {}
             chip.style.display = 'inline-flex';
-            // right-align: subtract the measured chip width from the anchor
-            const chipW = chip.offsetWidth || 150;
-            const chipH = chip.offsetHeight || 16;
+            // V442 — re-measure ONLY when something changed (offsetWidth on
+            // every frame forced a layout per render — a chronic UI tax).
+            const _nowMs = Date.now();
+            if (_chipDirty || !_chipWCache || ( _nowMs - _chipLastMeasure ) > 2000) {
+                _chipWCache = chip.offsetWidth || 150;
+                _chipHCache = chip.offsetHeight || 16;
+                _chipDirty = false;
+                _chipLastMeasure = _nowMs;
+            }
+            const chipW = _chipWCache;
+            const chipH = _chipHCache;
             const leftPx = Math.max((ls.plotLeft || 0) + 4, anchorRight - chipW);
             // V391: remember the chip's canvas-space rect — OverlayManager
             // seeds the band-pill slot registry with it so a PnL pill whose
@@ -158498,15 +158549,22 @@ window.__dslMarksV375 = (function () {
             // («повыше, но ниже лэйбла с названием стратегии») bumps itself
             // below chipRect.y2 no matter how tall the chip is.
             state.chipRect = { x1: leftPx, x2: leftPx + chipW, y1: topPx, y2: topPx + chipH };
+            // V442 — write only when the rounded position actually moved
+            const li = Math.round(leftPx), ti = Math.round(topPx);
             if (fixed) {
                 const r = octx.canvas.getBoundingClientRect();
-                chip.style.position = 'fixed';
-                chip.style.left = Math.round(r.left + leftPx) + 'px';
-                chip.style.top = Math.round(r.top + topPx) + 'px';
-            } else {
+                const fl = Math.round(r.left + li), ft = Math.round(r.top + ti);
+                if (_chipPosMode !== 'fixed' || _chipLastL !== fl || _chipLastT !== ft) {
+                    chip.style.position = 'fixed';
+                    chip.style.left = fl + 'px';
+                    chip.style.top = ft + 'px';
+                    _chipPosMode = 'fixed'; _chipLastL = fl; _chipLastT = ft;
+                }
+            } else if (_chipPosMode !== 'absolute' || _chipLastL !== li || _chipLastT !== ti) {
                 chip.style.position = 'absolute';
-                chip.style.left = Math.round(leftPx) + 'px';
-                chip.style.top = Math.round(topPx) + 'px';
+                chip.style.left = li + 'px';
+                chip.style.top = ti + 'px';
+                _chipPosMode = 'absolute'; _chipLastL = li; _chipLastT = ti;
             }
             // V397: keep the open settings popover glued under the chip
             if (_pop && _popOpen) {
@@ -159352,7 +159410,7 @@ window.__dslMarksV375 = (function () {
             const w = new Worker(url);
             w.onmessage = (ev) => {
                 const m = ev.data || {};
-                if (m.type === 'bg_boot') { _wkBooting = false; return; }
+                if (m.type === 'bg_boot') { _wkBooting = false; try { URL.revokeObjectURL(url); } catch (_) {} return; }   // V442
                 if (m.type === 'bg_eval_res' && _wkPending.has(m.seq)) {
                     const p = _wkPending.get(m.seq);
                     _wkPending.delete(m.seq);
@@ -161027,6 +161085,7 @@ window.__dslTabsV376 = (function () {
             maxEvals: 150, chains: 4, sides: 'both', scoreMode: 'pnl',
             exitMode: 'any', levMode: 'fixed', flip: false, minTrades: 4,
             seed: '', onlyFns: '', exploreSeed: false,
+            sizeLock: 0,   // V442 — fixed position size %: 0 = free search, 1–100 = pinned
             maxCpx: 0,   // V428 — Max complexity cap, 0 = unlimited
             maxDD: 0,    // V435 — Max drawdown cap in %, 0 = unlimited
             smooth: 2,   // V436 — PnL shape preference: 0 off / 1 mild / 2 normal / 3 strong
@@ -161035,7 +161094,21 @@ window.__dslTabsV376 = (function () {
         });
         const page = root.querySelector('#tab-lab');
 
+        // V442 — COLLAPSIBLE INVENT SETTINGS: the settings row (16
+        // controls) used to occupy the whole tab; now it lives in a
+        // <details> collapsed by default with the key values echoed in the
+        // summary line. The open state persists offline.
+        const _labSetCfg = _ls('ce_dsl_labsetopen_v1', { on: false });
+
         page.innerHTML =
+            '<details class="ind-dsl-setwrap" id="dsl-lab-setwrap"' + (_labSetCfg.on ? ' open' : '') + '>' +
+            '<summary>⚙ Invent settings · evals ' + (cfg.maxEvals | 0) + ' · chains ' + (cfg.chains | 0) +
+                ' · ' + escH(String(cfg.sides || 'both')) +
+                ' · lev ' + escH(String(cfg.levMode || 'fixed')) +
+                ' · size ' + ((cfg.sizeLock > 0) ? (cfg.sizeLock | 0) + '%' : 'search') +
+                ' · DD ' + (cfg.maxDD | 0) + '%' +
+                (String(cfg.onlyFns || '').trim() ? ' · fns: ' + escH(String(cfg.onlyFns).trim().slice(0, 24)) : '') +
+            '</summary>' +
             '<div class="ind-dsl-cfgrow">' +
                 field('Budget', num('dsl-lab-evals', cfg.maxEvals, 10, 200000, 10), 'evaluations (strategy backtests); cached hits are free') +
                 field('Chains', num('dsl-lab-chains', cfg.chains, 1, 16, 1), 'parallel island searches — about as many as CPU cores') +
@@ -161048,6 +161121,7 @@ window.__dslTabsV376 = (function () {
                 field('Max complexity', num('dsl-lab-maxcpx', cfg.maxCpx, 0, 99, 1), 'V428/V436 — hard cap on strategy complexity in DEGREES OF FREEDOM: rule lines + && / || / clamp + tunable numbers + n_of vote members (a k-of-m consensus). Invented strategies above the cap are discarded. 0 = unlimited') +
                 field('Max DD %', num('dsl-lab-maxdd', cfg.maxDD, 0, 100, 1), 'V435 — hard cap on the maximum drawdown a candidate may show, in percent (the same DD the board cards and the editor stats display). Candidates whose train/test windows exceed the cap are discarded before their test backtest is paid; board rows whose full-history DD still exceeds it are dropped at the final rescore. 0 = unlimited') +
                 field('PnL shape', sel('dsl-lab-smooth', [['0', 'Off'], ['1', 'Mild'], ['2', 'Normal'], ['3', 'Strong']], String(cfg.smooth === undefined ? 2 : cfg.smooth)), 'V436 — prefer strategies whose equity rides close to a straight/exponential line with no deep troughs: log-equity R² + slope steadiness (K-ratio) + thirds consistency + an extra deep-DD charge. Strong = search aggressively for smooth compounding curves; Off = classic PnL ranking') +
+                field('Size %', num('dsl-lab-size', cfg.sizeLock || 0, 0, 100, 5), 'V442 — FIX the position size of every invented strategy: 0 (default) = the search freely tries sizes 10–100% as before; 1–100 = EVERY strategy opens with exactly THIS size % — the search never mutates it (size ops disabled, seeds/imports clamped; board cards and the exported code show buy(N%)/short(N%))') +
                 field('Seed', '<input type="text" id="dsl-lab-seed" style="width:86px" value="' + escH(cfg.seed) + '" placeholder="random" /><button class="ind-dsl-btn tiny" id="dsl-lab-dice" type="button" title="Clear the fixed seed — every Start then explores fresh random territory (a fixed seed + the same data reproduces the SAME search, whose finds are already cached and never re-publish)">🎲</button>', 'reproducible runs: any number or word. Empty (🎲) = a fresh random search every Start. A fixed seed + the same data + the same settings re-tests the SAME strategies — already-cached results never re-publish board rows') +
                 field('Use fns', '<input type="text" id="dsl-lab-fns" value="' + escH(cfg.onlyFns) + '" placeholder="e.g. rsi, bb" />', 'restrict the indicator pool (comma separated)') +
                 '<label class="ind-dsl-chip' + (cfg.exploreSeed ? ' on' : '') + '" title="Explore around the CURRENT editor draft instead of random starts"><input type="checkbox" id="dsl-lab-explore"' + (cfg.exploreSeed ? ' checked' : '') + ' /><span>Seed: editor</span></label>' +
@@ -161059,6 +161133,7 @@ window.__dslTabsV376 = (function () {
                 '<button class="ind-dsl-btn run" id="dsl-lab-run">▶ Start Lab</button>' +
                 '<button class="ind-dsl-btn stop" id="dsl-lab-stop" style="display:none">■ Stop</button>' +
             '</div>' +
+            '</details>' +
             '<div class="ind-dsl-progwrap" id="dsl-lab-progwrap" style="display:none">' +
                 '<div class="ind-dsl-progbar"><span id="dsl-lab-progfill"></span></div>' +
                 '<div class="ind-dsl-progtext" id="dsl-lab-progtext"></div>' +
@@ -161067,6 +161142,11 @@ window.__dslTabsV376 = (function () {
 
         const q = (s) => page.querySelector(s);
         const out = q('#dsl-lab-out');
+        // V442 — remember whether the settings panel is open
+        try {
+            const sw = q('#dsl-lab-setwrap');
+            if (sw) sw.addEventListener('toggle', () => { try { _lsSave('ce_dsl_labsetopen_v1', { on: sw.open }); } catch (_) {} });
+        } catch (_) {}
         // ═══ V391: BACKGROUND INVENT — window-level run registry ═══
         // The run state used to live in THIS modal closure: closing the modal
         // aborted the workers («инвент должен течь даже при закрытой модалке
@@ -161270,6 +161350,7 @@ window.__dslTabsV376 = (function () {
             cfg.flip = q('#dsl-lab-flip').checked;
             cfg.warmSeen = q('#dsl-lab-warm') ? q('#dsl-lab-warm').checked : false;   // V438
             cfg.retMode = q('#dsl-lab-ret') ? q('#dsl-lab-ret').value : 'inherit';   // V439
+            cfg.sizeLock = Math.max(0, Math.min(100, Math.round(Number(q('#dsl-lab-size') ? q('#dsl-lab-size').value : 0) || 0)));   // V442
             _lsSave(LS.lab, cfg);
             for (const [id, chipSel] of [['dsl-lab-explore', '#dsl-lab-explore'], ['dsl-lab-flip', '#dsl-lab-flip'], ['dsl-lab-warm', '#dsl-lab-warm']]) {
                 const inp = q(chipSel);
@@ -161627,6 +161708,7 @@ window.__dslTabsV376 = (function () {
             ].join('\n');
         }
         function _labGetPool(n) {
+            try { if (_labIdleKillT) { clearTimeout(_labIdleKillT); _labIdleKillT = null; } } catch (_) {}   // V442 — a new run keeps the pool
             // V438 — reused flag: a warm pool's workers already posted their
             // one-time 'boot', so the run must not wait on it again.
             if (_labPoolState.pool && _labPoolState.size === n) { _labPoolState.reused = true; return _labPoolState.pool; }
@@ -161654,6 +161736,21 @@ window.__dslTabsV376 = (function () {
                 try { _labPoolState.pool.terminateAll(); } catch (_) {}
                 _labPoolState.pool = null; _labPoolState.size = 0;
             }
+        }
+        // V442 — IDLE POOL RELEASE: idle workers don't burn CPU, but each
+        // holds the whole engine + its dataset/series caches (hundreds of
+        // MB across shards) — with a few finished runs behind it the tab
+        // reads as «паразитный процесс, всё тормозит». 120s after a run
+        // ends the pool is terminated; the next Start reboots it lazily
+        // (the boot watchdog already prices the engine parse), and
+        // back-to-back runs keep it warm.
+        let _labIdleKillT = null;
+        function _labScheduleIdleKill() {
+            try { if (_labIdleKillT) clearTimeout(_labIdleKillT); } catch (_) {}
+            _labIdleKillT = setTimeout(() => {
+                _labIdleKillT = null;
+                try { if (!RT.job && !pjob) _labKillPool(); } catch (_) {}
+            }, 120000);
         }
         // ── run state: RT.job (parallel) + RT.jobSingle — both live on the
         // window registry so they survive modal close/open. `pjob` is a
@@ -161731,6 +161828,7 @@ window.__dslTabsV376 = (function () {
                 maxComplexity: cfg.maxCpx | 0,   // V428 — Invent complexity cap
                 maxDD: cfg.maxDD || 0,           // V435 — Invent max drawdown cap (%)
                 smoothMode: Math.max(0, Math.min(3, Number(cfg.smooth) || 0)),   // V436 — PnL shape preference (0 off / 1..3 strength)
+                sizeLock: Math.max(0, Math.min(100, Math.round(Number(cfg.sizeLock) || 0))),   // V442 — fixed position size
                 sides: cfg.sides, scoreMode: cfg.scoreMode, exitMode: cfg.exitMode,
                 levMode: cfg.levMode, flip: cfg.flip,
                 seed: seedNum,
@@ -161935,6 +162033,7 @@ window.__dslTabsV376 = (function () {
                         maxComplexity: cfg.maxCpx | 0,   // V428 — Invent complexity cap (every shard)
                         maxDD: cfg.maxDD || 0,           // V435 — max drawdown cap, every shard
                         smoothMode: Math.max(0, Math.min(3, Number(cfg.smooth) || 0)),   // V436 — PnL shape preference, every shard
+                        sizeLock: Math.max(0, Math.min(100, Math.round(Number(cfg.sizeLock) || 0))),   // V442 — fixed position size, every shard
                         sides: cfg.sides,
                         scoreMode: cfg.scoreMode,
                         exitMode: cfg.exitMode,
@@ -162125,6 +162224,7 @@ window.__dslTabsV376 = (function () {
             const job = job0 || RT.job || pjob;
             if (!job || job.finished) return;
             job.finished = true;
+            try { _labScheduleIdleKill(); } catch (_) {}   // V442 — free the workers 120s after the run
             // V401 — run over → the tab may freeze again
             try { window.__dslLabKeepaliveV401.release(); } catch (_) {}
             try { document.removeEventListener('visibilitychange', job._onVis); } catch (_) {}
@@ -163065,32 +163165,55 @@ Object.assign(window.__dslRunCkptV399, {
             // same search window (the lab caps it itself), same full-history
             // rescore, same promotions.
             const sym = dataObj.symbol || '', tfv = dataObj.tf || '';
+            // V442 — INDEXEDDB FIRST. This snapshot is 0.3–2.6MB and was the
+            // #1 localStorage quota filler: EVERY Invent start squeezed the
+            // user's small keys out, and the saved-strategies list was the
+            // victim («стратегии пропали в середине работы»). IDB's quota is
+            // separate and multi-MB; localStorage gets NOTHING anymore — the
+            // legacy LS copy is even deleted once the mirror holds the data.
+            const idb = (typeof window !== 'undefined') && window._idbCache;
+            const idbOk = !!(idb && typeof idb.set === 'function');
+            const put = (s) => {
+                if (idbOk) {
+                    try { idb.set(this.DATA_KEY, s); try { localStorage.removeItem(this.DATA_KEY); } catch (_) {} return true; } catch (_) {}
+                }
+                try { localStorage.setItem(this.DATA_KEY, s); return true; } catch (_) { return false; }
+            };
             // 1st choice: the whole loaded history (a 6-number flat row is
-            // ~60-80 JSON chars; ~10k bars ≈ 0.8MB — well inside the quota).
+            // ~60-80 JSON chars; ~10k bars ≈ 0.8MB).
             const full = this._encodeFlat(ohlcv, 0, ohlcv.length);
             const sFull = JSON.stringify({ v: 401, symbol: sym, tf: tfv, bars: full.n, flat: full.flat });
             if (sFull.length <= 2600000) {
                 if (sFull === this._dataCacheS) return;
                 this._dataCacheS = sFull;
-                try { localStorage.setItem(this.DATA_KEY, sFull); return; } catch (_) {}
-                // fell through — quota rejected the full snapshot; fall back
+                if (put(sFull)) return;
+                // fell through — the write failed; fall back
             }
-            // 2nd choice (huge history or quota deny): the engine's own
-            // search window — the last 4000 bars (previous V401 behavior).
+            // 2nd choice (huge history): the engine's own search window —
+            // the last 4000 bars (previous V401 behavior).
             const from = ohlcv.length > 4000 ? ohlcv.length - 4000 : 0;
             const tail = this._encodeFlat(ohlcv, from, ohlcv.length);
             const s = JSON.stringify({ v: 401, symbol: sym, tf: tfv, bars: tail.n, flat: tail.flat });
-            if (s.length > 3000000) return;   // stay far below the 5MB quota
+            if (s.length > 3000000) return;   // stay far below every quota
             if (s === this._dataCacheS) return;   // unchanged dataset — skip the write
             this._dataCacheS = s;
-            try { localStorage.setItem(this.DATA_KEY, s); } catch (_) {}
+            put(s);
         } catch (_) {}
     },
     loadData(symbol, tf) {
         try {
-            const raw = localStorage.getItem(this.DATA_KEY);
-            if (!raw) return null;
-            const rec = JSON.parse(raw);
+            // V442 — IDB mirror first (sync: hydrated into the mirror at
+            // boot), legacy LS copy as the fallback.
+            let rec = null;
+            try {
+                const idb = (typeof window !== 'undefined') && window._idbCache;
+                if (idb && typeof idb.get === 'function') rec = idb.get(this.DATA_KEY) || null;
+            } catch (_) { rec = null; }
+            if (!rec) {
+                const raw = localStorage.getItem(this.DATA_KEY);
+                if (!raw) return null;
+                rec = JSON.parse(raw);
+            }
             if (!rec || !Array.isArray(rec.flat) || !(rec.bars >= 30)) return null;
             if (symbol && rec.symbol && rec.symbol !== symbol) return null;
             if (tf && rec.tf && rec.tf !== tf) return null;
@@ -163106,6 +163229,11 @@ Object.assign(window.__dslRunCkptV399, {
         } catch (_) { return null; }
     },
     clearData() {
+        // V442 — clear BOTH the IndexedDB mirror and the legacy LS copy.
+        try {
+            const idb = (typeof window !== 'undefined') && window._idbCache;
+            if (idb && typeof idb.remove === 'function') idb.remove(this.DATA_KEY);
+        } catch (_) {}
         try { localStorage.removeItem(this.DATA_KEY); } catch (_) {}
         this._dataCacheS = '';
     },
@@ -163356,7 +163484,27 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
             } catch (_) {}
         }
         try { sessionStorage.setItem(LS_DRAFT, val); } catch (_) {}
+        _draftIdbMirrorSoon(val);
         return ok;
+    };
+    // V442 — the draft ALSO lands in IndexedDB (debounced 900ms). Rule:
+    // IDB is a LAST-RESORT backup only — it is adopted at boot when the
+    // shelves came back EMPTY (a fully pad-full origin where even the
+    // sessionStorage mirror died). A fresher shelf copy always wins, so
+    // the mirror can never regress the editor to an older draft.
+    const DRAFT_IDB_KEY = 'ce_user_draft_v1';
+    let _draftIdbT = null;
+    const _draftIdbMirrorSoon = (code) => {
+        if (_draftIdbT) return;
+        _draftIdbT = setTimeout(() => {
+            _draftIdbT = null;
+            try {
+                const idb = (typeof window !== 'undefined') && window._idbCache;
+                if (idb && typeof idb.set === 'function') {
+                    idb.set(DRAFT_IDB_KEY, JSON.stringify({ v: 1, at: Date.now(), code: String(code == null ? '' : code) }));
+                }
+            } catch (_) {}
+        }, 900);
     };
     // V385 CUSTOM LIST — «пропадает стратегия после закрытия модалки в
     // сохраненных»: saveCustomList() писал СЫРЫЙ localStorage.setItem в
@@ -163367,17 +163515,48 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
     // _safeStorage (memory-fallback авторитетен) → зеркало sessionStorage →
     // raw LS; писать через _safeStorage + зеркало. Возврат false только
     // когда не выжило НИЧЕГО — вызывающий показывает честный тост.
+    // V442 — SAVED STRATEGIES CANNOT BE LOST ANYMORE. «В середине работы
+    // пропали стратегии — 1-3 из десятка остались»: on a pad-full origin a
+    // fresh list landed in _safeStorage's memory fallback + sessionStorage
+    // (its LS write hit QuotaExceeded), the shelves carried NO timestamp —
+    // so on the next boot the STALE localStorage copy won the read chain
+    // (LS was preferred over the session mirror), and the next 💾 Save wrote
+    // that stale few entries back over every shelf. Now: every write is a
+    // timestamped envelope {v:3, at, items}; reads pick the NEWEST copy
+    // across sessionStorage / _safeStorage / LS; and EVERY write ALSO
+    // mirrors into IndexedDB — a separate, multi-MB quota that a full
+    // localStorage cannot touch. Boot hydrates IDB and adopts a strictly
+    // newer IDB copy (a legacy raw array still parses with at=0, so it can
+    // only lose, never win).
+    const CUSTOM_IDB_KEY = 'ce_user_custom_v1';
+    let _customAt = 0;   // newest stamp seen; writes bump it
+    function _parseCustomEnv(raw) {
+        if (!raw) return null;
+        try {
+            const j = JSON.parse(raw);
+            if (Array.isArray(j)) return { at: 0, items: j };   // legacy pre-V442 array
+            if (j && j.v === 3 && Array.isArray(j.items)) return { at: Number(j.at) || 0, items: j.items };
+        } catch (_) {}
+        return null;
+    }
     const _readCustomRaw = () => {
+        // newest-wins across every shelf — the stale LS copy can no longer
+        // beat the fresh session mirror / safeStorage fallback.
+        let best = null;
+        const pick = (raw) => { const p = _parseCustomEnv(raw); if (p && (!best || p.at >= best.at)) best = p; };
+        try { pick(sessionStorage.getItem(LS_CUSTOM)); } catch (_) {}
         try {
             const ss = (typeof window !== 'undefined' && window._safeStorage) ? window._safeStorage : null;
-            const v = ss ? ss.getItem(LS_CUSTOM) : localStorage.getItem(LS_CUSTOM);
-            if (v && v.length) return String(v);
+            pick(ss ? ss.getItem(LS_CUSTOM) : null);
         } catch (_) {}
-        try { const m = sessionStorage.getItem(LS_CUSTOM); if (m && m.length) return m; } catch (_) {}
-        return '';
+        try { pick(localStorage.getItem(LS_CUSTOM)); } catch (_) {}
+        return best ? JSON.stringify({ v: 3, at: best.at, items: best.items }) : '';
     };
     const _persistCustom = (arr) => {
-        const val = JSON.stringify(Array.isArray(arr) ? arr.slice(0, 40) : []);
+        const items = Array.isArray(arr) ? arr.slice(0, 40) : [];
+        const at = Date.now();
+        const val = JSON.stringify({ v: 3, at, items });
+        _customAt = Math.max(_customAt, at);
         let ok = false;
         try {
             const ss = (typeof window !== 'undefined' && window._safeStorage) ? window._safeStorage : null;
@@ -163406,11 +163585,43 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
         }
         let okSs = false;
         try { sessionStorage.setItem(LS_CUSTOM, val); okSs = sessionStorage.getItem(LS_CUSTOM) === val; } catch (_) {}
+        // V442 — IndexedDB mirror: the user's strategy list survives even a
+        // FULLY full localStorage (write-through: mem + IDB, fire-and-forget).
+        try {
+            const idb = (typeof window !== 'undefined') && window._idbCache;
+            if (idb && typeof idb.set === 'function') idb.set(CUSTOM_IDB_KEY, val);
+        } catch (_) {}
         return ok || okSs;
     };
     let draft = '';
     draft = _readDraftRaw();
     if (!draft && ENG) draft = ENG.EXAMPLES ? ENG.EXAMPLES.basic : '';
+    // V442 — last-resort IndexedDB draft backup: only when NOTHING survived
+    // on the shelves (a completely pad-full origin). A non-empty shelf copy
+    // always wins — the mirror can never restore an older draft over a
+    // fresher one.
+    (function _draftIdbHydrate() {
+        try {
+            if (draft && draft.trim()) return;
+            const idb = (typeof window !== 'undefined') && window._idbCache;
+            if (!idb || typeof idb.getAsync !== 'function') return;
+            idb.getAsync(DRAFT_IDB_KEY).then((rec) => {
+                try {
+                    if (!rec || rec.v !== 1 || typeof rec.code !== 'string' || !rec.code.trim()) return;
+                    if (String(draft || '').trim()) return;   // shelves recovered meanwhile
+                    draft = rec.code;
+                    try {
+                        const L = window.__stratDraftLive = window.__stratDraftLive || { code: null, opts: null, stamp: 0 };
+                        L.code = draft; L.stamp = Date.now();
+                    } catch (_) {}
+                    try {
+                        const ce = root.querySelector('#dsl-code');
+                        if (ce && !ce.value.trim()) { ce.value = draft; if (typeof renderHighlight === 'function') renderHighlight(); }
+                    } catch (_) {}
+                } catch (_) {}
+            }).catch(() => {});
+        } catch (_) {}
+    })();
     // V382: publish immediately at boot — even an untouched editor (the
     // EXAMPLES.basic fallback) becomes «the strategy currently in the modal»
     // for the Range PnL tool before the user has touched anything.
@@ -163448,11 +163659,37 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
         L.opts = { bal: opts.bal, fee: opts.fee, slip: opts.slip, lev: opts.lev };
     } catch (_) {}
     let custom = [];
-    // V385: read through the same safe chain the writes use — on a pad-full
-    // origin raw LS holds the stale pre-save value while _safeStorage's
-    // memory fallback / sessionStorage mirror hold the fresh one.
-    try { custom = JSON.parse(_readCustomRaw() || '[]') || []; } catch (_) { custom = []; }
+    // V385/V442: read through the same safe chain the writes use (now
+    // newest-wins across the shelves), then let an INDEXEDDB copy that is
+    // strictly newer win over everything — the pad-full case where even
+    // sessionStorage/mirror writes died with the tab.
+    try {
+        const env = _parseCustomEnv(_readCustomRaw());
+        custom = (env && Array.isArray(env.items)) ? env.items : [];
+        _customAt = env ? (Number(env.at) || 0) : 0;
+    } catch (_) { custom = []; }
     if (!Array.isArray(custom)) custom = [];
+    (function _customIdbHydrate() {
+        try {
+            const idb = (typeof window !== 'undefined') && window._idbCache;
+            if (!idb || typeof idb.getAsync !== 'function') return;
+            idb.getAsync(CUSTOM_IDB_KEY).then((rec) => {
+                if (!rec || rec.v !== 3 || !Array.isArray(rec.items)) return;
+                const at = Number(rec.at) || 0;
+                if (at <= _customAt) return;   // memory already holds a newer list
+                _customAt = at;
+                try {
+                    custom.length = 0;
+                    for (const it of rec.items) custom.push(it);
+                } catch (_) { return; }
+                try {
+                    const menu = q('#dsl-exmenu');
+                    if (menu && menu.style.display !== 'none') buildExamplesMenu('');
+                } catch (_) {}
+                try { console.info('[lab] saved strategies restored from the IndexedDB mirror (localStorage was full)'); } catch (_) {}
+            }).catch(() => {});
+        } catch (_) {}
+    })();
     let curTab = 'editor';
     try { curTab = _readKeyVal(LS_TAB) || 'editor'; } catch (_) {}
     // V436 — legacy tabs (optimize / wf / mc) folded into «Testing»:
@@ -163801,8 +164038,12 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
         const r = exBtn.getBoundingClientRect();
         exMenu.style.left = '0px';
         exMenu.style.top = (r.bottom - (root.getBoundingClientRect().top)) + 'px';
+        // V442 — NO auto-focus: «когда я открываю сохранённые стратегии то
+        // текстбокс поиска там не фокусился автоматом» — the caret used to
+        // jump into the search box and steal focus from the editor every
+        // time the menu opened. Typing still works after an explicit click
+        // (the per-keystroke rebuild keeps its own refocus).
         const s = exMenu.querySelector('#dsl-exsearch');
-        if (s) setTimeout(() => { s.focus(); }, 30);
     }
     function closeExMenu() { exMenu.style.display = 'none'; }
     exBtn.onclick = () => { if (exMenu.style.display === 'none') openExMenu(); else closeExMenu(); };
@@ -165814,15 +166055,15 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
                 warns: (warns || []).slice(0, 6),
                 at: Date.now(),
                 stats: result.stats || null,
-                signals: (result.signals || []).slice(-400),
-                equity: (result.equityCurve || []).filter((p) => p && isFinite(p.value)).slice(-2000)
+                signals: (result.signals || []).slice(-300),
+                equity: (result.equityCurve || []).filter((p) => p && isFinite(p.value)).slice(-1200)
                     .map((p) => [p.time, Math.round(p.value * 100) / 100]),
                 // V436 — decimated price series so the restored spark
                 // keeps the faint log-price background line
                 price: (() => {
                     const src = (meta.price && meta.price.length) ? meta.price : [];
                     if (src.length < 2) return [];
-                    const stride = Math.max(1, Math.ceil(src.length / 2000));
+                    const stride = Math.max(1, Math.ceil(src.length / 1200));
                     const outP = [];
                     for (let i = 0; i < src.length; i += stride) {
                         const c = src[i];
@@ -165830,7 +166071,7 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
                     }
                     return outP;
                 })(),
-                hold: (result.holdCurve || []).filter((p) => p && isFinite(p.value)).slice(-2000)
+                hold: (result.holdCurve || []).filter((p) => p && isFinite(p.value)).slice(-1200)
                     .map((p) => [p.time, Math.round(p.value * 100) / 100]),
             };
             window.__stratLabLastRun = compact;
@@ -165854,12 +166095,153 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
         return (c && c.v === 1 && c.codeHash && c.stats) ? c : null;
     }
 
+    // ═══════════════ V442: EDITOR BACKTEST ON AN EVAL WORKER ═══════════════
+    // «Все еще тормозит, когда запускаю стратегию в эдиторе — впечатление
+    // будто там какой-то паразитный процесс сидит»: the ▶ Run backtest ran
+    // SYNCHRONOUSLY on the main thread — on a big history every run froze
+    // the chart/UI for hundreds of ms, and a double-click stacked two full
+    // backtests back-to-back. Now the run executes in a dedicated eval
+    // worker (the SAME engine text, the SAME StrategyRunner, the SAME
+    // options → bit-identical numbers; candles go over as transferable
+    // Float64Arrays, the result comes back structured-cloned). The main
+    // thread only parses/validates (fast), draws marks and renders the
+    // report. ANY worker problem (no Worker/blob support, postMessage
+    // failure, boot failure, timeout) falls back to the exact pre-V442
+    // synchronous path — behavior never changes, only speed does. A busy
+    // guard stops run-stacking: a second ▶ click while a run is in flight
+    // toasts instead of queueing another full backtest.
+    let _edWk = null, _edWkFailed = false, _edWkBooting = false, _edWkSeq = 0, _edRunBusy = false;
+    const _edWkPending = new Map();
+    function _edEngineText() {
+        try {
+            const el = document.getElementById('ce-dsl-engine-v376');
+            if (el && el.textContent) return el.textContent;
+        } catch (_) {}
+        return null;
+    }
+    function _edEnsureWorker() {
+        if (_edWkFailed) return null;
+        if (_edWk) return _edWk;
+        if (_edWkBooting) return null;
+        const txt = _edEngineText();
+        if (!txt || typeof Worker === 'undefined' || typeof URL === 'undefined' || !URL.createObjectURL) { _edWkFailed = true; return null; }
+        _edWkBooting = true;
+        try {
+            const glue = [
+                'var __eng = null;',
+                'function __ready() { if (__eng) return true; __eng = self.__DSLEngineV376 || self.__DSLEngineV375 || null; return !!__eng; }',
+                'self.onmessage = function (ev) {',
+                '  var m = ev.data || {};',
+                '  if (m.type !== "ed_run") return;',
+                '  if (!__ready()) { self.postMessage({ type: "ed_run_res", seq: m.seq, err: "runtime", message: "engine missing in worker" }); return; }',
+                '  try {',
+                '    var n = m.n|0, i, ohlcv = new Array(n);',
+                '    for (i = 0; i < n; i++) { ohlcv[i] = { time: m.t[i], open: m.o[i], high: m.h[i], low: m.l[i], close: m.c[i], volume: m.v[i] }; }',
+                '    var ast = __eng.parseStrategy(m.code);',
+                '    if (!ast) { self.postMessage({ type: "ed_run_res", seq: m.seq, err: "parse", message: "parse returned null" }); return; }',
+                '    var res = new __eng.StrategyRunner(ast, ohlcv, m.opts || {}).run();',
+                '    self.postMessage({ type: "ed_run_res", seq: m.seq, result: res });',
+                '  } catch (e) {',
+                '    self.postMessage({ type: "ed_run_res", seq: m.seq, err: "runtime", message: String((e && e.message) || e).slice(0, 300) });',
+                '  }',
+                '};',
+                'self.postMessage({ type: "ed_boot", ok: true });',
+            ].join('\n');
+            const url = URL.createObjectURL(new Blob(['var window = self;\n' + txt + '\n' + glue], { type: 'text/javascript' }));
+            const w = new Worker(url);
+            w.onmessage = (ev) => {
+                const m = ev.data || {};
+                if (m.type === 'ed_boot') { _edWkBooting = false; try { URL.revokeObjectURL(url); } catch (_) {} return; }
+                if (m.type === 'ed_run_res' && _edWkPending.has(m.seq)) {
+                    const p = _edWkPending.get(m.seq);
+                    _edWkPending.delete(m.seq);
+                    p(m.err ? { err: m.err, message: m.message || '' } : { result: m.result });
+                }
+            };
+            w.onerror = () => {
+                _edWkFailed = true;
+                try { w.terminate(); } catch (_) {}
+                if (_edWk === w) _edWk = null;
+                for (const [, p] of _edWkPending) p({ err: 'runtime', message: 'worker crashed' });
+                _edWkPending.clear();
+            };
+            _edWk = w;
+            return w;
+        } catch (_) {
+            _edWkBooting = false;
+            _edWkFailed = true;
+            return null;
+        }
+    }
+    function _edTaFromOhlcv(ohlcv) {
+        const n = ohlcv.length;
+        const t = new Float64Array(n), o = new Float64Array(n), h = new Float64Array(n),
+            l = new Float64Array(n), c = new Float64Array(n), v = new Float64Array(n);
+        for (let i = 0; i < n; i++) {
+            const b = ohlcv[i];
+            t[i] = b.time; o[i] = b.open; h[i] = b.high; l[i] = b.low; c[i] = b.close; v[i] = b.volume;
+        }
+        return { t, o, h, l, c, v };
+    }
+    function _edRunInWorker(code, ohlcv, opts) {
+        const w = _edEnsureWorker();
+        if (!w) return Promise.resolve(null);
+        const arrays = _edTaFromOhlcv(ohlcv);
+        const seq = ++_edWkSeq;
+        const transfer = [arrays.t.buffer, arrays.o.buffer, arrays.h.buffer, arrays.l.buffer, arrays.c.buffer, arrays.v.buffer];
+        return new Promise((resolve) => {
+            _edWkPending.set(seq, resolve);
+            try {
+                w.postMessage({ type: 'ed_run', seq, code: String(code || ''), n: ohlcv.length,
+                    t: arrays.t, o: arrays.o, h: arrays.h, l: arrays.l, c: arrays.c, v: arrays.v, opts: opts }, transfer);
+            } catch (_e) {
+                _edWkPending.delete(seq);
+                resolve(null);   // post failed (clone/csp) — caller falls back
+                return;
+            }
+            // hard timeout — a wedged worker must not hang the modal forever
+            setTimeout(() => {
+                if (_edWkPending.has(seq)) {
+                    _edWkPending.delete(seq);
+                    resolve(null);   // falls back to the sync path
+                }
+            }, 180000);
+        });
+    }
+    // the post-run body shared by the worker path and the sync fallback
+    function _edFinishRun(result, data, optsUsed, ohlcv, fullLen, warns, code, ast) {
+        lastRunRef.r = result;
+        if (MKS && result.signals && result.signals.length) {
+            let _mSrc = 'indicators', _mOwner = null;
+            try {
+                const LS = window.__stratLabSource;
+                if (LS && LS.kind === 'band') { _mSrc = 'tool'; _mOwner = LS.owner || null; }
+            } catch (_) {}
+            MKS.setResult(result, { yRef: data.yRef, barMs: data.barMs, sym: data.symbol, tf: data.tf, name: _stratName(code), source: _mSrc, ownerKey: _mOwner });
+        }
+        try { api.markAllDirtyAndRender(); } catch (_) {}
+        try { if (window.__stratPnlRefreshFromDraft) window.__stratPnlRefreshFromDraft(api); } catch (_) {}
+        const volAllZero = ohlcv.every((c) => !c.volume);
+        const usedVol = usesVolumeFns(code);
+        if (usedVol && volAllZero) warns.push('this dataset has NO volume — volume-based fns (mfi/obv/vwap…) return NaN');
+        _showOk(result, { symbol: data.symbol, tf: data.tf, bars: ohlcv.length, fullBars: fullLen, opts: optsUsed, ast, price: ohlcv.map((c) => [c.time, c.close]) }, warns);
+        if ((result.stats.totalTrades | 0) === 0 && !(result.stats.runtimeErrors || []).length) {
+            outEl.insertAdjacentHTML('afterbegin', diagnostics(data, result, optsUsed, volAllZero, usedVol));
+        }
+        const src = q('#dsl-srcinfo');
+        const _R0 = window.__dslLabRunV391;
+        if (src && !(_R0 && _R0.status === 'running' && _R0.symbol)) src.textContent = (data.symbol || '?') + ' · ' + (data.tf || '') + ' · ' + fullLen + ' bars' + (ohlcv.length !== fullLen ? ' (tested ' + ohlcv.length + ')' : '');
+        _saveLastRun(code, optsUsed, { symbol: data.symbol, tf: data.tf, bars: ohlcv.length, fullBars: fullLen, opts: optsUsed }, result, warns);
+        try { autoTempLayoutAfterRun(code); } catch (_) {}
+    }
     async function runEditorBacktest() {
+        // V442 — busy guard: a second ▶ while a run is in flight must not
+        // stack another full backtest («паразитный процесс»).
+        if (_edRunBusy) {
+            try { toast('a backtest is already running — wait for it to finish'); } catch (_) {}
+            return null;
+        }
         saveOpts();
-        // V382: the strategy that runs in the modal is ALWAYS the current
-        // editor content — publish it before the range panels pick it up
-        // (before V382 an unedited fallback example / a quota-fallback edit
-        // never reached the chain and the ▶ popup kept saying «no strategy»).
         _persistDraft(codeEl.value);
         if (!ENG || !ENG.StrategyRunner) { _showFail('parse', new Error('engine missing')); return null; }
         const data = getData();
@@ -165879,67 +166261,48 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
             _showFail('range', { from: optsUsed.from, to: optsUsed.to, left: ohlcv.length });
             return null;
         }
-        // V390 SIGNAL PARITY — «сигналы стратегии все еще не идентичные»: the
-        // modal fed the runner the BARE [from..to] slice, so every windowed
-        // indicator (vwma/mfi/linreg/bb) was NaN-blind at the range start and
-        // recursive MAs re-seeded there — the modal table then disagreed with
-        // the Range PnL band panel and the chart marks (both run the FULL
-        // warm context since V387). Now a From/To run feeds the runner the
-        // full warm context (dataset start → to) — the very same candles the
-        // band feeds — and the OUTPUT is projected back into [from..to].
-        // No range set → full-history run, exactly as before.
-        let result = null;
+        // V390 SIGNAL PARITY — warm context for From/To runs (unchanged).
         const _rf = (optsUsed.from && /^\d{4}-\d{2}-\d{2}$/.test(optsUsed.from)) ? Math.floor(Date.parse(optsUsed.from + 'T00:00:00Z') / 1000) : null;
         const _rt = (optsUsed.to && /^\d{4}-\d{2}-\d{2}$/.test(optsUsed.to)) ? Math.floor(Date.parse(optsUsed.to + 'T23:59:59Z') / 1000) : null;
-        try {
-            if (_rf == null && _rt == null) {
-                result = new ENG.StrategyRunner(ast, ohlcv, Object.assign({}, optsUsed, { params: paramOverrides() })).run();
-            } else {
-                const warm = data.ohlcv.filter((c) => (_rt == null || c.time <= _rt));
-                result = new ENG.StrategyRunner(ast, warm, Object.assign({}, optsUsed, { params: paramOverrides() })).run();
-                result = _projectRunToRange(result, _rf, _rt, optsUsed.initialBalance);
-            }
-        } catch (e) { _showFail('runtime', e); return null; }
-        lastRunRef.r = result;
-        // marks: the module only STORES the result — whether it is drawn is
-        // decided by the exposure mode (off / plain / lev / labels), which
-        // the user picks in the results block after a run.
-        // V384: ownership — the Lab remembers HOW it was opened:
-        //   ⚡ from the band popup → window.__stratLabSource = {kind:'band',
-        //     owner:<band pnlIndId>} → marks are 'tool'-owned and die with
-        //     that range tool;
-        //   from the indicators (Builder → Lab link / any other opener) →
-        //     'indicators' → marks persist.
-        if (MKS && result.signals && result.signals.length) {
-            let _mSrc = 'indicators', _mOwner = null;
+        const runnerOpts = Object.assign({}, optsUsed, { params: paramOverrides() });
+        const noRange = (_rf == null && _rt == null);
+        const runArr = noRange ? ohlcv : data.ohlcv.filter((c) => (_rt == null || c.time <= _rt));
+        const _syncRun = () => {
+            // honest fallback — the exact pre-V442 synchronous path
+            let result = null;
             try {
-                const LS = window.__stratLabSource;
-                if (LS && LS.kind === 'band') { _mSrc = 'tool'; _mOwner = LS.owner || null; }
-            } catch (_) {}
-            MKS.setResult(result, { yRef: data.yRef, barMs: data.barMs, sym: data.symbol, tf: data.tf, name: _stratName(codeEl.value), source: _mSrc, ownerKey: _mOwner });
+                if (noRange) {
+                    result = new ENG.StrategyRunner(ast, ohlcv, runnerOpts).run();
+                } else {
+                    result = new ENG.StrategyRunner(ast, runArr, runnerOpts).run();
+                    result = _projectRunToRange(result, _rf, _rt, optsUsed.initialBalance);
+                }
+            } catch (e) { _showFail('runtime', e); return null; }
+            _edFinishRun(result, data, optsUsed, ohlcv, fullLen, warns, codeEl.value, ast);
+            return result;
+        };
+        _edRunBusy = true;
+        try {
+            let wk = null;
+            try { wk = _edEnsureWorker(); } catch (_) { wk = null; }
+            if (wk) {
+                outEl.innerHTML = '<div class="ind-dsl-errbox ok">⏳ backtesting ' + runArr.length + ' bars on a worker thread — the chart stays live…</div>';
+                const res = await _edRunInWorker(codeEl.value, runArr, runnerOpts).catch(() => null);
+                if (res && res.result) {
+                    let result = res.result;
+                    if (!noRange) result = _projectRunToRange(result, _rf, _rt, optsUsed.initialBalance);
+                    _edFinishRun(result, data, optsUsed, ohlcv, fullLen, warns, codeEl.value, ast);
+                    return result;
+                }
+                if (res && res.err === 'parse') { _showFail('parse', new Error(res.message || 'parse error')); return null; }
+                if (res && res.err === 'runtime') { _showFail('runtime', new Error(res.message || 'runtime error')); return null; }
+                // res == null → worker unavailable/failed/timed out — fall
+                // through to the honest synchronous path below.
+            }
+        } finally {
+            _edRunBusy = false;
         }
-        try { api.markAllDirtyAndRender(); } catch (_) {}
-        // V379: a successful run with an edited draft updates the range panels.
-        try { if (window.__stratPnlRefreshFromDraft) window.__stratPnlRefreshFromDraft(api); } catch (_) {}
-        const volAllZero = ohlcv.every((c) => !c.volume);
-        const usedVol = usesVolumeFns(codeEl.value);
-        if (usedVol && volAllZero) warns.push('this dataset has NO volume — volume-based fns (mfi/obv/vwap…) return NaN');
-        _showOk(result, { symbol: data.symbol, tf: data.tf, bars: ohlcv.length, fullBars: fullLen, opts: optsUsed, ast, price: ohlcv.map((c) => [c.time, c.close]) }, warns);
-        if ((result.stats.totalTrades | 0) === 0 && !(result.stats.runtimeErrors || []).length) {
-            outEl.insertAdjacentHTML('afterbegin', diagnostics(data, result, optsUsed, volAllZero, usedVol));
-        }
-        // V402: while a search is alive the header stays locked to the
-        // run's own data — an editor run on the chart must not flip it.
-        const src = q('#dsl-srcinfo');
-        const _R0 = window.__dslLabRunV391;
-        if (src && !(_R0 && _R0.status === 'running' && _R0.symbol)) src.textContent = (data.symbol || '?') + ' · ' + (data.tf || '') + ' · ' + fullLen + ' bars' + (ohlcv.length !== fullLen ? ' (tested ' + ohlcv.length + ')' : '');
-        // V390: store the snapshot for the reopen-restore
-        _saveLastRun(codeEl.value, optsUsed, { symbol: data.symbol, tf: data.tf, bars: ohlcv.length, fullBars: fullLen, opts: optsUsed }, result, warns);
-        // V407: the running strategy's temp layout lands in Indicators ›
-        // Presets automatically (amber «temp» badge, strategy/save name).
-        // Same-code re-runs are silent no-ops (no churn, no toast noise).
-        try { autoTempLayoutAfterRun(codeEl.value); } catch (_) {}
-        return result;
+        return _syncRun();
     }
 
     q('#dsl-run').onclick = () => runEditorBacktest();
