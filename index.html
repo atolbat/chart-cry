@@ -1,4 +1,13 @@
 <!DOCTYPE html>
+<!-- V440 — СТИЛИ НОВЫХ НАСТРОЕК + ПНЛ-ПРОЦЕНТ ПОСЛЕДНЕГО МУВА + ЖИВАЯ ТАБЛИЦА ОПТИМАЙЗА + СВЁРТКА ВАРИАНТОВ В ИНВЕНТЕ + ДИАГНОСТИКА «ПОЧЕМУ НИЧЕГО НЕ НАЙДЕНО». Запрос юзера: «Те новые настройки в стратегии без стилей щас, почему-то. Лев таргет и мод»; «на марках пнл… кажется там абсолютные значения. И пнл надо писать самого последнего мува, не общий. Процентный»; «Энхэнс в тестинге показывает очень плохую таблицу, колонки сбиты и не под названиями колонок»; «в тестинге оптимацзе… таблица с улучшениями появляется после окончания только, а не во время»; «при инвенте сделай таблицу лучше — когда улучшаются только параметры, а остальной код тот же, нет смысла забивать ими всю выдачу — можно сделать коллапсед карточку, где внутри отдельная табличка мини с топом значений»; «инвент почему-то перестал работать норм. Запустил его и 3к прошло. А стратегии не найдены. Макс дд 100%, остальные настройки тоже щадящие». МЕТРИКИ ВСЕГДА ТОЧНЫЕ — без аппроксимаций.
+① СТИЛИ НАСТРОЕК БЭКТЕСТА: у .ind-dsl-set был стилизован только <input> — новый селект Mode (Lev retarget) рендерился браузерным дефолтом (светлый, сбитая высота), а чекбокс «Lev retarget» растягивался тем же правилом в полноширинный бокс 24px. Теперь: .ind-dsl-set select — тёмная тема, 24px, бордер/радиус как у инпутов, dark option list; input[type=checkbox] — компактный 15px с accent-color, выровнен по строке.
+② ЛЭЙБЛЫ ЗАКРЫТИЙ ГОВОРЯТ ПРОЦЕНТ ПОСЛЕДНЕГО МУВА: движок запоминает ЦЕНУ ПОСЛЕДНЕГО ЗАПОЛНЕНИЯ позиции (вход, докупка, retarget-докупка — включая silent-rescale, который честно якорится на close бара) и каждое закрытие (SELL/COVER, ⚠LIQ, ⏹END) публикует lastPct — процентный результат ПОСЛЕДНЕГО мува (последнее заполнение → закрытие, с учётом направления), а не смешанный итог всей позиции (у пирамидальных стратегий это разные числа: последний транш +10.1% против бленд-итога +14.0% в тесте). Лэйбл: «+2.4%» / «-0.35%» зелёным/красным, правило — на своём тумблере; нет процента (легаси-сигнал) — падение в прежний денежный формат. pnlPct остаётся в сигналах как раньше (процент от средней входа).
+③ ТАБЛИЦЫ ENHANCE И OPTIMIZE НА ФИКСИРОВАННОЙ СЕТКЕ: строки .ind-dsl-tr.grid — display:grid с одной и той же сеткой колонок у заголовка и каждой строки (все колонки фиксированной ширины + один текстовый столбец 260px с многоточием, числовые — вправо). Раньше flex-строки сайзили каждую ячейку по содержимому, и числа уползали под чужие заголовки («колонки сбиты и не под названиями колонок»).
+④ ЖИВАЯ ТАБЛИЦА ОПТИМАЙЗА: StrategyOptimizer.reportProgress теперь возит на каждом троттл-тике текущий топ трекера (topResults), вкладка Optimize рисует «Top N — live, search still running» ВО ВРЕМЯ прогона (троттл 400мс на перерисовку, финальная таблица — та же сетка), а не только после последней оценки.
+⑤ СВЁРТКА ПАРАМЕТРНЫХ ВАРИАНТОВ НА БОРДЕ ИНВЕНТА: кандидаты с кодом, отличающимся ТОЛЬКО числами (окна/пороги/размеры — один скелет), собираются в одну карточку: лучшая версия — обычной карточкой с фиолетовым бейджем «+N var», внутри свёрнутый <details> с мини-таблицей топ-10 вариантов (что изменилось = desc, fitness, PnL, WR, DD, сделки + свой Show на каждого). Открытость списка переживает перерисовку борта; кнопки строк индексируются в display-реестр _dispRows (клик по варианту Show/→Editor/Copy работает и после регруппировки).
+⑥ ДИАГНОСТИКА ПУСТОГО ИНВЕНТА: если ран закончился с 0 стратегий, строка статуса ОБЯЗАТЕЛЬНО объясняет почему — счётчики движка (screen-смерти без полного бэктеста, cache-хиты прежних ранов на тех же данных — «change the Seed (🎲) or turn off Warm start», holdout-отказы, дуп-геномы, упавшие шарды) собираются в «Why nothing was found: …». Плюс кнопка 🎲 рядом с Seed сбрасывает фикс-сид (фикс-сид + те же данные воспроизводят тот же поиск, чьи находки уже в кэше и по дизайну не пере-публикуются — правдоподобная причина «3к прошло, стратегий нет»).
+⑦ КРАШ-ГВАРДЫ ФИНАЛА ИНВЕНТА: каждая пост-поисковая стадия StrategyLab.run() (выбор финального борда, сегмент-матрица, полный рескор + DSR + maxDD-фильтр + публикация порядка, plateau, бутстрап, walk-forward, deflated edge, law fit, coverage) теперь индивидуально защищена: исключение в доказательной стадии раньше ОТМЕНЯЛО весь run() — воркер посылал invent_error, полностью построенный лидерборд шарда ТЕРЯЛСЯ, юзер видел «3к прошло — стратегий нет» без объяснений. Теперь борд не может умереть от собственных проверок: упавшая стадия пропускается с честной строкой в event-логе.
+-->
 <!-- V439 — БЕЗ ПЕРЕОЦЕНКИ ПЛЕЧА + ДИНАМИЧЕСКИЕ ПЕРИОДЫ + ПНЛ НА ЛЭЙБЛАХ + ЕЩЁ УСКОРЕНИЕ ИНВЕНТА. Запрос юзера: «А без переоценки плеча как? И надо бы, чтобы мы в коде могли это сделать, и инвенте (разные моды)»; «две линии Tema пересекаются и дают сигнал — можем ли сделать период динамическим? Например от волатильности: окно 40 двигать туда-сюда»; «вместо лэйблов типа шорт закрыт или лонг, что бесполезно, лучше писать какой пнл последней позиции при закрытии»; «еще убыстри инвент». МЕТРИКИ ВСЕГДА ТОЧНЫЕ — без аппроксимаций.
 ① РЕТАРГЕТ ПЛЕЧА БЕЗ ПЕРЕОЦЕНКИ (silent mode): у переключателя «Lev retarget» в настройках бэктеста появился режим Mode = Rebuy | Silent. Rebuy — прежнее поведение v438 (докупка реальным ордером: маржа+fee+slippage, блендинг avg-цены, марки ▲ADD). НОВЫЙ Silent («без переоценки») — размер позиции МАСШТАБИРУЕТСЯ так, что эффективное плечо точно попадает в цель: БЕЗ ордера, БЕЗ комиссии, БЕЗ проскальзывания, цена входа и маржа не трогаются (плечо растёт на открытой позиции без перезахода); марки ▲LEV фиолетовые #b39ddb, «LEV 1→2x», в таблице сигналов ▲/▼ LEV; в статах «(N silent — без переоценки)». В КОДЕ — директива @retarget (перекрывает переключатели, как @execution): `@retarget silent` / `@retarget rebuy` / `@retarget off` / `@retarget silent, thr 15, every 4` (алиасы topup→rebuy, ghost→silent, none→off). В ИНВЕНТЕ — селектор «Lev retarget»: As set (наследует настройки) / Rebuy / Silent / Both — Both делит шарды парами (floor(i/2): Rebuy/Silent/Rebuy/Silent…, флейвор exploit-explore не смешивается с модом), итоговый борд дедуплицируется по (код×режим) и показывает обе версии. Опции в _optsSig дополнены режимом — кэши не смешивают. Пример «Lev Retarget» переписан.
 ② ТРИ ФИКСА ДВИЖКА (пул раннеров, найдены тестами v439): (а) rebind() НЕ сбрасывал _retagNext/_retagAdds — переиспользуемый раннер нёс _retagNext прошлого кандидата, и ВСЕ кандидаты после первого с retarget молча НИКОГДА не ретаргетили (barIdx < _retagNext весь прогон) — тот же класс бага, что стоящее плечо (V411); (б) rebind() не восстанавливал базовые опции retarget и не переприменял директиву @retarget ТЕКУЩЕГО кандидата (директива протекала между кандидатами пула); (в) ГЛАВНЫЙ: rebind() гонял initActions БЕЗ _inInit-контекста — кандидаты с ВЫРАЖЕНИЕМ плеча `leverage = clip(1.5 / vol(80), 2, 3)` / `leverage(clip(...))` (v433) молча ТЕРЯЛИ динамический спек при ребинде и шли со стоящим плечом (форма вызова leverage(vol(40)) не страдала — она хранит спек без флага). Теперь rebind: сброс retarget-состояния → восстановление базовых опций → переприменение @retarget текущего кандидата → initActions в _inInit-контексте.
@@ -801,6 +810,42 @@
         .ind-dsl-set > span { font-size: 8.5px; text-transform: uppercase; letter-spacing: .5px; color: #8b949e; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
         .ind-dsl-set input { width: 100%; min-width: 0; box-sizing: border-box; height: 24px; background: #0d1117; color: #e6edf3; border: 1px solid #30363d; border-radius: 4px; padding: 3px 6px; font-size: 11px; outline: none; font-family: inherit; color-scheme: dark; }
         .ind-dsl-set input:focus { border-color: #58a6ff; }
+/* V440 — the new backtest-settings controls: the Mode <select> had NO rule
+   at all (browser-default light look inside the dark panel) and the Lev
+   retarget checkbox was stretched full-width 24px by the generic input
+   rule — both read as «настройки без стилей». */
+.ind-dsl-set select { width: 100%; min-width: 0; box-sizing: border-box; height: 24px; background: #0d1117; color: #e6edf3; border: 1px solid #30363d; border-radius: 4px; padding: 2px 4px; font-size: 11px; outline: none; font-family: inherit; color-scheme: dark; cursor: pointer; }
+.ind-dsl-set select:focus { border-color: #58a6ff; }
+.ind-dsl-set select option { background: #0d1117; color: #e6edf3; }
+.ind-dsl-set input[type="checkbox"] { width: 15px; height: 15px; flex: 0 0 auto; margin: 4px 0 5px 1px; padding: 0; accent-color: #58a6ff; cursor: pointer; }
+/* V440 — fixed-grid table rows: every column sits under its header (the
+   Enhance / Optimize tables sized each flex cell to its content, so
+   numbers crawled under the wrong captions). */
+.ind-dsl-tr.grid { display: grid; gap: 6px; align-items: baseline; min-width: max-content; }
+.ind-dsl-tr.grid > span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ind-dsl-tr.grid > span.r { text-align: right; }
+/* V440 — Invent board parameter-variant mini-table (collapsed card) */
+.ind-dsl-labvars { margin: 4px 0 2px 28px; border-left: 1px solid rgba(255,255,255,.09); padding-left: 8px; }
+.ind-dsl-labvars > summary { cursor: pointer; font: 700 9px/1.6 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: #8b949e; text-transform: uppercase; letter-spacing: .5px; user-select: none; list-style: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ind-dsl-labvars > summary::-webkit-details-marker { display: none; }
+.ind-dsl-labvars > summary::before { content: '\25B8  '; color: #d2a8ff; }
+.ind-dsl-labvars[open] > summary::before { content: '\25BE  '; }
+.ind-dsl-labvars > summary:hover { color: #e6edf3; }
+.ind-dsl-vtab { margin-top: 4px; max-height: 190px; overflow: auto; }
+.ind-dsl-vrow { display: flex; gap: 7px; padding: 2px 2px; font: 10px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; border-bottom: 1px dashed rgba(255,255,255,.06); align-items: baseline; min-width: max-content; }
+.ind-dsl-vrow:last-child { border-bottom: none; }
+.ind-dsl-vrow.h { color: #8b949e; font-weight: 700; position: sticky; top: 0; background: #161b22; z-index: 1; }
+.ind-dsl-vrow .vn { width: 20px; text-align: right; color: #8b949e; flex-shrink: 0; }
+.ind-dsl-vrow .vd { flex: 0 1 auto; min-width: 140px; max-width: 340px; color: #79c0ff; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ind-dsl-vrow.h .vd { color: #8b949e; }
+.ind-dsl-vrow .vf { width: 52px; text-align: right; flex-shrink: 0; }
+.ind-dsl-vrow .vp { width: 62px; text-align: right; flex-shrink: 0; }
+.ind-dsl-vrow .vw { width: 46px; text-align: right; color: #8b949e; flex-shrink: 0; }
+.ind-dsl-vrow .vd2 { width: 46px; text-align: right; color: #f85149; flex-shrink: 0; }
+.ind-dsl-vrow .vt { width: 36px; text-align: right; color: #8b949e; flex-shrink: 0; }
+.ind-dsl-vrow .vb { width: 56px; flex-shrink: 0; text-align: right; }
+.ind-dsl-vrow .pos { color: #3fb950; }
+.ind-dsl-vrow .neg { color: #f85149; }
         .ind-dsl-set .ind-dsl-btn { width: 100%; box-sizing: border-box; height: 24px; padding: 0 6px; text-align: center; }
         @media (max-width: 720px) { .ind-dsl-setrow { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
         /* ── V390: collapsed backtest settings + restored-run banner ──
@@ -142505,6 +142550,10 @@ class StrategyRunner {
       const notionalBefore = pos.size * pos.avgPrice;
       const f = target / effLev;
       pos.size     = (notionalBefore * f) / pos.avgPrice;
+      // V440 — silent rescale: no order, but the size grew at THIS close —
+      // the honest anchor for the «last move» percent at close.
+      pos.lastFillPrice = candle.close;
+      pos.lastFillTime  = candle.time;
       pos.leverage = (pos.size * pos.avgPrice) / pos.cost;
       if (pos.leverage > this.maxPosLev) this.maxPosLev = pos.leverage;
       this.leverage = target;
@@ -142566,6 +142615,10 @@ class StrategyRunner {
       pos.cost    += m;
     }
     pos.entries = (pos.entries || 1) + 1;
+    // V440 — a rebuy top-up is a real fill: the newest tranche anchors the
+    // «last move» percent the close label reports.
+    pos.lastFillPrice = price;
+    pos.lastFillTime  = candle.time;
     pos.leverage = Math.max(1, (pos.size * pos.avgPrice) / pos.cost);
     if (pos.leverage > this.maxPosLev) this.maxPosLev = pos.leverage;
     this.leverage = target;   // standing leverage follows the target
@@ -142665,12 +142718,21 @@ class StrategyRunner {
       this.position.entries    = 1;
       this.position.cost       = amountToSpend;
       this.position.partialFired = {};
+      // V440 — the last MOVE reference: a fresh entry opens the first
+      // move, its fill price anchors the per-move percent result the
+      // chart labels show at close.
+      this.position.lastFillPrice = price;
+      this.position.lastFillTime  = candle.time;
     } else if (this.position.side === 'long') {
       const oldCost = this.position.size * this.position.avgPrice;
       const newCost = sizeToBuy * price;
       this.position.size    += sizeToBuy;
       this.position.avgPrice = (oldCost + newCost) / this.position.size;
       this.position.entries++;
+      // V440 — a scale-in starts a NEW move: the label at close reports
+      // the result of the newest tranche, not the blended position total.
+      this.position.lastFillPrice = price;
+      this.position.lastFillTime  = candle.time;
       this.position.cost   += amountToSpend;
     } else {
       // Cannot buy while a short is open (futures mode: close the
@@ -142815,6 +142877,9 @@ class StrategyRunner {
       this.position.entryTime  = candle.time;
       this.position.entries    = 1;
       this.position.cost       = margin;
+      // V440 — first move of a fresh short (see executeBuyWithAmount).
+      this.position.lastFillPrice = price;
+      this.position.lastFillTime  = candle.time;
       this.position.partialFired = {};
     } else if (this.position.side === 'short') {
       // DCA into the short: units and margin blend like a long add.
@@ -142823,6 +142888,9 @@ class StrategyRunner {
       this.position.size    += units;
       this.position.avgPrice = (oldNotional + newNotional) / this.position.size;
       this.position.entries++;
+      // V440 — a short scale-in starts a new move too.
+      this.position.lastFillPrice = price;
+      this.position.lastFillTime  = candle.time;
       this.position.cost   += margin;
     } else {
       // Long is open — cannot short (should not happen: executeShort
@@ -142911,7 +142979,8 @@ class StrategyRunner {
     const entryVal  = actualSize * this.position.avgPrice;
     // Short pnl: sold at avgPrice, bought back at price.
     const pnl       = entryVal - netCost;
-    const entryRef  = this.position.avgPrice; // captured before reset
+    const entryRef  = this.position.avgPrice;
+    const lastFill  = this.position.lastFillPrice || 0;   // V440 — last-move anchor // captured before reset
 
     const proportionClosed = actualSize / this.position.size;
     const marginReturned   = this.position.cost * proportionClosed;
@@ -142934,6 +143003,8 @@ class StrategyRunner {
       this.position.tslPct   = null;
       this.position.tslPeak  = 0;
       this.position.partialFired = {};
+      this.position.lastFillPrice = 0;
+      this.position.lastFillTime  = 0;
     }
 
     this.signals.push({
@@ -142943,6 +143014,11 @@ class StrategyRunner {
       amount: (buyback / this.options.initialBalance) * 100,
       rule:   ruleName,
       pnl,
+      // V440 — percent result of the LAST move (short direction: positive
+      // when the price FELL from the newest fill).
+      lastPct:
+        lastFill > 0 ? ((lastFill - price) / lastFill) * 100
+        : (entryRef > 0 ? ((entryRef - price) / entryRef) * 100 : 0),
       // Price move of the closed part, SHORT direction: positive when
       // the price fell below the average entry.
       pnlPct:
@@ -143033,6 +143109,7 @@ class StrategyRunner {
     // Capture BEFORE the position reset below zeroes avgPrice on a
     // full close.
     const entryRef   = this.position.avgPrice;
+    const lastFill   = this.position.lastFillPrice || 0;   // V440 — last-move anchor
 
     // Leveraged close: the wallet gets its margin share back plus the
     // leveraged PnL. At leverage 1 marginReturned == costBasis, so this
@@ -143056,6 +143133,8 @@ class StrategyRunner {
       this.position.tslPct   = null;
       this.position.tslPeak  = 0;
       this.position.partialFired = {};
+      this.position.lastFillPrice = 0;
+      this.position.lastFillTime  = 0;
     }
 
     this.signals.push({
@@ -143069,6 +143148,12 @@ class StrategyRunner {
       // Lets the UI show "this sell closed at +0.6%" — pnl-gated exits
       // become verifiable at a glance.
       pnl,
+      // V440 — percent result of the LAST move: from the newest fill
+      // (entry / scale-in / top-up) to this close, long direction. Without
+      // an anchor (legacy records) it falls back to the avg-entry move.
+      lastPct:
+        lastFill > 0 ? ((price - lastFill) / lastFill) * 100
+        : (entryRef > 0 ? ((price - entryRef) / entryRef) * 100 : 0),
       ...(this._lastReason ? { reason: this._lastReason } : {}),
       pnlPct:
         entryRef > 0 ? ((price - entryRef) / entryRef) * 100 : 0,
@@ -143271,7 +143356,8 @@ class StrategyRunner {
     const netRevenue = revenue - fee;
     const costBasis  = actualSize * this.position.avgPrice;
     const pnl        = netRevenue - costBasis;
-    const entryRef   = this.position.avgPrice; // captured before reset
+    const entryRef   = this.position.avgPrice;
+    const lastFill   = this.position.lastFillPrice || 0;   // V440 — last-move anchor // captured before reset
 
     const proportionSold = actualSize / this.position.size;
     const marginReturned = this.position.cost * proportionSold;
@@ -143294,6 +143380,8 @@ class StrategyRunner {
       this.position.tslPct   = null;
       this.position.tslPeak  = 0;
       this.position.partialFired = {};
+      this.position.lastFillPrice = 0;
+      this.position.lastFillTime  = 0;
     }
 
     this.signals.push({
@@ -143303,6 +143391,10 @@ class StrategyRunner {
       amount: (revenue / this.options.initialBalance) * 100,
       rule:   ruleName,
       pnl,
+      // V440 — percent result of the LAST move (see executeSell above).
+      lastPct:
+        lastFill > 0 ? ((price - lastFill) / lastFill) * 100
+        : (entryRef > 0 ? ((price - entryRef) / entryRef) * 100 : 0),
       pnlPct:
         entryRef > 0 ? ((price - entryRef) / entryRef) * 100 : 0,
       ...(this._lastReason ? { reason: this._lastReason } : {}),
@@ -146040,6 +146132,14 @@ class StrategyOptimizer {
       // U25 — stats of the current best so the map's gold ring can be
       // drawn on ANY axis while the search is still running.
       bestStats: this.bestFullResult ? this.bestFullResult.stats : null,
+      // V440 — LIVE TOP TABLE: the current tracker top rides the throttled
+      // progress post, so the Optimize tab can render the improving
+      // parameter sets WHILE the search runs (the table used to appear
+      // only after the last evaluation). Same entry shape as the final
+      // topResults — the UI renderer is shared.
+      topResults: (this.tracker.top && this.tracker.top.length)
+        ? this.tracker.top.map((e) => ({ params: e.params, score: e.score, stats: e.stats }))
+        : null,
     };
     // U25 — drained param-map points ride the throttled progress post
     // (null when nothing new: the field is omitted to keep payloads
@@ -156255,21 +156355,29 @@ class StrategyLab {
     // ---- MAP-ELITES final selection (the plateau pass moves AFTER
     // the full-history rescore, so the PUBLISHED top rows are the ones
     // that get verified) ----
-    if (!this.cancelled) {
-      this.selectFinalBoard();
-    }
+    // V440 — CRASH GUARDS: every post-search stage is now individually
+    // guarded. A throw here used to reject the WHOLE run() promise — the
+    // worker posted invent_error, the shard's fully built leaderboard was
+    // LOST and the user saw «3k evals passed — no strategies found» with
+    // zero explanation. The board can no longer die to its own evidence
+    // passes; a failed stage is skipped with an honest event line.
+    try { if (!this.cancelled) { this.selectFinalBoard(); } }
+    catch (_eFinal) { this.noteEvent('error', `final board selection failed (${_eFinal && _eFinal.message ? _eFinal.message : _eFinal}) — keeping the search ranking`); }
 
     // ---- SEGMENT MATRIX READ-OUT: regime clusters + spreads ----
     // Computed on the search-window fingerprints BEFORE the full-history
     // rescore (the clusters describe the segments the search actually
     // used). Attaches segSpread (clusters profited in) to every entry.
-    if (!this.cancelled && this._segK) {
-      this._segRegimes = this._segClusters();
-      if (this._segRegimes && this._segRegimes.length >= 2) {
-        this.noteEvent('segments',
-          `${this._segK} segments form ${this._segRegimes.length} regimes: ` +
-          this._segRegimes.map((cl) => `${cl.label}×${cl.size}`).join(', '));
+    try {
+      if (!this.cancelled && this._segK) {
+        this._segRegimes = this._segClusters();
+        if (this._segRegimes && this._segRegimes.length >= 2) {
+          this.noteEvent('segments',
+            `${this._segK} segments form ${this._segRegimes.length} regimes: ` +
+            this._segRegimes.map((cl) => `${cl.label}×${cl.size}`).join(', '));
+        }
       }
+    } catch (_eSeg) { this.noteEvent('error', `segment matrix failed (${_eSeg && _eSeg.message ? _eSeg.message : _eSeg}) — skipped`);
     }
 
     // ---- final honesty pass: re-score the board on the FULL history ----
@@ -156280,7 +156388,10 @@ class StrategyLab {
     // search windows are subsets of the same history, so the rescore
     // aligns every entry with a manual re-run. MULTI-COIN: the per-coin
     // full scores are combined with the same weights.
-    if (!this.cancelled) {
+    // V440 — guarded as a whole: a crash here used to reject run() and
+    // lose the entire leaderboard (see the crash-guards note above).
+    _v440Guard: {
+      if (!this.cancelled) {
       for (const entry of this.leaderboard) {
         const ast = labParse(entry.code);
         if (!ast) continue;
@@ -156450,14 +156561,16 @@ class StrategyLab {
       foundLb.sort((a, b) =>
         (b.finalScore ?? b.rank ?? b.fitness) - (a.finalScore ?? a.rank ?? a.fitness));
       this.leaderboard = [...foundLb, ...seedLb];
-    }
+      }
+    }   // end _v440Guard
 
     // ---- PARDO PLATEAU VERIFICATION — on the published order ----
     // The board is now sorted the way the user sees it; the top
     // finalists of THIS order are the ones verified (±1-step param
     // neighbors). A fragile entry keeps its discount through the
     // final score as well.
-    if (!this.cancelled && this.leaderboard.length) this.verifyPlateaus();
+    try { if (!this.cancelled && this.leaderboard.length) this.verifyPlateaus(); }
+    catch (_ePl) { this.noteEvent('error', `plateau check failed (${_ePl && _ePl.message ? _ePl.message : _ePl}) — skipped`); }
 
     this.progress(true);
 
@@ -156468,11 +156581,13 @@ class StrategyLab {
     // resamples the trade sequence, preserving serial dependence:
     // P(total > 0) and the 95% percentile CI of the total. Cheap: three
     // extra backtests (the runners had been discarded in light mode).
-    if (!this.cancelled && this.leaderboard.length) {
-      for (const entry of this.leaderboard.slice(0, 3)) {
-        entry.boot = this._bootstrapEntry(entry.code);
+    try {
+      if (!this.cancelled && this.leaderboard.length) {
+        for (const entry of this.leaderboard.slice(0, 3)) {
+          entry.boot = this._bootstrapEntry(entry.code);
+        }
       }
-    }
+    } catch (_eBt) { this.noteEvent('error', `bootstrap failed (${_eBt && _eBt.message ? _eBt.message : _eBt}) — skipped`); }
 
     // ---- ROLLING WALK-FORWARD STABILITY of the top finalists ----
     // 3 overlapping folds over the full primary history (see
@@ -156480,7 +156595,8 @@ class StrategyLab {
     // rotation; one that bleeds in a fold is riding a single regime.
     // Display-only evidence (the holdout gate + plateau check already
     // shape the ranking) — the board badges read "wf ok" / "wf risk".
-    if (!this.cancelled && this.leaderboard.length) {
+    try {
+      if (!this.cancelled && this.leaderboard.length) {
       const nWf = Math.min(this.options.maxEvals >= 6000 ? 6 : 4, this.leaderboard.length);
       let stable = 0, checked = 0;
       for (const entry of this.leaderboard.slice(0, nWf)) {
@@ -156497,7 +156613,8 @@ class StrategyLab {
         this._wfChecked = checked;
         this.noteEvent('wf', `walk-forward: ${stable}/${checked} finalists earn in every rolling fold`);
       }
-    }
+      }
+    } catch (_eWf) { this.noteEvent('error', `walk-forward failed (${_eWf && _eWf.message ? _eWf.message : _eWf}) — skipped`); }
 
     // ---- DEFLATED EDGE — is the best result better than noise? ----
     // N strategies were tried; even pure noise produces an expected
@@ -156505,6 +156622,7 @@ class StrategyLab {
     // beat THAT to claim an edge (deflated-Sharpe / multiple-testing
     // haircut thinking — Bailey & López de Prado).
     let deflated = null;
+    try {
     if (this._fitN >= 20) {
       const sd = Math.sqrt(Math.max(0, this._fitM2 / (this._fitN - 1)));
       const expectedMax = this._fitMean + sd * Math.sqrt(2 * Math.log(this._fitN));
@@ -156521,15 +156639,19 @@ class StrategyLab {
       };
     }
 
+    } catch (_eDf) { this.noteEvent('error', `deflated-edge report failed (${_eDf && _eDf.message ? _eDf.message : _eDf}) — skipped`); }
+
     // ---- FINAL LAW FIT (U7) — champions kept improving through the
     // run; the last fit before the report keeps the published laws and
     // the compromise-seed counter current.
-    this._fitLaws(true);
+    try { this._fitLaws(true); } catch (_eLw) { this.noteEvent('error', `law fit failed (${_eLw && _eLw.message ? _eLw.message : _eLw}) — skipped`); }
 
     // ---- CATALOG COVERAGE REPORT ----
-    const sigUsed = {}, filUsed = {};
+    let sigUsed = {}, filUsed = {};
+    try {
     for (const [k, v] of this._useSig) sigUsed[k] = v;
     for (const [k, v] of this._useFil) filUsed[k] = v;
+    } catch (_eCv) { this.noteEvent('error', `coverage report failed (${_eCv && _eCv.message ? _eCv.message : _eCv}) — skipped`); }
     const coverage = {
       signals: sigUsed,
       filters: filUsed,
@@ -157891,6 +158013,11 @@ window.__dslMarksV375 = (function () {
                 // V439 — the closed part's realized PnL (quote currency) on
                 // exit marks + the silent-retarget flag for ▲ LEV styling
                 pnl: (isFinite(Number(s.pnl)) ? Number(s.pnl) : null),
+                // V440 — percent of the LAST move (last fill → close,
+                // direction-adjusted; legacy records fall back to the
+                // avg-entry move pnlPct). The label now speaks THIS.
+                pct: (isFinite(Number(s.lastPct)) ? Number(s.lastPct)
+                    : (isFinite(Number(s.pnlPct)) ? Number(s.pnlPct) : null)),
                 silent: s.silent === true,
             });
         }
@@ -158022,12 +158149,23 @@ window.__dslMarksV375 = (function () {
         if (a >= 10) return String(Math.round(a * 10) / 10);
         return String(Math.round(a * 100) / 100);
     }
+    // V440 — signed percent for the PnL labels: +2.4%, -0.35%, +18%.
+    // Percent values are small, so two decimals only under 1, one decimal
+    // under 10, whole above (юзер: «пнл … процентный, самого последнего
+    // мува»).
+    function _pctFmt(a) {
+        const v = Math.abs(Number(a) || 0);
+        if (v >= 10) return String(Math.round(v));
+        if (v >= 1) return String(Math.round(v * 10) / 10);
+        return String(Math.round(v * 100) / 100);
+    }
     // V439 — exit labels with a realized PnL color by result; everything
     // else keeps the configured text color
     function _labelColor(m, cfg) {
-        if (m.pnl != null && cfg.showPnl !== false &&
+        const pc = (m.pct != null) ? m.pct : m.pnl;   // V440 — percent first
+        if (pc != null && cfg.showPnl !== false &&
             (m.side === 'sell' || m.side === 'cover' || m.special)) {
-            return m.pnl >= 0 ? '#37d67a' : '#ff5c5c';
+            return pc >= 0 ? '#37d67a' : '#ff5c5c';
         }
         return cfg.textColor;
     }
@@ -158037,6 +158175,10 @@ window.__dslMarksV375 = (function () {
         // V439 — special exits also speak PnL when the close carries one
         if (m.special === 'liq' || m.special === 'end') {
             const pre = m.special === 'liq' ? '⚠ LIQ' : '⏹ END';
+            // V440 — percent of the last move when the close carries one
+            if (m.pct != null && cfg.showPnl !== false) {
+                return pre + ' ' + (m.pct >= 0 ? '+' : '-') + _pctFmt(m.pct) + '%';
+            }
             if (m.pnl != null && cfg.showPnl !== false) {
                 return pre + ' ' + (m.pnl >= 0 ? '+' : '-') + _pnlFmt(Math.abs(m.pnl));
             }
@@ -158063,6 +158205,16 @@ window.__dslMarksV375 = (function () {
         // которые пишут типа шорт закрыт или лонг, что бесполезно, лучше
         // писать какой пнл последней позиции при закрытии»). The rule
         // still rides its own toggle; showPnl off → the legacy side word.
+        // V440 — the label writes the LAST move's percent (+2.4%), not the
+        // absolute money total: «пнл надо писать самого последнего мува, не
+        // общий. Процентный». With scale-ins (pyramid / retarget adds) the
+        // newest tranche's own result is what a trader reads off the chart.
+        if ((m.side === 'sell' || m.side === 'cover') && m.pct != null && cfg.showPnl !== false) {
+            let t = (m.pct >= 0 ? '+' : '-') + _pctFmt(m.pct) + '%';
+            if (m.rule && cfg.showRule !== false) t += ' ' + String(m.rule).slice(0, 18);
+            return t;
+        }
+        // no percent on the signal (legacy record) → keep the money form
         if ((m.side === 'sell' || m.side === 'cover') && m.pnl != null && cfg.showPnl !== false) {
             let t = (m.pnl >= 0 ? '+' : '-') + _pnlFmt(Math.abs(m.pnl));
             if (m.rule && cfg.showRule !== false) t += ' ' + String(m.rule).slice(0, 18);
@@ -158273,7 +158425,7 @@ window.__dslMarksV375 = (function () {
             '<div class="mp-sec">Label text</div>' +
             '<div class="mp-chk">' +
                 '<label title="Write the side word: BUY / SELL / SHORT / COVER (exits show their realized PnL instead when pnl is on)"><input type="checkbox" data-k="showSide">side</label>' +
-                '<label title="V439 — exits write the closed position&#39;s realized PnL (+312 / -45.2) instead of the SELL/COVER word"><input type="checkbox" data-k="showPnl">pnl</label>' +
+                '<label title="V440 — exits write the LAST move&#39;s percent result (+2.4% — from the newest fill to the close; scale-ins count as a new move) instead of the SELL/COVER word"><input type="checkbox" data-k="showPnl">pnl</label>' +
                 '<label title="Write the rule that fired the signal"><input type="checkbox" data-k="showRule">rule</label>' +
                 '<label title="Write the ×leverage tag on entries and lev dots"><input type="checkbox" data-k="showLev">×lev</label>' +
             '</div>' +
@@ -158653,7 +158805,7 @@ window.__dslMarksV375 = (function () {
             timesN: a && a.times ? a.times.length : 0,
             barMs: a ? a.barMs : 0,
             lastRender: state.lastRender || null,
-            first: a ? a.marks.slice(0, 3).map((m) => ({ side: m.side, rule: m.rule, lev: m.lev, special: m.special, pnl: m.pnl, silent: m.silent, tMs: m.tMs, text: markText(m, state.mode) })) : [],
+            first: a ? a.marks.slice(0, 3).map((m) => ({ side: m.side, rule: m.rule, lev: m.lev, special: m.special, pnl: m.pnl, pct: m.pct, silent: m.silent, tMs: m.tMs, text: markText(m, state.mode) })) : [],
         };
     }
 
@@ -159655,6 +159807,39 @@ window.__dslTabsV376 = (function () {
         }
         const _fmtNum = (v) => (isFinite(v) ? String(Math.round(v * 1e6) / 1e6) : '');
 
+        // ═══ V440: LIVE TOP TABLE + GRID ═══
+        // The optimizer's progress payload now carries the tracker top (see
+        // the engine's reportProgress), so the improving parameter sets are
+        // visible WHILE the search runs — the table used to appear only
+        // after the last evaluation. The same fixed-grid builder serves the
+        // live and the final table (every column under its header).
+        const _optCols = '24px 260px 56px 64px 48px 56px 48px';   // all fixed — rows cannot drift under max-content sizing
+        const _optStyle = 'style="display:grid;grid-template-columns:' + _optCols + ';gap:6px"';
+        function _topTableHTML(top) {
+            let h = '<div class="ind-dsl-table">' +
+                '<div class="ind-dsl-tr grid th" ' + _optStyle + '><span>#</span><span>params</span><span class="r">score</span><span class="r">pnl</span><span class="r">wr</span><span class="r">dd</span><span class="r">trades</span></div>';
+            top.forEach((r, i) => {
+                const s = r.stats || {};
+                h += '<div class="ind-dsl-tr grid" ' + _optStyle + '><span>' + (i + 1) + '</span>' +
+                    '<span class="mono" style="max-width:none">' + escH(Object.keys(r.params || {}).map((k) => k + '=' + r.params[k]).join(' ')) + '</span>' +
+                    '<span class="r">' + fmtN2(r.score) + '</span>' +
+                    '<span class="r ' + ((s.totalPnl || 0) >= 0 ? 'pos' : 'neg') + '">' + fmtN2(s.totalPnl) + '%</span>' +
+                    '<span class="r">' + fmtN2(s.winRate) + '%</span>' +
+                    '<span class="r neg">' + fmtN2(s.maxDrawdown) + '%</span>' +
+                    '<span class="r">' + (s.totalTrades | 0) + '</span></div>';
+            });
+            return h + '</div>';
+        }
+        let _lastLiveTopAt = 0;
+        function _renderLiveTop(top) {
+            const el = q('#dsl-opt-live');
+            if (!el) return;
+            const now = Date.now();
+            if (now - _lastLiveTopAt < 400) return;   // DOM rebuild throttle
+            _lastLiveTopAt = now;
+            el.innerHTML = '<div class="ind-dsl-tblhead">Top ' + top.length + ' parameter sets — live, search still running</div>' + _topTableHTML(top);
+        }
+
         function renderResults(res) {
             const bp = res.bestParams || {};
             const st = res.bestResult && res.bestResult.stats ? res.bestResult.stats : null;
@@ -159694,20 +159879,7 @@ window.__dslTabsV376 = (function () {
             // top table
             const top = res.topResults || [];
             if (top.length) {
-                h += '<div class="ind-dsl-tblhead">Top ' + top.length + ' parameter sets</div>' +
-                    '<div class="ind-dsl-table">' +
-                    '<div class="ind-dsl-tr th"><span>#</span><span>params</span><span>score</span><span>pnl</span><span>wr</span><span>dd</span><span>trades</span></div>';
-                top.forEach((r, i) => {
-                    const s = r.stats || {};
-                    h += '<div class="ind-dsl-tr"><span>' + (i + 1) + '</span>' +
-                        '<span class="mono">' + escH(Object.keys(r.params || {}).map((k) => k + '=' + r.params[k]).join(' ')) + '</span>' +
-                        '<span>' + fmtN2(r.score) + '</span>' +
-                        '<span class="' + ((s.totalPnl || 0) >= 0 ? 'pos' : 'neg') + '">' + fmtN2(s.totalPnl) + '%</span>' +
-                        '<span>' + fmtN2(s.winRate) + '%</span>' +
-                        '<span class="neg">' + fmtN2(s.maxDrawdown) + '%</span>' +
-                        '<span>' + (s.totalTrades | 0) + '</span></div>';
-                });
-                h += '</div>';
+                h += '<div class="ind-dsl-tblhead">Top ' + top.length + ' parameter sets</div>' + _topTableHTML(top);
             }
             // sensitivity
             const sens = res.sensitivity || {};
@@ -159790,12 +159962,17 @@ window.__dslTabsV376 = (function () {
                         (p.current | 0) + ' / ' + (p.total | 0) + ' evals · best ' + fmtN2(p.bestScore);
                     // V405: live «start → best» param trail
                     try { renderTrail(p.bestParams, p.bestScore); } catch (_) {}
+                    // V440 — live top-parameters table while the search runs
+                    if (p.topResults && p.topResults.length) {
+                        try { _renderLiveTop(p.topResults); } catch (_) {}
+                    }
                 },
             });
             q('#dsl-opt-run').style.display = 'none';
             q('#dsl-opt-stop').style.display = '';
             q('#dsl-opt-progwrap').style.display = '';
-            out.innerHTML = '<div class="ind-dsl-hint">Optimizing…</div>';
+            // V440 — the live top table renders here WHILE the search runs
+            out.innerHTML = '<div class="ind-dsl-hint">Optimizing…</div><div id="dsl-opt-live"></div>';
             const t0 = Date.now();
             try {
                 const res = await job.optimize();
@@ -160576,7 +160753,7 @@ window.__dslTabsV376 = (function () {
                 field('Max complexity', num('dsl-lab-maxcpx', cfg.maxCpx, 0, 99, 1), 'V428/V436 — hard cap on strategy complexity in DEGREES OF FREEDOM: rule lines + && / || / clamp + tunable numbers + n_of vote members (a k-of-m consensus). Invented strategies above the cap are discarded. 0 = unlimited') +
                 field('Max DD %', num('dsl-lab-maxdd', cfg.maxDD, 0, 100, 1), 'V435 — hard cap on the maximum drawdown a candidate may show, in percent (the same DD the board cards and the editor stats display). Candidates whose train/test windows exceed the cap are discarded before their test backtest is paid; board rows whose full-history DD still exceeds it are dropped at the final rescore. 0 = unlimited') +
                 field('PnL shape', sel('dsl-lab-smooth', [['0', 'Off'], ['1', 'Mild'], ['2', 'Normal'], ['3', 'Strong']], String(cfg.smooth === undefined ? 2 : cfg.smooth)), 'V436 — prefer strategies whose equity rides close to a straight/exponential line with no deep troughs: log-equity R² + slope steadiness (K-ratio) + thirds consistency + an extra deep-DD charge. Strong = search aggressively for smooth compounding curves; Off = classic PnL ranking') +
-                field('Seed', '<input type="text" id="dsl-lab-seed" value="' + escH(cfg.seed) + '" placeholder="random" />', 'reproducible runs: any number or word') +
+                field('Seed', '<input type="text" id="dsl-lab-seed" style="width:86px" value="' + escH(cfg.seed) + '" placeholder="random" /><button class="ind-dsl-btn tiny" id="dsl-lab-dice" type="button" title="Clear the fixed seed — every Start then explores fresh random territory (a fixed seed + the same data reproduces the SAME search, whose finds are already cached and never re-publish)">🎲</button>', 'reproducible runs: any number or word. Empty (🎲) = a fresh random search every Start. A fixed seed + the same data + the same settings re-tests the SAME strategies — already-cached results never re-publish board rows') +
                 field('Use fns', '<input type="text" id="dsl-lab-fns" value="' + escH(cfg.onlyFns) + '" placeholder="e.g. rsi, bb" />', 'restrict the indicator pool (comma separated)') +
                 '<label class="ind-dsl-chip' + (cfg.exploreSeed ? ' on' : '') + '" title="Explore around the CURRENT editor draft instead of random starts"><input type="checkbox" id="dsl-lab-explore"' + (cfg.exploreSeed ? ' checked' : '') + ' /><span>Seed: editor</span></label>' +
                 '<label class="ind-dsl-chip' + (cfg.flip ? ' on' : '') + '" title="Every strategy flips its position on the exit signal (stop-and-reverse) instead of going flat"><input type="checkbox" id="dsl-lab-flip"' + (cfg.flip ? ' checked' : '') + ' /><span>Flip</span></label>' +
@@ -160606,6 +160783,50 @@ window.__dslTabsV376 = (function () {
         // to the live run; a second parallel run is impossible while one is
         // in flight.
         let lastBoard = [];
+        // V440 — flat list of the entries ACTUALLY displayed on the board,
+        // in display order (group heads + variant mini-table rows + plain
+        // rows). Board buttons carry an index into THIS array, so clicks
+        // survive the parameter-variant grouping (the old handler indexed
+        // lastBoard directly and would have pointed at the wrong rows).
+        let _dispRows = [];
+        // V440 — WHY did a run end with zero strategies? The engine result
+        // carries the honest counters; a bare «0 strategies» used to leave
+        // the user guessing (reported: «3к прошло — стратегии не найдены»).
+        function _labDiagHTML(results, threads, found) {
+            if (found > 0) return '';
+            const agg = { evals: 0, screened: 0, cacheHits: 0, cacheSkipped: 0, dups: 0, rejects: 0, holdout: 0, backtests: 0, eff: 0, budget: 0 };
+            let failed = 0, total = 0;
+            for (const r of (results || [])) {
+                total++;
+                if (!r) { failed++; continue; }
+                agg.evals += r.evals | 0; agg.screened += r.screened | 0;
+                agg.cacheHits += r.cacheHits | 0; agg.cacheSkipped += r.cacheSkipped | 0;
+                agg.dups += r.dups | 0; agg.rejects += r.rejects | 0;
+                agg.holdout += r.holdoutRejects | 0; agg.backtests += r.backtests | 0;
+                agg.eff += Math.round(r.effEvals ?? (r.evals || 0));
+                agg.budget += r.budget || 0;
+            }
+            const why = [];
+            if (agg.evals === 0 && agg.screened > 0)
+                why.push('all candidates died at the cheap screen stage — nothing reached a full backtest (check Min trades / Max DD / Max complexity / Use fns)');
+            else if (agg.evals === 0 && agg.cacheHits > 0)
+                why.push('every evaluated strategy was an already-known result — the cache of EARLIER runs on the same data + settings; change the Seed (🎲) or turn off «Warm start»');
+            else if (agg.evals === 0 && agg.rejects > 0)
+                why.push(agg.rejects + ' generated candidates failed to parse');
+            if (agg.holdout > 0)
+                why.push(agg.holdout + ' rejected by the holdout gate (fresh-data collapse)');
+            if (agg.cacheSkipped > 0)
+                why.push(agg.cacheSkipped + ' full evals were cache hits of earlier runs on the same data — they never publish board rows by design');
+            if (agg.dups > 0)
+                why.push(agg.dups + ' duplicate genomes skipped');
+            if (failed > 0)
+                why.push(failed + ' of ' + Math.max(total, threads || total) + ' worker shards failed (see the browser console)');
+            if (!why.length && agg.evals > 0)
+                why.push('all ' + agg.evals + ' evaluated strategies made 0 trades or scored under the board floor on this data — relax Min trades / widen the budget');
+            if (!why.length) why.push('no candidate passed the gates');
+            return '<div class="ind-dsl-errbox warn" style="margin-top:6px"><b>Why nothing was found:</b> ' + why.map(escH).join(' · ') + '</div>';
+        }
+        try { window.__dslLabDiagV440 = _labDiagHTML; } catch (_) {}   // V440 test hook
         const RT = (window.__dslLabRunV391 = window.__dslLabRunV391 || {
             status: 'idle',        // idle | running | done
             epoch: 0,              // V438 — bumped on EVERY start; worker messages carry it, stale ones are dropped
@@ -160741,6 +160962,16 @@ window.__dslTabsV376 = (function () {
         _wireCfgAutosave(page, saveCfg);   // V392: invent settings persist offline on any change
         // the two chips are labels>input — the generic wiring above already
         // covers them via the checkbox 'change' event; nothing extra needed.
+        // V440 — 🎲 clears the fixed seed: a rerun with a fixed seed + the
+        // same data re-tests the same strategies (cache hits, never
+        // re-published) and reads to the user as «инвент перестал работать».
+        try {
+            q('#dsl-lab-dice').onclick = () => {
+                const el = q('#dsl-lab-seed');
+                if (el) { el.value = ''; el.dispatchEvent(new Event('change', { bubbles: true })); }
+                toast('seed cleared — every Start now explores fresh random territory');
+            };
+        } catch (_) {}
 
         function seedToInt(s) {
             if (!s) return (Date.now() & 0xffffffff) >>> 0;
@@ -160859,12 +161090,47 @@ window.__dslTabsV376 = (function () {
             let h = '<div class="ind-dsl-tblhead">' + (live ? 'Live board' : 'Leaderboard') + ' — ' + rows.length + ' strategies found' +
                 (RT.symbol ? ' · ' + escH(RT.symbol) + ' ' + escH(String(RT.tf || '')) : '') +
                 (live ? ' (search still running)' : '') + '</div>';
-            rows.slice(0, 24).forEach((e, i) => {
+            // ═══ V440: PARAMETER-VARIANT GROUPING ═══
+            // «когда улучшаются только параметры, а остальной код тот же, нет
+            // смысла забивать ими всю выдачу — можно сделать свёрнутую общую
+            // карточку, где внутри отдельная мини-табличка с топом значений».
+            // Candidates whose code is identical except for NUMBERS (windows,
+            // thresholds, sizes — the same skeleton) collapse into one card:
+            // the best variant renders as the normal card, a «+N var» badge
+            // counts the twins, and a collapsed <details> holds a mini-table
+            // of the top variants (desc = what changed, fitness, PnL, WR, DD,
+            // trades) each with its own Show button.
+            const _skelOf = (code) => String(code || '').replace(/\b\d+(?:\.\d+)?\b/g, '#');
+            const _disp = rows.slice(0, 24);
+            const groups = [];
+            const _gByKey = new Map();
+            for (const e of _disp) {
+                const k = _skelOf(e.code);
+                let g = _gByKey.get(k);
+                if (!g) { g = { skel: k, head: e, rest: [] }; _gByKey.set(k, g); groups.push(g); }
+                else g.rest.push(e);
+            }
+            _dispRows = [];   // rebuilt below — the click delegation reads it
+            const _openVars = new Set();
+            try {
+                out.querySelectorAll('details.ind-dsl-labvars[open]').forEach((d) => {
+                    const gk = d.getAttribute('data-gk') || '';
+                    if (gk) _openVars.add(gk);
+                });
+            } catch (_) {}
+            const _gKey = (skel) => {
+                let h = 5381;
+                for (let i = 0; i < skel.length; i++) { h = ((h * 33) ^ skel.charCodeAt(i)) >>> 0; }
+                return 'g' + h.toString(36);
+            };
+            const _statOf = (e) => e.full || e.stats || null;
+            groups.forEach((g, gi) => {
+                const e = g.head;
                 // V431 — FULL-PERIOD stats first: the live sweep attaches
                 // e.full (whole loaded history, no train/test split) within
                 // seconds; before that the row shows the search-window
                 // numbers, honestly marked with «≈» and a tooltip.
-                const st = e.full || e.stats || null;
+                const st = _statOf(e);
                 const stScope = (e.full || e.rescored) ? 'full' : 'search';
                 const ck = _codeKey(e.code);
                 // V436 — shape / robustness evidence (prefers the
@@ -160873,15 +161139,13 @@ window.__dslTabsV376 = (function () {
                 const smV436 = e.smooth || (e.full && e.full.smooth) || null;
                 const yrV436 = e.years || (e.full && e.full.years) || null;
                 const dsrV436 = (e.dsr != null) ? e.dsr : ((e.full && e.full.psr != null) ? e.full.psr : null);
+                const di = _dispRows.length;
+                _dispRows.push(e);
                 // V393: TWO-ROW card — line 1 = rank · fitness · strategy name
                 // (full row width now), line 2 = stat pills + action buttons.
-                // The old ONE-row layout had un-shrinkable pills that pushed
-                // «→ Editor» beyond the card's right edge on narrow widths
-                // (overflow:hidden clipped it silently). Now buttons are
-                // flex-shrink:0 and always reachable; pills compress first.
                 h += '<div class="ind-dsl-labrow">' +
                     '<div class="ind-dsl-labrow-head">' +
-                        '<span class="ind-dsl-lab-rank">' + (i + 1) + '</span>' +
+                        '<span class="ind-dsl-lab-rank">' + (gi + 1) + '</span>' +
                         '<span class="ind-dsl-lab-fit">' + (isFinite(e.fitness) ? fmtN2(e.fitness) : '—') + '</span>' +
                         '<span class="ind-dsl-lab-desc" title="' + escH(e.desc || 'strategy') + '">' + escH(e.desc || 'strategy') + '</span>' +
                     '</div>' +
@@ -160891,20 +161155,47 @@ window.__dslTabsV376 = (function () {
                         (dsrV436 != null ? '<span class="ind-dsl-pill" title="V436 — Deflated Sharpe (Bailey &amp; López de Prado 2014): the probability this strategy\'s full-period Sharpe is a real edge, corrected for return skew/kurtosis AND the number of candidates this run tested (multiple-testing haircut). ≥0.95 strong · 0.5–0.95 probable · &lt;0.5 likely luck">DSR ' + Math.round(dsrV436 * 100) + '%</span>' : '') +
                         (smV436 ? '<span class="ind-dsl-pill" title="V436 — equity shape: R² of the log-equity regression (1.0 = a perfect straight/exponential ride) · slope t-stat = steadiness (K-ratio)">R² ' + smV436.r2.toFixed(2) + '</span>' : '') +
                         (yrV436 && yrV436.length >= 3 ? '<span class="ind-dsl-pill" title="V436 — profitable calendar years / all years of the full period">Y+ ' + yrV436.filter((y) => (y.pnl || 0) > 0).length + '/' + yrV436.length + '</span>' : '') +
+                        (g.rest.length ? '<span class="ind-dsl-pill" style="color:#d2a8ff" title="V440 — ' + g.rest.length + ' more candidates share this code skeleton and differ ONLY in parameter numbers — collapsed into the «parameter variants» list below the card">+' + g.rest.length + ' var</span>' : '') +
                         '<span class="ind-dsl-lab-btns">' +
-                            '<button class="ind-dsl-btn tiny primary" data-load="' + i + '" title="Apply: transfer this code into the MAIN Strategy Lab editor, switch to it and run it — the search keeps running">→ Editor</button>' +
-                            '<button class="ind-dsl-btn tiny" data-show="' + i + '" title="Run on the CURRENT chart data and draw the marks right now — the editor is untouched">Show</button>' +
-                            '<button class="ind-dsl-btn tiny" data-copy="' + i + '">Copy</button>' +
+                            '<button class="ind-dsl-btn tiny primary" data-load="' + di + '" title="Apply: transfer this code into the MAIN Strategy Lab editor, switch to it and run it — the search keeps running">→ Editor</button>' +
+                            '<button class="ind-dsl-btn tiny" data-show="' + di + '" title="Run on the CURRENT chart data and draw the marks right now — the editor is untouched">Show</button>' +
+                            '<button class="ind-dsl-btn tiny" data-copy="' + di + '">Copy</button>' +
                         '</span>' +
                     '</div>' +
-                    '<details class="ind-dsl-labcode" data-ck="' + ck + '"' + (openSet.has(ck) ? ' open' : '') + '><summary>code + genome</summary><pre>' + escH(e.code) + '</pre></details>' +
-                '</div>';
+                    '<details class="ind-dsl-labcode" data-ck="' + ck + '"' + (openSet.has(ck) ? ' open' : '') + '><summary>code + genome</summary><pre>' + escH(e.code) + '</pre></details>';
+                if (g.rest.length) {
+                    const gk = _gKey(g.skel);
+                    h += '<details class="ind-dsl-labvars" data-gk="' + gk + '"' + (_openVars.has(gk) ? ' open' : '') + '>' +
+                        '<summary>parameter variants (' + g.rest.length + ') — same strategy, different numbers</summary>' +
+                        '<div class="ind-dsl-vtab">' +
+                        '<div class="ind-dsl-vrow h"><span class="vn">#</span><span class="vd">what changed</span><span class="vf">fitness</span><span class="vp">PnL</span><span class="vw">WR</span><span class="vd2">DD</span><span class="vt">tr</span><span class="vb"></span></div>';
+                    g.rest.slice(0, 10).forEach((v, vi) => {
+                        const vst = _statOf(v);
+                        const vdi = _dispRows.length;
+                        _dispRows.push(v);
+                        h += '<div class="ind-dsl-vrow"><span class="vn">' + (vi + 1) + '</span>' +
+                            '<span class="vd" title="' + escH(v.desc || 'variant') + '">' + escH(v.desc || 'variant') + '</span>' +
+                            '<span class="vf">' + (isFinite(v.fitness) ? fmtN2(v.fitness) : '—') + '</span>' +
+                            '<span class="vp ' + ((vst && (vst.totalPnl || 0) >= 0) ? 'pos' : 'neg') + '">' + (vst ? fmtN2(vst.totalPnl || 0) + '%' : '—') + '</span>' +
+                            '<span class="vw">' + (vst ? fmtN2(vst.winRate || 0) + '%' : '—') + '</span>' +
+                            '<span class="vd2">' + (vst ? fmtN2(vst.maxDrawdown || 0) + '%' : '—') + '</span>' +
+                            '<span class="vt">' + (vst ? (vst.totalTrades | 0) : '—') + '</span>' +
+                            '<span class="vb"><button class="ind-dsl-btn tiny" data-show="' + vdi + '" title="Run this variant on the current chart data">Show</button></span>' +
+                            '</div>';
+                    });
+                    if (g.rest.length > 10) h += '<div class="ind-dsl-vrow"><span class="vd" style="color:#8b949e">…and ' + (g.rest.length - 10) + ' more variants (shown: top ' + 10 + ' by rank)</span></div>';
+                    h += '</div></details>';
+                }
+                h += '</div>';
             });
             out.innerHTML = h;
-            // restore open code views + scroll
+            // restore open code views + parameter-variant lists + scroll
             try {
                 out.querySelectorAll('details.ind-dsl-labcode').forEach((d) => {
                     if (openSet.has(d.getAttribute('data-ck') || '')) d.open = true;
+                });
+                out.querySelectorAll('details.ind-dsl-labvars').forEach((d) => {
+                    if (_openVars.has(d.getAttribute('data-gk') || '')) d.open = true;
                 });
                 if (scrollEl) scrollEl.scrollTop = scTop;
                 out.scrollTop = outTop;
@@ -161209,9 +161500,12 @@ window.__dslTabsV376 = (function () {
                 const found = lb.filter((e) => e && e.code && !e.seedRow && !e.reference).length;
                 RT.status = 'done'; RT.endedAt = Date.now();
                 // V403 — cumulative evals in the finish line too
+                // V440 — a zero-find run now explains itself (cache hits /
+                // holdout rejects / screen deaths / failed stages)
                 _setStatus('<div class="ind-dsl-status" data-rt-status="1">Lab finished in ' + ((Date.now() - RT.t0) / 1000).toFixed(1) + 's · ' +
                     (doneBefore + (res.evals || 0)) + ' evals (' + (doneBefore + (res.effEvals != null ? res.effEvals : (res.evals || 0))) + ' effective) · ' + found + ' strategies' +
-                    (res.stoppedEarly ? ' · stopped early' : '') + '</div>');
+                    (res.stoppedEarly ? ' · stopped early' : '') + '</div>' +
+                    _labDiagHTML([res], 1, found));
                 RT.notify();
             } catch (e) {
                 if (RT.jobSingle !== jobLocal) return;
@@ -161554,9 +161848,11 @@ window.__dslTabsV376 = (function () {
             RT.status = 'done'; RT.endedAt = Date.now();
             _labSetButtons(false);
             // V391: status line lives in RT — it survives modal close/open
+            // V440 — a zero-find run now explains itself
             _setStatus('<div class="ind-dsl-status" data-rt-status="1">Lab finished in ' + ((Date.now() - t0) / 1000).toFixed(1) + 's · ' +
                 (_offE + evals) + ' evals (' + (_offE + effEvals) + ' effective) · ' + found + ' strategies · ' + threads + ' threads' +
-                (wasStop ? ' · stopped early' : '') + '</div>');
+                (wasStop ? ' · stopped early' : '') + '</div>' +
+                _labDiagHTML(job.results, threads, found));
             RT.notify();
         }
         // V403 — RT-anchored Stop (see _labFinalize): resolves the LIVE job from
@@ -161664,7 +161960,10 @@ window.__dslTabsV376 = (function () {
             if (!btn) return;
             const idx = Number(btn.dataset.load !== undefined ? btn.dataset.load
                 : (btn.dataset.copy !== undefined ? btn.dataset.copy : btn.dataset.show));
-            const rows = lastBoard.filter((e) => e && e.code && !e.seedRow && !e.reference);
+            // V440 — buttons index the DISPLAY rows (group heads + variant
+            // mini-table rows), not the raw board — the variant grouping
+            // reorders what the user sees.
+            const rows = _dispRows;
             const entry = rows[idx];
             if (!entry) return;
             if (btn.dataset.load !== undefined) {
@@ -162163,23 +162462,28 @@ window.__dslTabsV376 = (function () {
             const rows = results.filter((r) => r.v && !r.v.dead);
             const dead = results.length - rows.length;
             rows.sort((a, b) => (b.v.pnl - b.v.dd * 0.5) - (a.v.pnl - a.v.dd * 0.5));
+            // V440 — FIXED GRID: every column sits under its header. The old
+            // bare flex rows sized every cell to its content, so numbers
+            // crawled under the wrong captions («колонки сбиты»).
+            const _enhCols = '24px 260px 92px 62px 64px 54px 62px 50px 46px 46px 78px';   // all fixed — rows cannot drift under max-content sizing
+            const _gStyle = 'style="display:grid;grid-template-columns:' + _enhCols + ';gap:6px"';
             h += '<div class="ind-dsl-tblhead">Variants (' + rows.length + (dead ? ' · ' + dead + ' dead: no trades / parse / range' : '') + ') — sorted by PnL − 0.5·DD</div>' +
                 '<div class="ind-dsl-table">' +
-                '<div class="ind-dsl-tr th"><span>#</span><span>mutation</span><span>verdict</span><span>ΔPnL</span><span>PnL</span><span>DD</span><span>ΔDD</span><span>WR</span><span>trades</span><span>PF</span><span></span></div>';
+                '<div class="ind-dsl-tr grid th" ' + _gStyle + '><span>#</span><span>mutation</span><span>verdict</span><span class="r">ΔPnL</span><span class="r">PnL</span><span class="r">DD</span><span class="r">ΔDD</span><span class="r">WR</span><span class="r">trades</span><span class="r">PF</span><span></span></div>';
             rows.forEach((r, i) => {
                 const dp = r.v.pnl - base.pnl, ddd = r.v.dd - base.dd;
                 const dpCls = dp > 0 ? 'pos' : (dp < 0 ? 'neg' : '');
                 const ddCls = ddd < 0 ? 'pos' : (ddd > 0 ? 'neg' : '');
-                h += '<div class="ind-dsl-tr"><span>' + (i + 1) + '</span>' +
-                    '<span class="mono">' + escH(r.label) + '</span>' +
+                h += '<div class="ind-dsl-tr grid" ' + _gStyle + '><span>' + (i + 1) + '</span>' +
+                    '<span class="mono" style="max-width:none">' + escH(r.label) + '</span>' +
                     '<span>' + verdictOf(r.v, base) + '</span>' +
-                    '<span class="' + dpCls + '">' + (dp >= 0 ? '+' : '') + fmtN2(dp) + '%</span>' +
-                    '<span class="' + ((r.v.pnl || 0) >= 0 ? 'pos' : 'neg') + '">' + fmtN2(r.v.pnl || 0) + '%</span>' +
-                    '<span class="neg">' + fmtN2(r.v.dd || 0) + '%</span>' +
-                    '<span class="' + ddCls + '">' + (ddd >= 0 ? '+' : '') + fmtN2(ddd) + '%</span>' +
-                    '<span>' + fmtN2(r.v.wr || 0) + '%</span>' +
-                    '<span>' + (r.v.trades | 0) + '</span>' +
-                    '<span>' + (r.v.pf != null ? fmtN2(r.v.pf) : '—') + '</span>' +
+                    '<span class="r ' + dpCls + '">' + (dp >= 0 ? '+' : '') + fmtN2(dp) + '%</span>' +
+                    '<span class="r ' + ((r.v.pnl || 0) >= 0 ? 'pos' : 'neg') + '">' + fmtN2(r.v.pnl || 0) + '%</span>' +
+                    '<span class="r neg">' + fmtN2(r.v.dd || 0) + '%</span>' +
+                    '<span class="r ' + ddCls + '">' + (ddd >= 0 ? '+' : '') + fmtN2(ddd) + '%</span>' +
+                    '<span class="r">' + fmtN2(r.v.wr || 0) + '%</span>' +
+                    '<span class="r">' + (r.v.trades | 0) + '</span>' +
+                    '<span class="r">' + (r.v.pf != null ? fmtN2(r.v.pf) : '—') + '</span>' +
                     '<span><button class="ind-dsl-btn tiny" data-enh-apply="' + escH(String(r.key)) + '">✓ Apply</button></span></div>';
             });
             h += '</div>';
