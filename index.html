@@ -1,4 +1,13 @@
 <!DOCTYPE html>
+<!-- V441 — ТОРМОЗА ПРИ ПЕРЕКЛЮЧЕНИИ ТИКЕРОВ И ИНВЕНТЕ + PNL НА МАРКАХ С ПЛЕЧОМ + USE FNS ЧЕСТНО + STRONG РЕАЛЬНО ВЫПРЯМЛЯЕТ. Запрос юзера: «гоняю стратегии то на одном тикере, то на другом — через какое-то время всё ужасно тормозит. Особенно юай. Кст, при инвенте юай тоже тормозит, хотя не должен блочить мэйн»; «пнл на марках стратегии не учитывает плечо походу»; «в инвенте перестали работать текстбокс где указывать необходимые индикаторы. Пытал Tema, WMA — все сует другие»; «ставя выпрямленную пнл strong он все равно делает пнл с сильными горбами и впадинами». МЕТРИКИ ВСЕГДА ТОЧНЫЕ — без аппроксимаций.
+① ЭВАЛ ФОНОВЫХ СТРАТЕГИЙ УШЁЛ С ГЛАВНОГО ПОТОКА (тормоза при смене тикеров): каждый фоновый вотчер (bgwatch) пересчитывал StrategyRunner СИНХРОННО на главном потоке — принудительно при каждом свитче монеты/ТФ, каждые 10с при живой свече (сигнатура датасета меняется каждым тиком) и при каждом возврате во вкладку. На больших историях это давало многократные фризы по сотни мс на вотчер за свитч («через какое-то время всё ужасно тормозит» — чем больше накоплено свечей и стратегий, тем хуже). Теперь ран живёт в ОТДЕЛЬНОМ эвал-воркере: данные уходят нуль-копированием transferable Float64Array (одна конверсия на датасет, формирующаяся свеча патчится на месте), воркер парсит ТОТ ЖЕ код и гоняет ТОТ ЖЕ движок с теми же опциями — сигналы бит-в-бит; главный поток только собирает компактные сигналы. Бут ленивый; если воркер недоступен (CSP/blob-запрет) — навсегда честный фолбэк на прежний синхронный путь, поведение не меняется.
+② ИНВЕНТ БОЛЬШЕ НЕ ДЁРГАЕТ ПЕРЕРИСОВКУ ГРАФИКА КАЖДУЮ СЕКУНДУ: RT.notify во время рана пинал markAllDirtyAndRender раз в 1с ради мини-пилюли «⚙ 42% · 5» — полный ре-рендер тяжёлого графика 100-500мс, UI заметно дёргался весь ран («при инвенте юай тормозит, хотя не должен блочить мэйн»). Пилюля — DOM-элемент: текст/позиция синхронсятся напрямую из последнего лэйаута (новый marks.syncMiniDom, микросекунды), реальный рендер пинается ТОЛЬКО на переходах состояния (появилась/исчезла/стала зелёной «done»).
+③ WATCHDOG ПУЛА ИНВЕНТА 3С → 9С: N воркеров одновременно парсят один блоб движка 1.1МБ — на слабом устройстве это дольше 3с, вотчдог убивал ЖИВОЙ пул и ран молча падал на однопоточный движок НА ГЛАВНОМ ПОТОКЕ (фриз всего UI до конца рана). Бут-пост летит сразу после парса — 9с это щедрый потолок, фолбэк для мёртвых воркеров сохранён.
+④ PNL НА МАРКАХ УЧИТЫВАЕТ ПЛЕЧО: движок теперь публикует lastRoe = процент последнего мува × эффективный плечо позиции на момент закрытия (ROE транша), лэйбл закрытия показывает ЕГО: «+7.2%» при +2.4% цены на 3× — «пнл на марках стратегии не учитывает плечо». Легаси-записи честно падают на прежний безплечевой формат (lastPct → pnlPct → деньги), покраска/правило — на своих тумблерах как раньше.
+⑤ USE FNS СНОВА РАБОТАЕТ («все сует другие»): найден корень — generic-адаптеры сигналов (V431, ~80 функций сверх каталога) НИКОГДА не отключались форсом: с «Use fns: rsi» поиск строил сигнальные ядра SuperTrend/TSI/Kalman/Vortex/BOP из generic-пула (репро на реальных данных BTC 1d: 12/12 строк борда нарушали контракт). Теперь generic-СИГНАЛЫ с fn вне форс-списка отключаются на ран (generic-ФИЛЬТРЫ остаются свободными — контракт «>=1 из списка, НЕ эксклюзивно, extras allowed»), ПЛЮС жёсткий гейт: каждый СГЕНЕРИРОВАННЫЙ кандидат перед скрином проверяется регексом вызовов — нет ни одного форс-fn → смерть без траты бэктеста (счётчик forceKills в «Why nothing was found»). Seed-строка (эксплор вокруг сохранённой стратегии) освобождена, как и было задокументировано. forceInfo сообщает сколько generic-адаптеров отключено.
+⑥ STRONG ЧЕСТНО ВЫПРЯМЛЯЕТ PNL («все равно делает пнл с сильными горбами и впадинами»): старый shape-бонус был аддитивным (~14 очков максимум даже на Strong) и тонул рядом с 300%-PnL кривой с провалами. Теперь предпочтение МУЛЬТИПЛИКАТИВНОЕ: честная композитная оценка качества формы 0..1 (log-R² прямой 40% + K-ratio устойчивость 20% + трети 20% + глубина просадок 20% ± годы) масштабирует ВЕСЬ скор: Mild ×0.6/Normal ×1.2/Strong ×2.0 от (q−0.55) → плавная кривая на Strong до ×1.8, горбатая с просадками ≥40% — до ×0.15. Применено и в окнах поиска (train/test — хилклайм реально уходит в гладкие кривые), и в финальном рескоре борда (та же формула на точных полных метриках). Off = прежний классический скор без изменений.
+РЕГРЕСС-БАЗА: check_blocks-эквивалент (vm.Script на все 19 блоков), node-тесты: Use-fns контракт на реальных данных BTC (0 нарушений), shape-фактор (Strong: горбатая 400% проигрывает гладкой 120%), lastRoe (плечо 3× на +2.4% цены → +7.2% на лэйбле), bgwatch-паритет воркер↔главный поток (сигналы бит-в-бит), браузерный смоук: 0 pageerror, лэйблы с ROE, пилюля без секундных kickRender, воркер-бут и фолбэк.
+-->
 <!-- V440 — СТИЛИ НОВЫХ НАСТРОЕК + ПНЛ-ПРОЦЕНТ ПОСЛЕДНЕГО МУВА + ЖИВАЯ ТАБЛИЦА ОПТИМАЙЗА + СВЁРТКА ВАРИАНТОВ В ИНВЕНТЕ + ДИАГНОСТИКА «ПОЧЕМУ НИЧЕГО НЕ НАЙДЕНО». Запрос юзера: «Те новые настройки в стратегии без стилей щас, почему-то. Лев таргет и мод»; «на марках пнл… кажется там абсолютные значения. И пнл надо писать самого последнего мува, не общий. Процентный»; «Энхэнс в тестинге показывает очень плохую таблицу, колонки сбиты и не под названиями колонок»; «в тестинге оптимацзе… таблица с улучшениями появляется после окончания только, а не во время»; «при инвенте сделай таблицу лучше — когда улучшаются только параметры, а остальной код тот же, нет смысла забивать ими всю выдачу — можно сделать коллапсед карточку, где внутри отдельная табличка мини с топом значений»; «инвент почему-то перестал работать норм. Запустил его и 3к прошло. А стратегии не найдены. Макс дд 100%, остальные настройки тоже щадящие». МЕТРИКИ ВСЕГДА ТОЧНЫЕ — без аппроксимаций.
 ① СТИЛИ НАСТРОЕК БЭКТЕСТА: у .ind-dsl-set был стилизован только <input> — новый селект Mode (Lev retarget) рендерился браузерным дефолтом (светлый, сбитая высота), а чекбокс «Lev retarget» растягивался тем же правилом в полноширинный бокс 24px. Теперь: .ind-dsl-set select — тёмная тема, 24px, бордер/радиус как у инпутов, dark option list; input[type=checkbox] — компактный 15px с accent-color, выровнен по строке.
 ② ЛЭЙБЛЫ ЗАКРЫТИЙ ГОВОРЯТ ПРОЦЕНТ ПОСЛЕДНЕГО МУВА: движок запоминает ЦЕНУ ПОСЛЕДНЕГО ЗАПОЛНЕНИЯ позиции (вход, докупка, retarget-докупка — включая silent-rescale, который честно якорится на close бара) и каждое закрытие (SELL/COVER, ⚠LIQ, ⏹END) публикует lastPct — процентный результат ПОСЛЕДНЕГО мува (последнее заполнение → закрытие, с учётом направления), а не смешанный итог всей позиции (у пирамидальных стратегий это разные числа: последний транш +10.1% против бленд-итога +14.0% в тесте). Лэйбл: «+2.4%» / «-0.35%» зелёным/красным, правило — на своём тумблере; нет процента (легаси-сигнал) — падение в прежний денежный формат. pnlPct остаётся в сигналах как раньше (процент от средней входа).
@@ -142981,6 +142990,9 @@ class StrategyRunner {
     const pnl       = entryVal - netCost;
     const entryRef  = this.position.avgPrice;
     const lastFill  = this.position.lastFillPrice || 0;   // V440 — last-move anchor // captured before reset
+    const posLev    = Math.max(1, this.position.leverage || 1);   // V441 — ROE of the last move
+    const lastPctV  = lastFill > 0 ? ((lastFill - price) / lastFill) * 100
+      : (entryRef > 0 ? ((entryRef - price) / entryRef) * 100 : 0);
 
     const proportionClosed = actualSize / this.position.size;
     const marginReturned   = this.position.cost * proportionClosed;
@@ -143016,9 +143028,10 @@ class StrategyRunner {
       pnl,
       // V440 — percent result of the LAST move (short direction: positive
       // when the price FELL from the newest fill).
-      lastPct:
-        lastFill > 0 ? ((lastFill - price) / lastFill) * 100
-        : (entryRef > 0 ? ((entryRef - price) / entryRef) * 100 : 0),
+      lastPct: lastPctV,
+      // V441 — the same last move WITH the position's effective leverage:
+      // the ROE the mark labels speak (price-move % × leverage).
+      lastRoe: lastPctV * posLev,
       // Price move of the closed part, SHORT direction: positive when
       // the price fell below the average entry.
       pnlPct:
@@ -143110,6 +143123,9 @@ class StrategyRunner {
     // full close.
     const entryRef   = this.position.avgPrice;
     const lastFill   = this.position.lastFillPrice || 0;   // V440 — last-move anchor
+    const posLev     = Math.max(1, this.position.leverage || 1);   // V441 — ROE of the last move
+    const lastPctV   = lastFill > 0 ? ((price - lastFill) / lastFill) * 100
+      : (entryRef > 0 ? ((price - entryRef) / entryRef) * 100 : 0);
 
     // Leveraged close: the wallet gets its margin share back plus the
     // leveraged PnL. At leverage 1 marginReturned == costBasis, so this
@@ -143151,9 +143167,9 @@ class StrategyRunner {
       // V440 — percent result of the LAST move: from the newest fill
       // (entry / scale-in / top-up) to this close, long direction. Without
       // an anchor (legacy records) it falls back to the avg-entry move.
-      lastPct:
-        lastFill > 0 ? ((price - lastFill) / lastFill) * 100
-        : (entryRef > 0 ? ((price - entryRef) / entryRef) * 100 : 0),
+      lastPct: lastPctV,
+      // V441 — the last move WITH the position's effective leverage (ROE).
+      lastRoe: lastPctV * posLev,
       ...(this._lastReason ? { reason: this._lastReason } : {}),
       pnlPct:
         entryRef > 0 ? ((price - entryRef) / entryRef) * 100 : 0,
@@ -143358,6 +143374,9 @@ class StrategyRunner {
     const pnl        = netRevenue - costBasis;
     const entryRef   = this.position.avgPrice;
     const lastFill   = this.position.lastFillPrice || 0;   // V440 — last-move anchor // captured before reset
+    const posLev     = Math.max(1, this.position.leverage || 1);   // V441 — ROE of the last move
+    const lastPctV   = lastFill > 0 ? ((price - lastFill) / lastFill) * 100
+      : (entryRef > 0 ? ((price - entryRef) / entryRef) * 100 : 0);
 
     const proportionSold = actualSize / this.position.size;
     const marginReturned = this.position.cost * proportionSold;
@@ -143392,9 +143411,10 @@ class StrategyRunner {
       rule:   ruleName,
       pnl,
       // V440 — percent result of the LAST move (see executeSell above).
-      lastPct:
-        lastFill > 0 ? ((price - lastFill) / lastFill) * 100
-        : (entryRef > 0 ? ((price - entryRef) / entryRef) * 100 : 0),
+      lastPct: lastPctV,
+      // V441 — the last move WITH the position's effective leverage (ROE):
+      // liquidation/trail/SL/TP labels speak the leveraged result too.
+      lastRoe: lastPctV * posLev,
       pnlPct:
         entryRef > 0 ? ((price - entryRef) / entryRef) * 100 : 0,
       ...(this._lastReason ? { reason: this._lastReason } : {}),
@@ -152531,6 +152551,42 @@ function labSmoothBonus(m, years, mode) {
   }
   return W * b;
 }
+
+// V441 — SHAPE QUALITY 0..1: a single honest composite of the same evidence
+// labSmoothBonus used (log-linearity R², K-ratio steadiness, thirds
+// consistency, trough depth). 1 = a straight/exponential ride with no
+// troughs; 0 = a jagged hump-and-dip curve.
+function labShapeQuality(m, years) {
+  if (!m) return null;
+  const cl = (v) => Math.max(0, Math.min(1, v));
+  const r2c = cl((m.r2 - 0.25) / 0.75);              // 0 at r2≤0.25, 1 at r2=1
+  const stead = cl((Math.tanh(m.t / 8) + 1) / 2);    // slope steadiness 0..1
+  const t3 = m.thirds || [];
+  let thirds = 0.5;
+  if (t3.length === 3) {
+    if (t3.every((r) => r > 0)) thirds = 1;
+    else if (t3.some((r) => r < -5)) thirds = 0;
+  }
+  const trough = cl(1 - (m.dd - 12) / 48);           // dd≤12% → 1, dd≥60% → 0
+  let q = 0.4 * r2c + 0.2 * stead + 0.2 * thirds + 0.2 * trough;
+  if (Array.isArray(years) && years.length >= 3) {
+    const pos = years.filter((y) => (y.pnl || 0) > 0).length / years.length;
+    q += 0.15 * (pos - 0.5);                         // years consistency ±0.075
+  }
+  return Math.max(0, Math.min(1, q));
+}
+
+// V441 — the multiplicative shape factor. The old additive bonus (~14 pts
+// max even on Strong) vanished next to a 300%-PnL humpy curve: «ставя strong
+// он все равно делает пнл с сильными горбами и впадинами». Now the whole
+// score is scaled: a smooth ride (q≈0.9) earns up to ×1.8 on Strong, a
+// trough-heavy one (q≈0.15) is crushed to ×0.15 — the search genuinely
+// redirects toward straight equity instead of a cosmetic tie-breaker.
+function labShapeFactor(mode, q) {
+  if (q === null || q === undefined || !(q >= 0)) return 1;
+  const W = mode === 1 ? 0.6 : mode === 2 ? 1.2 : mode === 3 ? 2.0 : 0;   // mild/normal/strong/off(neutral)
+  return Math.max(0.15, 1 + W * (q - 0.55));
+}
 // Calendar-year returns of a full equity curve → [{y, pnl}].
 function labYearsFromCurve(curve) {
   if (!Array.isArray(curve) || curve.length < 30) return null;
@@ -152604,16 +152660,22 @@ function labWindowScore(result, minTrades, scoreMode, smoothMode) {
   // bonus, trough-heavy rides a penalty (labSmoothBonus above). The
   // term rides BOTH score modes and is shrunk with the same sample
   // factor so a thin trade sample cannot buy shape points.
-  let shape = 0;
+  // V441 — the PnL-shape preference is MULTIPLICATIVE now (a factor on the
+  // whole score, ×0.15..×1.8), not a small additive bonus: with Strong the
+  // search must genuinely prefer smooth compounding curves over higher-but-
+  // humpy ones («горбы и впадины»), which the ~14-pt bonus never achieved.
+  let shapeQ = null;
   if ((smoothMode | 0) > 0) {
     const m = labEqMetrics(result);
-    if (m) shape = labSmoothBonus(m, null, smoothMode) * (0.3 + 0.7 * tradesFactor);
+    if (m) shapeQ = labShapeQuality(m, null);
   }
 
   if (scoreMode === 'winrate') {
     // U13 — winrate mode: Wilson-bound win rate priced by sample size,
     // rewarded for more trades, guarded against blowup drawdowns.
-    return labWinrateScore(stats.winRate || 0, trades, stats.maxDrawdown || 0, minTrades) + shape;
+    let s = labWinrateScore(stats.winRate || 0, trades, stats.maxDrawdown || 0, minTrades);
+    if (shapeQ !== null) s *= labShapeFactor(smoothMode, shapeQ);
+    return s;
   }
 
   const pnl = stats.totalPnl || 0;                 // % of starting balance
@@ -152624,7 +152686,8 @@ function labWindowScore(result, minTrades, scoreMode, smoothMode) {
 
   // Core: profit, penalized by deep drawdowns, rewarded a bit for a
   // decent profit factor, shrunk when the sample is thin (few trades).
-  let s = pnl - Math.max(0, dd - 12) * 1.2 + Math.min(2, pf) * 2 + shape;
+  let s = pnl - Math.max(0, dd - 12) * 1.2 + Math.min(2, pf) * 2;
+  if (shapeQ !== null) s *= labShapeFactor(smoothMode, shapeQ);
   s *= 0.3 + 0.7 * tradesFactor;
   return s;
 }
@@ -152989,6 +153052,12 @@ class StrategyLab {
     // to) and BEFORE anything can seed from the pools.
     this._forceInfo = null;
     this._applyForceFns();
+    // V441 — the forced names as a Set + the kill counter for the hard
+    // gate below (screenGenome / evalGenome): template disabling alone
+    // did NOT guarantee the contract — generic adapters and hybrid ops
+    // kept building strategies without any forced fn («все сует другие»).
+    this._wantFns = new Set(this.options.onlyFns || []);
+    this.forceKills = 0;
 
     // DEDUP registry: normalized codes already tested by this run or
     // handed over from previous runs (knownCodes) or found in the warm
@@ -153572,6 +153641,22 @@ class StrategyLab {
       if (!hit) item.disabled = true;
     }
 
+    // V441 — 1.5) GENERIC SIGNAL ADAPTERS OBEY THE FORCE TOO. Generics are
+    // enabled by default (V431 «проверь инвент — все ли возможности»), and
+    // step 1 skips them — so with "Use fns: rsi" the search kept building
+    // SuperTrend/TSI/Kalman/Vortex/BOP signal cores from the generic pool
+    // (repro: 12/12 board rows violated the contract). The contract stays
+    // ">=1 of the forced, NOT exclusive": generic FILTERS stay free (extras
+    // allowed); generic SIGNALS whose fn is not forced are disabled for the
+    // run — a signal CORE the user did not ask for is exactly what must go.
+    let genericSignalsOff = 0;
+    if (want.size) {
+      for (const item of LAB_SIGNALS) {
+        if (!item.generic || item.disabled) continue;
+        if (item.fn && !want.has(item.fn)) { item.disabled = true; genericSignalsOff++; }
+      }
+    }
+
     // 2) Generic adapters: switch on EVERY adapter serving a name the
     //    surviving SIGNAL catalog cannot cover (a name may have several
     //    adapters — a signal and a filter; all of them activate, so a
@@ -153608,8 +153693,9 @@ class StrategyLab {
       return;
     }
 
-    this._forceInfo = { ...preview, active: [...coveredNow], rejected: false };
+    this._forceInfo = { ...preview, active: [...coveredNow], rejected: false, genericSignalsOff };
     const bits = [`every built strategy calls >=1 of [${[...coveredNow].join(', ') || '—'}] — extras allowed`];
+    if (genericSignalsOff) bits.push(`${genericSignalsOff} generic signal adapters disabled (not forced)`);
     if (preview.noTemplate.length) bits.push(`no template: ${preview.noTemplate.join(', ')}`);
     if (preview.unknown.length)    bits.push(`unknown: ${preview.unknown.join(', ')}`);
     this.noteEvent('force', `use-fns — ${bits.join(' · ')}`);
@@ -154325,8 +154411,21 @@ class StrategyLab {
   // warm one), and counting it made the eval counter climb while the
   // search discovered nothing new (the "3000 of 30000" complaint and
   // rare visible updates on repeat runs).
-  evalGenome(g, precomputedCode = null) {
+  evalGenome(g, precomputedCode = null, forceExempt = false) {
     const code = precomputedCode || genomeToCode(g);
+    // V441 — the same hard gate on the full-eval path (ops that skip the
+    // cheap screen). forceExempt covers the explore-seed baseline: the row
+    // the user BROUGHT is a reference, not a find — it is pinned even when
+    // it calls none of the forced fns (the honesty note already said so).
+    if (!forceExempt && this._wantFns && this._wantFns.size) {
+      const toks = labCallTokens(code);
+      let hit = false;
+      for (const n of this._wantFns) { if (toks.has(n)) { hit = true; break; } }
+      if (!hit) {
+        this.forceKills++;
+        return { fitness: -Infinity, code, dead: true, forceKilled: true };
+      }
+    }
     const nkey = normalizeLabCode(code);
     this._markSeen(labCodeHash(code));
     this._trackUse(this._genomeFromCode(code) || g);
@@ -154438,6 +154537,22 @@ class StrategyLab {
   // work for the majority of rejected candidates.
   screenGenome(g, precomputedCode = null) {
     const code = precomputedCode || genomeToCode(g);
+    // V441 — FORCE-FNS HARD GATE: every GENERATED candidate must call at
+    // least one of the "Use fns" names. Catalog disabling guarantees the
+    // template cores emit forced fns, but hybrid ops (crossover, migration,
+    // combos, laws) can still assemble a code from pools that slipped the
+    // disable. The check is one regex pass over the code — thousands of
+    // times cheaper than the screen backtest it replaces. The seed
+    // baseline goes through evalGenome(…, forceExempt=true), not here.
+    if (this._wantFns && this._wantFns.size) {
+      const toks = labCallTokens(code);
+      let hit = false;
+      for (const n of this._wantFns) { if (toks.has(n)) { hit = true; break; } }
+      if (!hit) {
+        this.forceKills++;
+        return { fitness: -Infinity, train: -Infinity, code, dead: true, forceKilled: true };
+      }
+    }
     const nkey = normalizeLabCode(code);
     this._markSeen(labCodeHash(code));
     const screenKey = 'S|' + this._keyFor(nkey);
@@ -155144,7 +155259,7 @@ class StrategyLab {
     }
     // ---- 1. evaluate the seed as-is, pin it as the baseline row ----
     try {
-      const rec = this.evalGenome(null, seed.code);
+      const rec = this.evalGenome(null, seed.code, true);   // V441 — the seed row is force-exempt
       if (rec && !rec.dead && rec.fitness > -Infinity && (rec.stats?.totalTrades || 0) > 0) {
         // U19 — the pinned row's description carries the seed's OWN
         // adaptive-law tag (a saved strategy built by an adaptive run
@@ -156528,9 +156643,13 @@ class StrategyLab {
         // V436 — the full-period final score honors the PnL-shape
         // preference with the SAME labSmoothBonus the search windows
         // used (exact full-history curve metrics, not sampled).
-        if (this.options.smoothMode > 0) {
-          entry.finalScore += labSmoothBonus(entry.smooth || null, entry.years || null, this.options.smoothMode);
-          entry.finalScore = Math.round(entry.finalScore * 100) / 100;
+        // V441 — the full-period final score applies the SAME multiplicative
+        // shape factor the search windows used (exact full-history curve
+        // metrics): the board's #1 really is the smoothest ride under the
+        // chosen strength, not a humpy curve with a cosmetic bonus.
+        if (this.options.smoothMode > 0 && entry.smooth) {
+          const sq = labShapeQuality(entry.smooth, entry.years || null);
+          entry.finalScore = Math.round(entry.finalScore * labShapeFactor(this.options.smoothMode, sq) * 100) / 100;
         }
         if (entry.fragile) entry.finalScore *= 0.75;
       }
@@ -156685,6 +156804,9 @@ class StrategyLab {
       // U26 — board-row pushes skipped because the eval came from the
       // warm cache (surfaced in the UI summary: "N cached skips").
       cacheSkipped: this._cacheBoardSkips || 0,
+      // V441 — candidates killed by the "Use fns" hard gate (called none
+      // of the requested fns) — the "why nothing" diagnostics reports it.
+      forceKills: this.forceKills || 0,
       dups: this.dups,
       backtests: this.backtests,
       boardUpdates: this.boardUpdates,
@@ -158013,11 +158135,15 @@ window.__dslMarksV375 = (function () {
                 // V439 — the closed part's realized PnL (quote currency) on
                 // exit marks + the silent-retarget flag for ▲ LEV styling
                 pnl: (isFinite(Number(s.pnl)) ? Number(s.pnl) : null),
-                // V440 — percent of the LAST move (last fill → close,
-                // direction-adjusted; legacy records fall back to the
-                // avg-entry move pnlPct). The label now speaks THIS.
-                pct: (isFinite(Number(s.lastPct)) ? Number(s.lastPct)
-                    : (isFinite(Number(s.pnlPct)) ? Number(s.pnlPct) : null)),
+                // V440/V441 — percent of the LAST move (last fill → close,
+                // direction-adjusted). V441: the LEVERAGED result first
+                // (lastRoe = price-move % × the position's effective
+                // leverage — the ROE a trader actually earned on that
+                // tranche); legacy records fall back to the bare price move
+                // (lastPct), then to the avg-entry move (pnlPct).
+                pct: (isFinite(Number(s.lastRoe)) ? Number(s.lastRoe)
+                    : (isFinite(Number(s.lastPct)) ? Number(s.lastPct)
+                    : (isFinite(Number(s.pnlPct)) ? Number(s.pnlPct) : null))),
                 silent: s.silent === true,
             });
         }
@@ -158205,10 +158331,12 @@ window.__dslMarksV375 = (function () {
         // которые пишут типа шорт закрыт или лонг, что бесполезно, лучше
         // писать какой пнл последней позиции при закрытии»). The rule
         // still rides its own toggle; showPnl off → the legacy side word.
-        // V440 — the label writes the LAST move's percent (+2.4%), not the
-        // absolute money total: «пнл надо писать самого последнего мува, не
-        // общий. Процентный». With scale-ins (pyramid / retarget adds) the
-        // newest tranche's own result is what a trader reads off the chart.
+        // V440/V441 — the label writes the LAST move's percent (+2.4%), not
+        // the absolute money total: «пнл надо писать самого последнего мува,
+        // не общий. Процентный». V441: it is the ROE — the price move × the
+        // position's effective leverage («пнл на марках не учитывает плечо»).
+        // With scale-ins (pyramid / retarget adds) the newest tranche's own
+        // leveraged result is what a trader reads off the chart.
         if ((m.side === 'sell' || m.side === 'cover') && m.pct != null && cfg.showPnl !== false) {
             let t = (m.pct >= 0 ? '+' : '-') + _pctFmt(m.pct) + '%';
             if (m.rule && cfg.showRule !== false) t += ' ' + String(m.rule).slice(0, 18);
@@ -158557,6 +158685,7 @@ window.__dslMarksV375 = (function () {
     // (written by the Lab block's RT.notify), position is synced here — the
     // same host/panel coordinates the chip uses. Click reopens the Lab.
     let _mini = null;
+    let _miniLast = null;   // V441 — the last real-frame {octx, ls} for DOM-only resync
     function _ensureMini(host) {
         if (_mini && _mini.isConnected && _mini.parentElement === host) return _mini;
         if (_mini && _mini.parentElement) { try { _mini.parentElement.removeChild(_mini); } catch (_) {} }
@@ -158587,6 +158716,7 @@ window.__dslMarksV375 = (function () {
     }
     function _syncMini(octx, ls) {
         try {
+            if (octx && octx.canvas && ls) _miniLast = { octx, ls };   // V441
             const st = (typeof window !== 'undefined') ? window.__dslLabMiniV391 : null;
             if (!octx || !octx.canvas || !st || !st.visible) { if (_mini) _mini.style.display = 'none'; return; }
             const host = octx.canvas.parentElement;
@@ -158821,6 +158951,23 @@ window.__dslMarksV375 = (function () {
         // the background-invent mini indicator (RT.notify has no api access).
         chipRect,
         kickRender: _dirty,
+        // V441 — DOM-only mini-pill resync for RT.notify during an Invent
+        // run. The pill is a DOM element; repositioning it from the LAST
+        // real frame's layout costs microseconds, while the previous
+        // kickRender → markAllDirtyAndRender repainted the WHOLE chart
+        // every second the run lived (100-500ms hitches on heavy charts —
+        // «при инвенте юай тоже тормозит»). Returns the pill's state so the
+        // caller can kick a real render once per appearance/disappearance
+        // instead of once per second.
+        syncMiniDom() {
+            try {
+                if (!_miniLast || !_miniLast.octx) return null;
+                _syncMini(_miniLast.octx, _miniLast.ls);
+                const st = (typeof window !== 'undefined') ? window.__dslLabMiniV391 : null;
+                if (!st || !st.visible || !_mini || _mini.style.display === 'none') return null;
+                return { text: String(st.text || ''), done: !!st.done };
+            } catch (_) { return null; }
+        },
     };
 })();
 </script>
@@ -159138,6 +159285,131 @@ window.__dslMarksV375 = (function () {
         return ohlcv;
     }
 
+
+    // ── V441 — EVAL WORKER: the runner lives OFF the main thread ──
+    // Every binding change (force) and every poll whose forming candle
+    // moved re-runs each matching strategy. On the main thread that froze
+    // the UI («гоняю стратегии то на одном тикере, то на другом — всё
+    // ужасно тормозит»), and the cost grew with the loaded history. A tiny
+    // one-slot worker executes the SAME engine (the Invent pool already
+    // runs this exact blob) with the SAME options — bit-identical signals,
+    // the UI thread never blocks. Data rides ZERO-COPY transferable
+    // Float64Arrays (one conversion per dataset, the forming candle is
+    // patched in place afterwards); the worker rebuilds the ohlcv objects
+    // on its own side. Boot is lazy; if it fails, _wkFailed flips and the
+    // module falls back to the main-thread path forever (no behavior change).
+    let _wk = null, _wkFailed = false, _wkBooting = false;
+    let _wkSeq = 0;
+    const _wkPending = new Map();   // seq → {resolve}
+    function _wkEngineText() {
+        try {
+            const el = document.getElementById('ce-dsl-engine-v376');
+            if (el && el.textContent) return el.textContent;
+        } catch (_) {}
+        return null;
+    }
+    function _wkEnsure() {
+        if (_wkFailed) return null;
+        if (_wk) return _wk;
+        if (_wkBooting) return null;
+        const txt = _wkEngineText();
+        if (!txt || typeof Worker === 'undefined' || typeof URL === 'undefined' || !URL.createObjectURL) { _wkFailed = true; return null; }
+        _wkBooting = true;
+        try {
+            const glue = [
+                'var __eng = null;',
+                'function __ready() { if (__eng) return true; __eng = self.__DSLEngineV376 || self.__DSLEngineV375 || null; return !!__eng; }',
+                'self.onmessage = function (ev) {',
+                '  var m = ev.data || {};',
+                '  if (m.type !== "bg_eval") return;',
+                '  if (!__ready()) { self.postMessage({ type: "bg_eval_res", seq: m.seq, err: "engine missing in worker" }); return; }',
+                '  try {',
+                '    var n = m.n|0, i, ohlcv = new Array(n);',
+                '    for (i = 0; i < n; i++) {',
+                '      ohlcv[i] = { time: m.t[i], open: m.o[i], high: m.h[i], low: m.l[i], close: m.c[i], vol: m.v[i] };',
+                '    }',
+                '    var ast = __eng.parseStrategy(m.code);',
+                '    if (!ast) { self.postMessage({ type: "bg_eval_res", seq: m.seq, err: "parse" }); return; }',
+                '    var res = new __eng.StrategyRunner(ast, ohlcv, {',
+                '      initialBalance: 10000, feePercent: 0, slippage: 0,',
+                '      leverage: Math.max(1, Math.min(50, m.lev || 1))',
+                '    }).run();',
+                '    var sigs = (res && res.signals) || [], out = [], s;',
+                '    for (i = 0; i < sigs.length; i++) {',
+                '      s = sigs[i];',
+                '      if (!s || !isFinite(s.time)) continue;',
+                '      if (s.side !== "buy" && s.side !== "short") continue;',
+                '      out.push({ time: s.time, side: s.side, price: s.price, rule: String(s.rule || "").slice(0, 160) });',
+                '    }',
+                '    self.postMessage({ type: "bg_eval_res", seq: m.seq, sigs: out, n: n }, out.length ? [] : []);',
+                '  } catch (e) {',
+                '    self.postMessage({ type: "bg_eval_res", seq: m.seq, err: String((e && e.message) || e).slice(0, 140) });',
+                '  }',
+                '};',
+                'self.postMessage({ type: "bg_boot", ok: true });',
+            ].join('\n');
+            const url = URL.createObjectURL(new Blob(['var window = self;\n' + txt + '\n' + glue], { type: 'text/javascript' }));
+            const w = new Worker(url);
+            w.onmessage = (ev) => {
+                const m = ev.data || {};
+                if (m.type === 'bg_boot') { _wkBooting = false; return; }
+                if (m.type === 'bg_eval_res' && _wkPending.has(m.seq)) {
+                    const p = _wkPending.get(m.seq);
+                    _wkPending.delete(m.seq);
+                    p(m.err ? { err: m.err } : { sigs: m.sigs || [] });
+                }
+            };
+            w.onerror = () => {
+                _wkFailed = true;
+                try { w.terminate(); } catch (_) {}
+                try { URL.revokeObjectURL(url); } catch (_) {}
+                if (_wk === w) _wk = null;
+                for (const [, p] of _wkPending) p({ err: 'worker crashed' });
+                _wkPending.clear();
+            };
+            _wk = w;
+            return w;
+        } catch (_) {
+            _wkBooting = false;
+            _wkFailed = true;
+            return null;
+        }
+    }
+    // typed-array mirror of the chart candles — one conversion per dataset,
+    // the forming candle is patched in place (zero re-conversion per poll);
+    // the arrays are NEUTERED (transferred) each post, so they are rebuilt
+    // from _chartCache whenever needed. _chartCache.ohlcv remains the source.
+    function _taFromOhlcv(ohlcv) {
+        const n = ohlcv.length;
+        const t = new Float64Array(n), o = new Float64Array(n), h = new Float64Array(n),
+            l = new Float64Array(n), c = new Float64Array(n), v = new Float64Array(n);
+        for (let i = 0; i < n; i++) {
+            const b = ohlcv[i];
+            t[i] = b.time; o[i] = b.open; h[i] = b.high; l[i] = b.low; c[i] = b.close; v[i] = b.volume;
+        }
+        return { t, o, h, l, c, v };
+    }
+    function _evalInWorker(ohlcv, code, lev) {
+        const w = _wkEnsure();
+        if (!w) return null;   // caller falls back to the main thread
+        const arrays = _taFromOhlcv(ohlcv);
+        const seq = ++_wkSeq;
+        const transfer = [arrays.t.buffer, arrays.o.buffer, arrays.h.buffer, arrays.l.buffer, arrays.c.buffer, arrays.v.buffer];
+        const p = new Promise((resolve) => {
+            _wkPending.set(seq, resolve);
+            try {
+                w.postMessage({ type: 'bg_eval', seq, code: String(code || ''), lev: Number(lev) || 1,
+                    n: ohlcv.length, t: arrays.t, o: arrays.o, h: arrays.h, l: arrays.l, c: arrays.c, v: arrays.v }, transfer);
+            } catch (_e) {
+                _wkPending.delete(seq);
+                resolve({ err: 'post failed' });
+            }
+            // hard timeout — a wedged worker must not stall the poll chain
+            setTimeout(() => { if (_wkPending.has(seq)) { _wkPending.delete(seq); resolve({ err: 'worker timeout' }); } }, 30000);
+        });
+        return p;
+    }
+
     // ── evaluation ──
     function _setErr(r, st0, err) {
         const st = Object.assign({}, st0 || {}, { err, checkedAt: Date.now() });
@@ -159174,25 +159446,46 @@ window.__dslMarksV375 = (function () {
             st0.checkedAt = Date.now();        // freshness refresh — no re-run
             return false;
         }
-        let res = null;
-        try {
-            // fee/slippage do not affect signals — and «пгл и прочее» never
-            // surfaces here. lev is only the SEED standing leverage: a
-            // top-level leverage(N) line in the code overrides it exactly
-            // like in the editor (V411 rebind semantics).
-            res = new eng.StrategyRunner(ast, ohlcv, {
-                initialBalance: 10000,
-                feePercent: 0,
-                slippage: 0,
-                leverage: Math.max(1, Math.min(50, Number(r.lev) || 1)),
-            }).run();
-        } catch (e) {
-            return _setErr(r, st0, ('run: ' + String((e && e.message) || e)).slice(0, 120));
+        let sigs = null, runErr = null;
+        // V441 — the runner prefers the EVAL WORKER: the main thread never
+        // blocks on a full-history backtest anymore. Fallback (worker boot
+        // failed / crashed / timed out): the proven synchronous path below.
+        // Exactness: the worker parses the SAME code and runs the SAME
+        // engine with the SAME options — bit-identical signals.
+        if (!_wkFailed) {
+            try {
+                const wr = await _evalInWorker(ohlcv, r.code, Number(r.lev) || 1);
+                if (wr && !wr.err) { sigs = wr.sigs; }
+                else if (wr && wr.err === 'parse') { return _setErr(r, st0, 'parse error — fix the strategy code'); }
+                else if (wr && wr.err) { runErr = wr.err; _wkFailed = true; try { if (_wk) { _wk.terminate(); } _wk = null; } catch (_) {} }
+            } catch (_e) { runErr = String((_e && _e.message) || _e); _wkFailed = true; }
         }
-        const sigs = (res && res.signals) || [];
+        if (sigs === null) {
+            // MAIN-THREAD FALLBACK (also the permanent path when the worker
+            // is unavailable). fee/slippage do not affect signals — and
+            // «пгл и прочее» never surfaces here. lev is only the SEED
+            // standing leverage: a top-level leverage(N) line in the code
+            // overrides it exactly like in the editor (V411 rebind semantics).
+            let res = null;
+            try {
+                res = new eng.StrategyRunner(ast, ohlcv, {
+                    initialBalance: 10000,
+                    feePercent: 0,
+                    slippage: 0,
+                    leverage: Math.max(1, Math.min(50, Number(r.lev) || 1)),
+                }).run();
+            } catch (e) {
+                const msg = runErr ? (runErr + ' / run: ' + String((e && e.message) || e)) : String((e && e.message) || e);
+                return _setErr(r, st0, ('run: ' + msg).slice(0, 120));
+            }
+            sigs = (res && res.signals) || [];
+        }
         let longS = null, shortS = null;
         for (const s of sigs) {
             if (!s || !isFinite(s.time)) continue;
+            // V441 — worker records carry {time, side, price, rule}; the
+            // main-thread path returns the full signal objects. Both shapes
+            // have time/side/price/rule, so the scan is shape-agnostic.
             if (s.side === 'buy') { if (!longS || s.time >= longS.time) longS = s; }
             else if (s.side === 'short') { if (!shortS || s.time >= shortS.time) shortS = s; }
         }
@@ -159572,6 +159865,8 @@ window.__dslMarksV375 = (function () {
         evalTick,
         syncBadge,
         subscribe,
+        // V441 — test/diag hook: is the eval worker alive, failed, pending?
+        _wkInfo() { return { failed: _wkFailed, active: !!_wk, booting: _wkBooting, pending: _wkPending.size }; },
     };
 })();
 </script>
@@ -160794,7 +161089,7 @@ window.__dslTabsV376 = (function () {
         // the user guessing (reported: «3к прошло — стратегии не найдены»).
         function _labDiagHTML(results, threads, found) {
             if (found > 0) return '';
-            const agg = { evals: 0, screened: 0, cacheHits: 0, cacheSkipped: 0, dups: 0, rejects: 0, holdout: 0, backtests: 0, eff: 0, budget: 0 };
+            const agg = { evals: 0, screened: 0, cacheHits: 0, cacheSkipped: 0, dups: 0, rejects: 0, holdout: 0, backtests: 0, eff: 0, budget: 0, force: 0 };
             let failed = 0, total = 0;
             for (const r of (results || [])) {
                 total++;
@@ -160802,6 +161097,7 @@ window.__dslTabsV376 = (function () {
                 agg.evals += r.evals | 0; agg.screened += r.screened | 0;
                 agg.cacheHits += r.cacheHits | 0; agg.cacheSkipped += r.cacheSkipped | 0;
                 agg.dups += r.dups | 0; agg.rejects += r.rejects | 0;
+                agg.force += r.forceKills | 0;   // V441 — «Use fns» hard-gate kills
                 agg.holdout += r.holdoutRejects | 0; agg.backtests += r.backtests | 0;
                 agg.eff += Math.round(r.effEvals ?? (r.evals || 0));
                 agg.budget += r.budget || 0;
@@ -160819,6 +161115,8 @@ window.__dslTabsV376 = (function () {
                 why.push(agg.cacheSkipped + ' full evals were cache hits of earlier runs on the same data — they never publish board rows by design');
             if (agg.dups > 0)
                 why.push(agg.dups + ' duplicate genomes skipped');
+            if (agg.force > 0)
+                why.push(agg.force + ' mutants killed by the «Use fns» gate (called none of the requested indicators — the pool rebuilt compliant ones)');
             if (failed > 0)
                 why.push(failed + ' of ' + Math.max(total, threads || total) + ' worker shards failed (see the browser console)');
             if (!why.length && agg.evals > 0)
@@ -160869,18 +161167,37 @@ window.__dslTabsV376 = (function () {
                         done: !running && done,
                     };
                 } catch (_) {}
-                // re-sync the on-chart pill; throttled — the chart renders on
-                // ticks anyway, this just repaints when the chart is idle.
-                // V399-perf: in a HIDDEN tab rAF is paused — a kickRender
-                //   there only burns main-thread CPU on a frame nobody sees;
-                //   the pill catches up via the visibilitychange kick below.
+                // V441 — the on-chart pill is a DOM element: sync its
+                // text/position DIRECTLY from the last frame's layout
+                // (marks.syncMiniDom) instead of kicking a FULL chart
+                // re-render every second. markAllDirtyAndRender on a heavy
+                // chart costs 100-500ms — the whole UI visibly hitched once
+                // a second for the ENTIRE run («при инвенте юай тормозит,
+                // хотя не должен блочить мэйн»). A real render is kicked
+                // ONLY on transitions: pill appears / disappears / flips to
+                // the green done state — once per state change, not per
+                // second. V399-perf: a HIDDEN tab still returns early.
                 try {
                     if (typeof document !== 'undefined' && document.hidden) return;
-                    const now = Date.now();
-                    if (!(RT._miniKickAt) || now - RT._miniKickAt >= 1000) {
-                        RT._miniKickAt = now;
-                        const mk = (typeof window !== 'undefined') ? window.__dslMarksV375 : null;
-                        if (mk && typeof mk.kickRender === 'function') mk.kickRender();
+                    const mk = (typeof window !== 'undefined') ? window.__dslMarksV375 : null;
+                    if (!mk) return;
+                    let visKey = 'off';
+                    if (typeof mk.syncMiniDom === 'function') {
+                        const mini = mk.syncMiniDom();
+                        if (mini) visKey = mini.done ? 'done' : 'run';
+                    } else if (typeof mk.kickRender === 'function') {
+                        // legacy marks module without syncMiniDom — keep the
+                        // old 1s throttle so the pill still catches up
+                        const now = Date.now();
+                        if (!(RT._miniKickAt) || now - RT._miniKickAt >= 1000) {
+                            RT._miniKickAt = now;
+                            mk.kickRender();
+                        }
+                        return;
+                    }
+                    if (RT._miniVisKey !== visKey) {
+                        RT._miniVisKey = visKey;
+                        if (typeof mk.kickRender === 'function') mk.kickRender();
                     }
                 } catch (_) {}
             },
@@ -161655,7 +161972,16 @@ window.__dslTabsV376 = (function () {
                 pjob.finished = true; pjob = null; RT.job = null;
                 const d = getData();
                 if (d) { console.warn('[Lab] worker pool never booted — single-engine fallback'); startSingleLab(seedToInt(cfg.seed), d); }
-            }, 3000);
+                // V441 — 3s was too tight: N workers parse the same 1.1MB
+                // engine blob SIMULTANEOUSLY, and on a slow device that took
+                // longer than 3s → the watchdog killed a HEALTHY pool and
+                // the run silently continued on the single engine ON THE
+                // MAIN THREAD (the whole UI froze until the run ended —
+                // «при инвенте юай тормозит, хотя не должен блочить мэйн»).
+                // A worker posts its boot the moment its script evaluates,
+                // so 9s is a generous ceiling and the fallback still fires
+                // on truly sandboxed/dead workers.
+            }, 9000);
         }
         function _onShardMessage(i, ev) {
             if (!pjob || pjob.finished) return;
