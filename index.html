@@ -1,4 +1,16 @@
 <!DOCTYPE html>
+<!-- V445 — РАЗБОР ИНСТРУМЕНТА VOL-ПРОФИЛЯ (OI/CVD): ЛОГ-БРИКИ, ДЕТЕРМИНИЗМ CVD, POC-ЦЕНА, ФОНОВАЯ ЗАГРУЗКА OI/СВД, ФИКС «ЛИНИЯ ВА ВЫШЕ БРИКА», ТАЙМАУТ CG. Запрос юзера: «Перепроверь инструмент вольюм профиля с ои и свд особенно. Я на одном участке дважды его смотрел свд, и в обоих случаях они показывали разные пок линии. Причем форма этих профилей была совсем разной. Так же заметил, что нижняя линия вольюм эреа один раз была выше чем последний закрашенный брик этого вольюм эреа. Кст, пок линии ои и свд не показывают цену. Лучше цену туда вместо текущей инфы. И еще, если мы растянули инструмент, пусть он изначально уже грузит в фоне ои и свд. И кст, иногда он грузит ои и свд быстро, а иногда стоит и ждет оочень долго. Оптимизируй. И еще, похоже вольюм профиль тут похоже не учитывает лог скейл, так что брики горизонтальные становятся шире(выше) внизу. И еще, отдельно от профиля. У свечей часто появляются какие-то небольшие отрезки из дэшед линий белого или серого цвета. Что это? Могут быть разной длины горизонтально, и несколько свечей, и много. Варьируются и изменяются в зависимости от видимого рэнджа». МЕТРИКИ ВСЕГДА ТОЧНЫЕ — без аппроксимаций.
+① CVD/OI ПРОФИЛЬ БОЛЬШЕ НЕ «ПЛАВЕТ» (детерминизм): причина — лестница доступности CoinGlass: когда мелкий интервал не достаёт до левого края диапазона, фетч эскалирует на грубый (m5→m15→…), и грубая строка Δ РАНЬШЕ целиком сваливалась в ОДНУ свечу, содержащую её штамп (часовая Δ на одной 5m свече) — форма профиля и POC зависели от того, какой слот обслужил выборку (fine / coarse после первой эскалации или сетевого сбоя). Теперь грубая строка [T, T+iv) РАСПРЕДЕЛЯЕТСЯ по свечам ∝ их временной доле окна (сумма сохранена бит-в-бит), поэтому грубый и мелкий сервер дают согласованную форму; fine-путь (iv ≤ tf) не тронут бит-в-бит. Плюс seq/ошибка-кэш ПЕР-РЕЖИМНЫЕ: параллельные фоновые загрузки других режимов больше не «суперсидят» друг друга (раньше общий _flowSeq убивал конкурирующий фетч — ещё один источник «разных профилей»), а прилёт устаревшего режима (переключение ⇄ в полёте) теперь честно пишется В СВОЙ слот и никогда не трогает снапшот нового режима.
+② ЛОГ-СКЕЙЛ УЧТЁН В БРИКАХ: сетка бинов следует режиму оси цены — на лог-оси края равномерны в ln(цены) (равные высоты бриков в пикселях; «шире внизу» исчезло), на линейной — классическая равномерная сетка (математика бит-в-бит прежняя). POC — геометрический центр бина (линия POC теперь ровно в пиксельном центре брика на лог-оси). Переключение Lin/Log/% пересчитывает банды из кэша 0-network (новый window.__volProfileScaleRecompute + хук в setYScaleMode); OI/CVD профили — та же лог-сетка.
+③ «НИЖНЯЯ ЛИНИЯ ВА ВЫШЕ ПОСЛЕДНЕГО ЗАКРАШЕННОГО БРИКА» — ИСПРАВЛЕНО КОНСТРУКЦИЕЙ: границы Value Area теперь явные ИНДЕКСЫ бинов (vaLoIdx/vaHiIdx в профиле), рендер красит ровно бины a..z и рисует VAL/VAH ровно на их краях — линия физически не может оторваться от закрашенной области (плюс фолбэк-вывод индексов из val/vah для старых снапшотов).
+④ POC ЛИНИИ OI/CVD ПОКАЗЫВАЮТ ЦЕНУ (юзер: «Лучше цену туда вместо текущей инфы»): «OI·15m 43,210.5» вместо «OI·15m +1.2M» — тег режима и тег эскалированного интервала сохранены, Δ-значение убрано (его показывает сама гистограмма). POC/VAH/VAL вольюм-режима уже несли цену — не тронуты.
+⑤ ФОНОВАЯ ЗАГРУЗКА OI/СВД ПРИ РАСТЯЖЕНИИ: как только kline-окно бэнду resident (коммит/adopt/фетч-прилёт), НЕАКТИВНЫЕ режимы (oi / cvd-perp / cvd-spot) тихо греются в фоне (silent+cacheOnly: снапшот/loading/ошибка видимого режима не трогаются), дебаунс 2с/режим, пер-режимный негатив-кэш 15с. ⇄ после этого рисует 0-network.
+⑥ «ИНогда грузит быстро, иногда оочень долго» — cgGet получил жёсткий таймаут попытки 15с (AbortController; внешний сигнал сохраняет контракт намеренной отмены, СВОЙ таймаут — ретраибельный): зависший ответ CoinGlass больше не висит бесконечно, лестница честно ретраится/эскалирует.
+⑦ «Отрезки дэшед линий у свечей» — ЭТО НЕ БАГ: в панорамном моде каждый тайл рисует developing POC (ступенчатая пунктирная белая 0.4px линия — POC растущего окна [i0..i], фича V213 «нет пок линии вольюма и девелопинг пок» юзера) + пунктирные серые min/max уровни окна загрузки [3,4] + пунктир последней цены [3,3]. Ступеньки «сидят» на нескольких свечах, потом прыгают — отсюда «отрезки разной длины»; всё пересчитывается по видимому куску тайла — отсюда «варьируются от видимого рэнджа».
+РЕГРЕСС-БАЗА: vm.Script всех блоков; node-тесты v445: линейный паритет бит-в-бит со старой математикой (3 сида), консервация объёма (линейная+лог), лог-инварианты (равные ln-высоты, VAL/VAH точно на краях закрашенных бинов, ≥70%, фолбэк-вывод индексов), coarse-спред (1h строка → 12×5m по 10/−5, net сохранён; fine бит-в-бит), рантайм-виггл V426 на новом коде (fine↔coarse 0-network), префетч (oi коммит греет cvd-fut+cvd-spot, ⇄ 0-network), пер-режимная суперсид- защита на медленном CG, stale-прилёт не трогает новый режим, scale-recompute flips logBins 0-network. Браузерный смоук отдельно.
+-->
+<!-- V444 — INFO-ПОДСКАЗКА ДЛЯ vol-ТАРГЕТ-ПЛЕЧА (разбор «странно»). Запрос юзера: «Высокая волатильность снижает плечо - странно. Попробуй zec на дневном тф… leverage(vol(100))… В 2023-34 на дне была высокая волатильность и чопнесс, при этом плечо до 3 доходило. А в 25-26, перед и после Пампа плечи почти всегда 1». ПРИЧИНА (не баг): в leverage(vol(100)) число 100 — это НЕ окно, а ЦЕЛЬ годовой волатильности в %: плечо = clamp(100/реал-вол%, 1, кап 6), окно 30 баров, шаг 0.5, пересчёт только на входе. Волатильность ↑ → плечо ↓ к ×1 (пол); тихий рынок → плечо растёт до капа. ВОСПРОИЗВЕДЕНО НА ЖИВЫХ ДАННЫХ Bybit ZECUSDT 1d (1854 бара, 2021-11-24…2026-12-21, ноль гэпов), движок v443, код юзера 1-в-1: 2023-24 (медиана реал-вол 58-84%/год) — медиана плеча ×1.5, максимум ×3 («до 3 доходило»); 2025-26 (96-117%) — 85% входов в ×1 («почти всегда 1»). Паритет движка с формулой: 38/38 входов бит-в-бит. НАОБОРОТ — плечо растёт С волатильностью: leverage = clip(vol(100) * 1.5, 1, 3), где 100 — уже ОКНО в барах, а vol() возвращает долю (1.0 = 100%/год); на тех же данных: 2023-24 медиана ×1.13 → 2025-26 медиана ×1.86, ни одного ×1 в дикой эре. ⚠ «Наоборот» жёстче к ликвидациям: k=2 (×2.65) с size=100% выжег депозит на лонге в обвал июня-2022 (фикс ×3 — тоже); vol-таргет выжил на ×1-1.5 — потому он и режет плечо на диких рынках. ИЗМЕНЕНИЕ В КОДЕ (одно): валидатор DSL на чистый vol(...) внутри leverage(...)/leverage = …/.leverage(…) печатает одну INFO-строку (не предупреждение-ошибку) с формулой vol-таргета и формой «наоборот». РЕГРЕСС-БАЗА: vm.Script всех блоков; node-тесты v444 (INFO на 4 формах vol-спеки, отсутствие на clip-форме, leverage(3) и без vol), полный паритет-тест v433 (vol(n) математика, clip, expr-lev, per-order, rebind) против движка v444. Метрики всегда точные — без аппроксимаций.
+-->
 <!-- V443 — СОВМЕСТНАЯ ОПТИМИЗАЦИЯ СРАЗУ НА НЕСКОЛЬКО МОНЕТ (▶ Joint) + ЛЕВЕРЕДЖ НА КАЖДОМ ВХОДЕ + ЧИП МАРОК ЗАЗИКЛЕН БЕЗ ВЫКЛЮЧЕНИЯ + ЛОГ-СКЕЙЛ PNL В РЕДАКТОРЕ + ПРИМЕР «НАОБОРОТ» ДЛЯ vol(x). Запрос юзера: «Иногда на марках не показывается леверэдж»; «добавь в эдитор стратегии возможность смотреть пнл в лог скейле»; «в дсл vol(x) увеличит плечо если высокая волатильность? Если да, то как сделать наоборот»; «добавь в оптимайз возможность оптимизировать сразу на несколько монет — загружается данные вписанных монет на том же промежутке, и оптимизирует, чтобы на всех шло хорошо»; «на графике… кнопка поменять лэйблы… после нескольких нажатий она не исчезала, а зацикливалась, чтобы исчезла надо на ней крестик нажать». МЕТРИКИ ВСЕГДА ТОЧНЫЕ — без аппроксимаций.
 ① СОВМЕСТНАЯ МУЛЬТИМОНЕТНАЯ ОПТИМИЗАЦИЯ («сразу на несколько монет»): в Optimize новая строка ▶ JOINT рядом с per-coin Sweep. Монеты — то же поле Coins (или From picker), Max bars общий. ОКНО ОДНО ДЛЯ ВСЕХ: диапазон дат ЗАГРУЖЕННЫХ ДАННЫХ ГРАФИКА — каждая монета скачивается (Binance REST, пагинация, spot→perp) и ОБРЕЗАЕТСЯ к этому же промежутку. ОДИН StrategyOptimizer получает datasets[]: КАЖДЫЙ кандидат оценивается НА ВСЕХ монетах тем же движком (light-режим, те же опции/метрика), и по-монетные скоры сворачиваются в ОДИН: combine=WORST — максимизируется самая слабая монета («чтобы на всех шло хорошо»: кандидат, провалившийся на любой монете, провален целиком); combine=MEAN — среднее по монетам. Методы (walk/grid/random/annealing/genetic), трекер, live-таблица, sensitivity — без изменений, они видят только комбинированный скор. Результат: Best-карточка с ЧИПОМ ПО КАЖДОЙ МОНЕТЕ (pnl% · wr · dd · трейды — «хорошо на всех» проверяется глазами), Top-таблица с колонкой PnL на каждую монету, «✓ Apply» пишет ОДИН набор параметров. Монета без данных в окне — честная строка «✕ only N bars», ей нужен минимум 2 валидных монеты. Синтезированная статистика: totalPnl = среднее, winRate = среднее, maxDD = максимум, trades = сумма; perCoin хранит каждую монету отдельно. Ноль-аппроксимаций: каждый чип — точные числа монеты.
 ② ЛЕВЕРЕДЖ ТЕПЕРЬ НА КАЖДОМ ВХОДЕ («иногда на марках не показывается леверэдж»): в режиме Labels ×-тег рисовался только при lev > 1 — входы волатилити-таргета, упёршиеся в пол ×1, и стратегии leverage(1) выглядели «без плеча». Теперь ×N пишется на КАЖДОМ входе, ×1 включительно (×Lev-режим и так рисовал). Плюс 6 лэйн-дорожек на сторону вместо 4 — плотные графики дольше держат лэйблы до само-прореживания.
@@ -53439,7 +53451,32 @@ class VolProfileObject extends OverlayBase {
             } else
             // ① value-area shading across the band — where 70% of the volume
             //    sits in price, visible through the whole time range.
-            {const valY = yS.valToPix(prof.val), vahY = yS.valToPix(prof.vah);
+            {
+            // V445: the bin grid follows the chart's SCALE — log charts get
+            // edges uniform in ln(price) (equal pixel heights per brick, the
+            // «брики становятся шире внизу на лог скейле» fix); the formula
+            // mirrors _vpComputeCols exactly. The VA bounds ride on explicit
+            // bin indices (V445 profiles) with an edge-derivation fallback
+            // for pre-V445 snapshots — the VAL/VAH lines are ALWAYS exactly
+            // on the boundary of the colored-brick region (the «нижняя линия
+            // вольюм эреа выше последнего закрашенного брика» class is gone
+            // by construction).
+            const nb = prof.bins.length;
+            const logB = !!prof.logBins && prof.pLo > 0 && prof.pHi > prof.pLo;
+            const ll0 = logB ? Math.log(prof.pLo) : 0;
+            const stepL = logB ? (Math.log(prof.pHi) - ll0) / nb : 0;
+            const binH = (prof.pHi - prof.pLo) / nb;
+            const edge = (k) => logB ? Math.exp(ll0 + k * stepL) : (prof.pLo + k * binH);
+            const vaLo = Number.isFinite(prof.vaLoIdx)
+                ? Math.min(nb - 1, Math.max(0, prof.vaLoIdx | 0))
+                : (logB ? Math.min(nb - 1, Math.max(0, Math.floor((Math.log(prof.val) - ll0) / stepL + 1e-9)))
+                        : Math.min(nb - 1, Math.max(0, Math.floor((prof.val - prof.pLo) / binH + 1e-9))));
+            const vaHi = Number.isFinite(prof.vaHiIdx)
+                ? Math.min(nb - 1, Math.max(0, prof.vaHiIdx | 0))
+                : (logB ? Math.min(nb - 1, Math.max(0, Math.ceil((Math.log(prof.vah) - ll0) / stepL - 1e-9) - 1))
+                        : Math.min(nb - 1, Math.max(0, Math.ceil((prof.vah - prof.pLo) / binH - 1e-9) - 1)));
+            const valPrice = edge(vaLo), vahPrice = edge(vaHi + 1);
+            const valY = yS.valToPix(valPrice), vahY = yS.valToPix(vahPrice);
             if (isFinite(valY) && isFinite(vahY)) {
                 const vt = Math.min(valY, vahY), vb = Math.max(valY, vahY);
                 ctx.fillStyle = POC;
@@ -53447,8 +53484,6 @@ class VolProfileObject extends OverlayBase {
                 ctx.fillRect(r.px1, vt, Math.max(1, r.px2 - r.px1), vb - vt);
             }
             // ② histogram bars
-            const nb = prof.bins.length;
-            const binH = (prof.pHi - prof.pLo) / nb;
             const maxV = Math.max.apply(null, prof.bins);
             // max bar width: ~22% of the plot (clamped), bounded by the free
             // space to the right of the band (min 30px — below that the bars
@@ -53462,14 +53497,16 @@ class VolProfileObject extends OverlayBase {
                 for (let i = 0; i < nb; i++) {
                     const v = prof.bins[i];
                     if (!(v > 0)) continue;
-                    const p0 = prof.pLo + i * binH, p1 = p0 + binH;
+                    const p0 = edge(i), p1 = edge(i + 1);
                     const yb = yS.valToPix(p0), yt = yS.valToPix(p1);
                     if (!isFinite(yb) || !isFinite(yt)) continue;
                     const top = Math.min(yt, yb), bot = Math.max(yt, yb);
                     const h = Math.max(1, bot - top);
                     const w = Math.max(1, (v / maxV) * maxW);
-                    // POC bin amber, in-VA bins blue, outside bins gray
-                    const inVA = (p1 > prof.val) && (p0 < prof.vah);
+                    // POC bin amber, in-VA bins blue, outside bins gray —
+                    // V445: in-VA = the explicit index range, so the colored
+                    // region and the VA lines are ONE construction.
+                    const inVA = (i >= vaLo && i <= vaHi);
                     const isPoc = (p0 <= prof.pocPrice && prof.pocPrice < p1);
                     ctx.fillStyle = isPoc ? POC : (inVA ? VA : OUT);
                     ctx.globalAlpha = isPoc ? 0.85 : (inVA ? 0.55 : 0.32);
@@ -53507,8 +53544,8 @@ class VolProfileObject extends OverlayBase {
                 }
             };
             drawHLine(prof.pocPrice, POC, [], 'POC ' + priceFmt(prof.pocPrice) + (prof.approx ? ' ≈' : ''), true);
-            drawHLine(prof.vah, POC, [4, 3], 'VAH ' + priceFmt(prof.vah), false);
-            drawHLine(prof.val, POC, [4, 3], 'VAL ' + priceFmt(prof.val), false);
+            drawHLine(vahPrice, POC, [4, 3], 'VAH ' + priceFmt(vahPrice), false);
+            drawHLine(valPrice, POC, [4, 3], 'VAL ' + priceFmt(valPrice), false);
             // ④ V414: range min/max — the extremes of the profile window
             // (max high / min low) drawn ON the band at their price levels
             // with faint dotted guides (юзер: «добавь мин и макс на рэндже»).
@@ -53640,7 +53677,25 @@ class VolProfileObject extends OverlayBase {
         return base;
     }
 
-    /** V422: compact signed flow value — «+123K», «−4.2M» (the POC label). */
+    /** V445: the OI/CVD POC label — the PRICE of the strongest |Δ| bin
+     * (юзер: «пок линии ои и свд не показывают цену. Лучше цену туда вместо
+     * текущей инфы») with the mode tag ('OI'/'CVD'/'CVDs') and the V425
+     * escalated-resolution tag («·15m»); '≈' for approx snapshots. */
+    static flowPocLabel(prof) {
+        const tag = (prof.mode === 'cvd-spot') ? 'CVDs'
+            : (prof.mode === 'cvd-perp' || prof.metric === 'cvd') ? 'CVD' : 'OI';
+        const ivTag = (prof.flowIv && prof.flowIvBase && prof.flowIv !== prof.flowIvBase
+            && prof.flowIvLabel) ? '\u00b7' + prof.flowIvLabel : '';
+        const p = Number(prof.pocPrice);
+        const a = Math.abs(p);
+        const d = a >= 1000 ? (a >= 100000 ? 0 : 1) : (a >= 1 ? 2 : 6);
+        const price = isFinite(p)
+            ? p.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: d })
+            : '—';
+        return tag + ivTag + ' ' + price + (prof.approx ? ' \u2248' : '');
+    }
+
+    /** V422: compact signed flow value — «+123K», «−4.2M». */
     static _fmtFlow(v) {
         const a = Math.abs(Number(v) || 0), s = (v < 0) ? '\u2212' : '+';
         let t;
@@ -53663,7 +53718,12 @@ class VolProfileObject extends OverlayBase {
         const yS = r.yS;
         const UP = '#bc8cff', DN = '#e3b341', POC = VolProfileObject.POC_COLOR;
         const nb = prof.bins.length;
+        // V445: the bin grid follows the chart's scale (see the volume path)
+        const logB = !!prof.logBins && prof.pLo > 0 && prof.pHi > prof.pLo;
+        const ll0 = logB ? Math.log(prof.pLo) : 0;
+        const stepL = logB ? (Math.log(prof.pHi) - ll0) / nb : 0;
         const binH = (prof.pHi - prof.pLo) / nb;
+        const edge = (k) => logB ? Math.exp(ll0 + k * stepL) : (prof.pLo + k * binH);
         let maxAbs = 0;
         for (let i = 0; i < nb; i++) { const a = Math.abs(prof.bins[i]); if (a > maxAbs) maxAbs = a; }
         const plotAvail = layout.plotRight - r.px2 - 8;
@@ -53675,7 +53735,7 @@ class VolProfileObject extends OverlayBase {
             for (let i = 0; i < nb; i++) {
                 const v = prof.bins[i];
                 if (!isFinite(v) || v === 0) continue;
-                const p0 = prof.pLo + i * binH, p1 = p0 + binH;
+                const p0 = edge(i), p1 = edge(i + 1);
                 const yb = yS.valToPix(p0), yt = yS.valToPix(p1);
                 if (!isFinite(yb) || !isFinite(yt)) continue;
                 const top = Math.min(yt, yb), bot = Math.max(yt, yb);
@@ -53699,19 +53759,12 @@ class VolProfileObject extends OverlayBase {
             ctx.moveTo(r.px1, y);
             ctx.lineTo(lineR, y);
             ctx.stroke();
-            // V423: the mode tag — 'OI' / 'CVD' (perp) / 'CVDs' (spot);
-            // a legacy snapshot carries only metric ('cvd' → 'CVD').
-            const tag = (prof.mode === 'cvd-spot') ? 'CVDs'
-                : (prof.mode === 'cvd-perp' || prof.metric === 'cvd') ? 'CVD' : 'OI';
-            // V425: the resolved CoinGlass interval when the availability
-            // ladder ESCALATED past the kline tf's mirror — «OI·15m +1.2M»:
-            // the coarser row grid (5m OI history may not reach the range's
-            // start, 15m does — the user's «минимум, в котором все есть») is
-            // visible on the band, never silent.
-            const ivTag = (prof.flowIv && prof.flowIvBase && prof.flowIv !== prof.flowIvBase
-                && prof.flowIvLabel) ? '\u00b7' + prof.flowIvLabel : '';
-            const label = tag + ivTag + ' ' + VolProfileObject._fmtFlow(prof.pocVal)
-                + (prof.approx ? ' \u2248' : '');
+            // V445: the POC label shows the PRICE (юзер: «пок линии ои и
+            // свд не показывают цену. Лучше цену туда вместо текущей
+            // инфы») — the mode tag and the escalated-iv tag stay, the
+            // signed Δ value is gone (it is what the histogram itself
+            // shows; the V425 «·15m» identity is preserved).
+            const label = VolProfileObject.flowPocLabel(prof);
             ctx.font = 'bold 5px monospace';
             ctx.textAlign = 'left';
             ctx.textBaseline = 'middle';
@@ -57566,8 +57619,16 @@ class AxisAPI {
         const yCfg = this._ctx.config.settings.yAxis;
         if (!yCfg.panels) yCfg.panels = {};
         if (!yCfg.panels[pId]) yCfg.panels[pId] = {};
+        const prevMode = yCfg.panels[pId].mode;
         yCfg.panels[pId].mode = mode;
         this._ctx.markAllDirtyAndRender();
+        // V445: the vol-profile bin grid follows the chart's scale —
+        // recompute the bands from their resident caches (0 network) so the
+        // bricks stay uniform after a Lin/Log/% flip.
+        if (prevMode !== mode && typeof window !== 'undefined'
+            && typeof window.__volProfileScaleRecompute === 'function') {
+            try { window.__volProfileScaleRecompute(this); } catch (_) {}
+        }
 
     }
 
@@ -108813,21 +108874,44 @@ window.__cgV267 = (function () {
         const qs = params ? '?' + new URLSearchParams(params).toString() : '';
         let path = '';
         try { path = new URL(url).pathname; } catch (e) { path = url; }
+        const CG_GET_TIMEOUT_MS = 15000;   // V445: a stalled CoinGlass answer must not hang the flow ladder forever
         for (let attempt = 0; ; attempt++) {
             let resp;
+            // V445: hard per-attempt timeout — without an external signal the
+            // fetch had NO deadline and a stalled CG answer hung the OI/CVD
+            // ladder indefinitely («иногда он грузит ои и свд быстро, а
+            // иногда стоит и ждет оочень долго»). An external signal still
+            // wins: its abort propagates and keeps the intentional-cancel
+            // contract (AbortError rethrow); OUR OWN timeout is retriable.
+            const ctrl = (typeof AbortController === 'function') ? new AbortController() : null;
+            let timer = null;
+            if (ctrl) {
+                if (signal) {
+                    if (signal.aborted) { try { ctrl.abort(); } catch (_) {} }
+                    else { try { signal.addEventListener('abort', () => { try { ctrl.abort(); } catch (_) {} }, { once: true }); } catch (_) {} }
+                }
+                timer = setTimeout(() => { try { ctrl.abort(); } catch (_) {} }, CG_GET_TIMEOUT_MS);
+            }
             try {
                 resp = await fetch(url + qs, { headers: Object.assign({
                     'Accept': 'application/json',
                     'encryption': 'true',
                     'cache-ts-v2': ts,
                     'req-time': ts,
-                }, extraHeaders || {}), signal });
+                }, extraHeaders || {}), signal: ctrl ? ctrl.signal : signal });
             } catch (netErr) {
                 // V268: an aborted request is intentional (superseded fetch /
-                // overlay switched off) — never retry it.
-                if (netErr && netErr.name === 'AbortError') throw netErr;
+                // overlay switched off) — never retry it. V445: OUR OWN
+                // timeout also arrives as AbortError — that one IS retriable.
+                if (netErr && netErr.name === 'AbortError') {
+                    if (signal && signal.aborted) throw netErr;
+                    if (attempt < maxRetries) { await sleep(600 * (attempt + 1)); continue; }
+                    throw new Error('cg timeout after ' + CG_GET_TIMEOUT_MS + 'ms');
+                }
                 if (attempt < maxRetries) { await sleep(600 * (attempt + 1)); continue; }
                 throw new Error('cg network: ' + netErr.message);
+            } finally {
+                if (timer) { clearTimeout(timer); timer = null; }
             }
             if (resp.status === 429 || resp.status >= 501) {
                 if (attempt < maxRetries) { await sleep(800 * (attempt + 1)); continue; }
@@ -131841,6 +131925,61 @@ function validateStrategy(ast) {
         `Rename the rules (e.g. ${nm}Long / ${nm}Short) to give each its own state.`
       );
     }
+  }
+
+  // V444 — vol-target shorthand inside leverage() is the most misread
+  // feature of the DSL: `leverage(vol(100))` reads 100 as a TARGET in %/yr
+  // (lev = clamp(100/realized-vol%, 1, cap)), NOT as a 100-bar window. When
+  // the market gets wild the leverage falls to the x1 floor and the user
+  // sees "high volatility lowers my leverage" (observed on ZEC 1d: chop
+  // 2023-24 -> x3, pump 2025-26 -> x1). Surface an INFO with the exact
+  // formula and the follow-vol opposite form.
+  const __isPureVolCall = (nd) => {
+    if (!nd || typeof nd !== 'object' || nd.type !== 'Call') return false;
+    const nm = typeof nd.callee === 'string' ? nd.callee : nd.callee && nd.callee.name;
+    return nm === 'vol' || nm === 'voltarget';
+  };
+  const __firstNumArg = (callNode) => {
+    const a = callNode && Array.isArray(callNode.args) ? callNode.args[0] : null;
+    return (a && a.type === 'Number' && isFinite(a.value)) ? a.value : null;
+  };
+  const volLevTargets = [];
+  const scanAction = (a) => {
+    if (!a || typeof a !== 'object') return;
+    if (a.type === 'SetLeverage' && __isPureVolCall(a.value)) {
+      const t = __firstNumArg(a.value);
+      if (t !== null) volLevTargets.push(t);
+    }
+    if (a.type === 'Assignment' && a.target && a.target.name === 'leverage' &&
+        __isPureVolCall(a.value)) {
+      const t = __firstNumArg(a.value);
+      if (t !== null) volLevTargets.push(t);
+    }
+    // per-order .leverage(vol(t)): the AST stores the node on action.leverage
+    // (runtime reads action.leverage at 13004/13167); a.options.leverage is
+    // the raw pre-normalization shape.
+    const perOrder = (a.leverage !== undefined) ? a.leverage
+      : (a.options && a.options.leverage !== undefined) ? a.options.leverage : null;
+    if (perOrder && __isPureVolCall(perOrder)) {
+      const t = __firstNumArg(perOrder);
+      if (t !== null) volLevTargets.push(t);
+    }
+    if (Array.isArray(a.statements)) for (const st of a.statements) scanAction(st);
+  };
+  for (const r of ast.rules || []) scanAction(r.action);
+  for (const st of ast.initActions || []) scanAction(st);
+  if (volLevTargets.length) {
+    warnings.push(
+      `INFO: leverage(vol(${volLevTargets[0]})) is the VOL-TARGET spec, not a window — ` +
+      `${volLevTargets[0]} is the TARGET annualized volatility in %. ` +
+      `lev = clamp(${volLevTargets[0]} / realized-vol%, 1, cap): default window 30 bars, cap 6 ` +
+      `(override: vol(target, window, cap)), applied at entries only. ` +
+      `HIGHER volatility -> LOWER leverage (floor x1); quiet market -> leverage grows to the cap. ` +
+      `That is why chop gets x2-3 and a wild pump gets x1. ` +
+      `For the OPPOSITE (leverage follows volatility up): ` +
+      `leverage = clip(vol(100) * 1.5, 1, 3) — here 100 IS the window in bars, vol() returns ` +
+      `a decimal (1.0 = 100%/yr); tune the multiplier and clip bounds to taste.`
+    );
   }
 
   for (const rule of ast.rules || []) {
@@ -168063,9 +168202,9 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
     /** V426: the object's CURRENT mode's flow-cache slot ARRAY. Legacy
      *  single-object slots (pre-V426 in-memory state, test mocks) are
      *  wrapped; 'volume' has no flow cache at all. */
-    function _vpFlowSlots(obj) {
+    function _vpFlowSlots(obj, modeKey) {
         if (!obj || obj.kind !== 'flow') return [];
-        var mk = _vpModeKey(obj);
+        var mk = modeKey || _vpModeKey(obj);
         if (mk === 'volume') return [];
         var s = obj._flowCaches && obj._flowCaches[mk];
         if (!s) return [];
@@ -168318,7 +168457,22 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
      *  disables the time filter — the unit-test entry). pLo/pHi double as
      *  the range min/max drawn on the band (min low / max high of the kept
      *  candles), so drags update them in the same pass. */
-    function _vpComputeCols(t, h, l, v, n, tfMs, x1, x2) {
+    /** V445: the chart's price-scale mode → log binning. The volume-profile
+     *  bins follow the chart's SCALE so bricks stay visually uniform: on a
+     *  log chart equal pixel heights mean equal price RATIOS, so the bin
+     *  edges are uniform in ln(price); linear charts keep the classic
+     *  uniform-in-price grid. Degenerate data (lo ≤ 0) always falls back to
+     *  linear. api may be null (recalc paths) — _vpApi falls back to the
+     *  global chart facade. */
+    function _vpChartLog(api) {
+        try {
+            var a = _vpApi(api);
+            if (a && typeof a.getYScaleMode === 'function') return a.getYScaleMode('main') === 'log';
+        } catch (_) {}
+        return false;
+    }
+
+    function _vpComputeCols(t, h, l, v, n, tfMs, x1, x2, logBins) {
         var lo = Infinity, hi = -Infinity, totalVol = 0, kept = 0, i, tv;
         for (i = 0; i < n; i++) {
             tv = t[i];
@@ -168331,7 +168485,16 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
             kept++;
         }
         if (!kept || !(hi > lo) || !(totalVol > 0)) return null;
+        // V445: the bin grid follows the CHART'S SCALE — on a log chart the
+        // edges are uniform in ln(price) (equal PIXEL heights per brick —
+        // the «брики становятся шире внизу на лог скейле» fix), on a linear
+        // chart the classic uniform-in-price grid. The linear expressions
+        // below are byte-identical with the pre-V445 math (binH precomputed,
+        // lo + k·binH edges) — linear bit-parity guaranteed.
+        var logB = !!logBins && lo > 0 && hi > lo;
         var binH = (hi - lo) / _VP_BINS;
+        var ll0 = 0, stepL = 0;
+        if (logB) { ll0 = Math.log(lo); stepL = (Math.log(hi) - ll0) / _VP_BINS; }
         var bins = new Array(_VP_BINS);
         for (i = 0; i < _VP_BINS; i++) bins[i] = 0;
         for (i = 0; i < n; i++) {
@@ -168345,15 +168508,24 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
                 // listing candles): overlap weighting would give it 0 volume
                 // (min(h,b1)-max(l,b0) ≤ 0 everywhere) — put the full volume
                 // into the bin containing its single price.
-                var bi = Math.min(_VP_BINS - 1, Math.max(0, Math.floor((cl - lo) / binH)));
+                var bi = logB
+                    ? Math.min(_VP_BINS - 1, Math.max(0, Math.floor((Math.log(cl) - ll0) / stepL)))
+                    : Math.min(_VP_BINS - 1, Math.max(0, Math.floor((cl - lo) / binH)));
                 bins[bi] += vol;
                 continue;
             }
             var span = ch - cl;
-            var i0 = Math.min(_VP_BINS - 1, Math.max(0, Math.floor((cl - lo) / binH)));
-            var i1 = Math.min(_VP_BINS - 1, Math.max(0, Math.floor((ch - lo) / binH)));
+            var i0, i1;
+            if (logB) {
+                i0 = Math.min(_VP_BINS - 1, Math.max(0, Math.floor((Math.log(cl) - ll0) / stepL)));
+                i1 = Math.min(_VP_BINS - 1, Math.max(0, Math.floor((Math.log(ch) - ll0) / stepL)));
+            } else {
+                i0 = Math.min(_VP_BINS - 1, Math.max(0, Math.floor((cl - lo) / binH)));
+                i1 = Math.min(_VP_BINS - 1, Math.max(0, Math.floor((ch - lo) / binH)));
+            }
             for (var b = i0; b <= i1; b++) {
-                var b0 = lo + b * binH, b1 = b0 + binH;
+                var b0 = logB ? Math.exp(ll0 + b * stepL) : lo + b * binH;
+                var b1 = logB ? Math.exp(ll0 + (b + 1) * stepL) : b0 + binH;
                 var ov = Math.min(ch, b1) - Math.max(cl, b0);
                 if (ov > 0) bins[b] += vol * ov / span;
             }
@@ -168369,21 +168541,28 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
             if (below >= above) { vaVol += below; a--; }
             else { vaVol += above; z++; }
         }
+        // V445: the VA bounds ride on EXPLICIT BIN INDICES (a..z) — the
+        // renderer fills exactly bins a..z and draws VAL/VAH at their exact
+        // edges, so the lines can never float off the filled bricks (the
+        // «нижняя линия вольюм эреа выше последнего закрашенного брика»
+        // class). val/vah stay for old readers/snapshots.
         return {
             pLo: lo, pHi: hi, bins: bins,
-            pocPrice: lo + (poc + 0.5) * binH,
-            vah: lo + (z + 1) * binH,
-            val: lo + a * binH,
+            pocPrice: logB ? Math.exp(ll0 + (poc + 0.5) * stepL) : lo + (poc + 0.5) * binH,
+            vah: logB ? Math.exp(ll0 + (z + 1) * stepL) : lo + (z + 1) * binH,
+            val: logB ? Math.exp(ll0 + a * stepL) : lo + a * binH,
+            vaLoIdx: a, vaHiIdx: z,
+            logBins: logB,
             totalVol: totalVol, nBars: kept,
         };
     }
 
     /** Object-array entry (unit tests): bins ALL passed candles — the time
      *  filter is the caller's job (same contract as V413). */
-    function _vpCompute(candles) {
+    function _vpCompute(candles, logBins) {
         if (!candles || !candles.length) return null;
         var cols = _vpToCols(candles);
-        return _vpComputeCols(cols.t, cols.h, cols.l, cols.v, cols.n, Infinity, 0, Infinity);
+        return _vpComputeCols(cols.t, cols.h, cols.l, cols.v, cols.n, Infinity, 0, Infinity, logBins);
     }
 
     function _vpApi(api) {
@@ -168551,11 +168730,11 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
         }
         return s.covStart <= x1 && x2 <= s.covEnd;
     }
-    function _vpFlowCovers(obj, x1, x2, tfMs) {
-        return !!_vpFlowCacheFind(obj, x1, x2, tfMs);
+    function _vpFlowCovers(obj, x1, x2, tfMs, modeKey) {
+        return !!_vpFlowCacheFind(obj, x1, x2, tfMs, modeKey);
     }
-    function _vpFlowCacheFind(obj, x1, x2, tfMs) {
-        var slots = _vpFlowSlots(obj), best = null, bestIv = 0;
+    function _vpFlowCacheFind(obj, x1, x2, tfMs, modeKey) {
+        var slots = _vpFlowSlots(obj, modeKey), best = null, bestIv = 0;
         for (var i = 0; i < slots.length; i++) {
             var s = slots[i];
             if (!_vpFlowSlotCovers(s, x1, x2, tfMs)) continue;
@@ -168575,22 +168754,53 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
      *  weighting as the volume profile). POC = the strongest |Δ| bin.
      *  Flow rows falling into kline-grid gaps (no candle) are dropped —
      *  their Δ has no price extent to live on. */
-    function _vpComputeFlowCols(c, fc, x1, x2) {
+    function _vpComputeFlowCols(c, fc, x1, x2, logBins) {
         if (!c || !c.n || !fc || !fc.pts || !fc.pts.length) return null;
         var tfMs = c.tfMs, pts = fc.pts, pn = pts.length, n = c.n;
-        var flows = new Array(n), fi = 0, i, j, fv, any = false;
-        for (i = 0; i < n; i++) {
-            var t0 = c.t[i], t1 = t0 + tfMs, f = 0;
-            while (fi < pn && pts[fi].timestamp < t0) fi++;
-            j = fi;
-            while (j < pn && pts[j].timestamp < t1) {
-                fv = Number(pts[j].value);
-                if (isFinite(fv)) f += fv;
-                j++;
+        var flows = new Array(n), i, j, fv, any = false;
+        var ivMs = (_VP_CG_IV_MS && _VP_CG_IV_MS[fc.iv]) || fc.tfMs || tfMs;
+        if (ivMs > tfMs) {
+            // V445 COARSE-ROW SPREADING (the «дважды смотрел свд на одном
+            // участке — разные POC и совсем разная форма» fix): a COARSE
+            // flow row (iv > tf — the availability ladder escalated) used to
+            // be summed into the ONE candle containing its timestamp, so the
+            // same range served from a coarse slot painted a totally
+            // different histogram (a whole hour's Δ on one 5m candle) with a
+            // different POC. Now the row's Δ is spread across the candles
+            // its [T, T+iv) window overlaps, ∝ each candle's time-overlap
+            // fraction — coarse and fine serves agree in shape (same totals,
+            // smooth spread); rows falling into kline-grid gaps are dropped
+            // exactly as before (no price extent to live on). Fine rows
+            // (iv ≤ tf) keep the V422 exact per-candle walk bit-for-bit.
+            for (i = 0; i < n; i++) flows[i] = 0;
+            var ci = 0;
+            for (var r = 0; r < pn; r++) {
+                var rt = pts[r].timestamp, rv = Number(pts[r].value);
+                if (!isFinite(rv)) continue;
+                while (ci < n && c.t[ci] + tfMs <= rt) ci++;
+                for (var k = ci; k < n && c.t[k] < rt + ivMs; k++) {
+                    var ovT = Math.min(rt + ivMs, c.t[k] + tfMs) - Math.max(rt, c.t[k]);
+                    if (ovT > 0) {
+                        flows[k] += rv * ovT / ivMs;
+                        if (flows[k] !== 0) any = true;
+                    }
+                }
             }
-            fi = j;   // candles are disjoint + ascending — one walk
-            flows[i] = f;
-            if (f !== 0) any = true;
+        } else {
+            var fi = 0;
+            for (i = 0; i < n; i++) {
+                var t0 = c.t[i], t1 = t0 + tfMs, f = 0;
+                while (fi < pn && pts[fi].timestamp < t0) fi++;
+                j = fi;
+                while (j < pn && pts[j].timestamp < t1) {
+                    fv = Number(pts[j].value);
+                    if (isFinite(fv)) f += fv;
+                    j++;
+                }
+                fi = j;   // candles are disjoint + ascending — one walk
+                flows[i] = f;
+                if (f !== 0) any = true;
+            }
         }
         if (!any) return null;
         var lo = Infinity, hi = -Infinity, kept = 0, tv, lv, hv;
@@ -168604,10 +168814,14 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
             kept++;
         }
         if (!kept || !(hi > lo)) return null;
+        // V445: the bin grid follows the chart's scale (see _vpComputeCols).
+        var logB = !!logBins && lo > 0 && hi > lo;
         var binH = (hi - lo) / _VP_BINS;
+        var ll0 = 0, stepL = 0;
+        if (logB) { ll0 = Math.log(lo); stepL = (Math.log(hi) - ll0) / _VP_BINS; }
         var bins = new Array(_VP_BINS);
         for (i = 0; i < _VP_BINS; i++) bins[i] = 0;
-        var sumPos = 0, sumNeg = 0, net = 0, f2, cl, ch, k;
+        var sumPos = 0, sumNeg = 0, net = 0, f2, cl, ch;
         for (i = 0; i < n; i++) {
             tv = c.t[i];
             if (!(tv + tfMs > x1 && tv <= x2)) continue;
@@ -168616,14 +168830,23 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
             cl = c.l[i]; ch = c.h[i];
             if (!(ch > cl)) {
                 // zero-span candle — the whole Δ into its single price bin
-                k = Math.min(_VP_BINS - 1, Math.max(0, Math.floor((cl - lo) / binH)));
-                bins[k] += f2;
+                var kb = logB
+                    ? Math.min(_VP_BINS - 1, Math.max(0, Math.floor((Math.log(cl) - ll0) / stepL)))
+                    : Math.min(_VP_BINS - 1, Math.max(0, Math.floor((cl - lo) / binH)));
+                bins[kb] += f2;
             } else {
                 var span = ch - cl;
-                var i0 = Math.min(_VP_BINS - 1, Math.max(0, Math.floor((cl - lo) / binH)));
-                var i1 = Math.min(_VP_BINS - 1, Math.max(0, Math.floor((ch - lo) / binH)));
+                var i0, i1;
+                if (logB) {
+                    i0 = Math.min(_VP_BINS - 1, Math.max(0, Math.floor((Math.log(cl) - ll0) / stepL)));
+                    i1 = Math.min(_VP_BINS - 1, Math.max(0, Math.floor((Math.log(ch) - ll0) / stepL)));
+                } else {
+                    i0 = Math.min(_VP_BINS - 1, Math.max(0, Math.floor((cl - lo) / binH)));
+                    i1 = Math.min(_VP_BINS - 1, Math.max(0, Math.floor((ch - lo) / binH)));
+                }
                 for (var b = i0; b <= i1; b++) {
-                    var b0 = lo + b * binH, b1 = b0 + binH;
+                    var b0 = logB ? Math.exp(ll0 + b * stepL) : lo + b * binH;
+                    var b1 = logB ? Math.exp(ll0 + (b + 1) * stepL) : b0 + binH;
                     var ov = Math.min(ch, b1) - Math.max(cl, b0);
                     if (ov > 0) bins[b] += f2 * ov / span;
                 }
@@ -168639,8 +168862,9 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
         if (!(pocAbs > 0)) return null;
         return {
             pLo: lo, pHi: hi, bins: bins,
-            pocPrice: lo + (poc + 0.5) * binH,
+            pocPrice: logB ? Math.exp(ll0 + (poc + 0.5) * stepL) : lo + (poc + 0.5) * binH,
             pocVal: bins[poc],
+            logBins: logB,
             sumPos: sumPos, sumNeg: sumNeg, net: net,
             nBars: kept,
         };
@@ -168699,21 +168923,37 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
             }
             return;
         }
-        if (Date.now() - (obj._flowFailAt || 0) < _VP_FLOW_FAIL_MS
-            && !opts.forceFlow && !opts.force) {
-            if (!opts.silent) { obj._loading = false; _vpStopPaceObj(obj); }
-            return;
-        }
         // V423: the mode → CoinGlass series spec. 'cvd-spot' is the ONLY
         // spot consumer here (market:'spot' — flowSymbol routes to the
         // aggregated_spot_buy_sell_coin aggregate); OI and cvd-perp stay
         // on the futures market.
-        var modeKey = _vpModeKey(obj);                       // 'oi' | 'cvd-fut' | 'cvd-spot'
+        // V445: opts.flowMode OVERRIDES the object's current mode — the
+        // background prefetch fetches the band's OTHER modes with the same
+        // machinery (the landing keys off modeKey, so a foreign-mode run
+        // lands into ITS OWN slot and, being cacheOnly, never paints).
+        var modeKey = (opts && (opts.flowMode === 'oi' || opts.flowMode === 'cvd-fut'
+            || opts.flowMode === 'cvd-spot')) ? opts.flowMode
+            : _vpModeKey(obj);                       // 'oi' | 'cvd-fut' | 'cvd-spot'
+        // V445: the fail gate is PER MODE — the background prefetch of the
+        // other modes (see _vpKickFlowPrefetch) must not be blocked by (or
+        // block) the visible mode's failures.
+        var ffm = obj._flowFailM || (obj._flowFailM = {});
+        if (Date.now() - (ffm[modeKey] || 0) < _VP_FLOW_FAIL_MS
+            && !opts.forceFlow && !opts.force) {
+            if (!opts.silent) { obj._loading = false; _vpStopPaceObj(obj); }
+            return;
+        }
         var metric = (modeKey === 'oi') ? 'oi' : 'cvd';
         var market = (modeKey === 'cvd-spot') ? 'spot' : 'fut';
         var tag = _VP_MODE_TAGS[modeKey] || 'OI';
         var spec = { metric: metric, market: market, exchanges: _VP_FLOW_AGG.slice(), pair: obj._flowPair };
-        var seq = ++obj._flowSeq;
+        // V445: the stale-landing seq is PER MODE — parallel background
+        // prefetches of the other modes can never supersede this run, and a
+        // mode toggle supersedes only its own mode's in-flight fetch (the
+        // staleMode guard below keeps a stale mode's landing from painting).
+        var seqs = obj._flowSeqM || (obj._flowSeqM = {});
+        seqs[modeKey] = (seqs[modeKey] || 0) + 1;
+        var seq = seqs[modeKey];
         // V426: the first in-range candle's open on the KLINE grid — the
         // reach-test anchor. t0 > winStart always (x1 ≥ winStart + pad + tf),
         // so a missing x1r (legacy caller) degrades to the stricter
@@ -168825,7 +169065,7 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
         }
 
         function attempt() {
-            if (seq !== obj._flowSeq) return;   // superseded (mode toggled / newer fetch)
+            if (seq !== seqs[modeKey]) return;   // superseded (mode toggled / newer fetch of THIS mode)
             var load = fetchAt();
             if (!load || typeof load.then !== 'function') {
                 if (!opts.silent) {
@@ -168835,7 +169075,12 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
                 return;
             }
             load.then(function (rows) {
-                if (seq !== obj._flowSeq) return;   // superseded mid-ladder
+                if (seq !== seqs[modeKey]) return;   // superseded mid-ladder
+                // V445: the object's mode moved on while this fetch flew —
+                // the landing may still CACHE (the rows are exact for their
+                // own mode's slot), but it must never paint or clear the NEW
+                // mode's state.
+                var staleMode = _vpModeKey(obj) !== modeKey;
                 // RAW flowPoints first: for OI these are LEVELS — the reach
                 // test MUST run on them (the first in-range Δ needs the
                 // pre-window LEVEL row; testing the DIFFED points would
@@ -168870,7 +169115,7 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
                 if (!opts.silent && obj._loading) { obj._loading = false; _vpStopPaceObj(obj); }
                 if (!raw.length) {
                     // the whole ladder came back empty — the V422 pill
-                    if (!opts.silent) {
+                    if (!opts.silent && !staleMode) {
                         obj._err = 'OI/CVD: no ' + tag + ' data (' + obj._flowPair + ', '
                             + (modeKey === 'cvd-spot' ? 'spot ' : '') + 'aggregated)';
                         _vpRepaint(api);
@@ -168889,16 +169134,16 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
                     // than the range). The exact rows are cached for
                     // right-shifted windows, but THIS range is not drawn —
                     // the honest pill names the first available day.
-                    obj._flowFailAt = Date.now();
+                    ffm[modeKey] = Date.now();
                     land(rawEff, ivEff, rawEff[0].timestamp, raw0);
-                    if (!opts.silent) {
+                    if (!opts.silent && !staleMode) {
                         obj._err = tag + ': no data before '
                             + new Date(rawEff[0].timestamp).toISOString().slice(0, 10);
                         _vpRepaint(api);
                     }
                     return;
                 }
-                obj._flowFailAt = 0;
+                ffm[modeKey] = 0;
                 // V423: the landing writes the MODE'S OWN slot (modeKey is part
                 // of the cache identity, structurally — the map pick in
                 // _vpFlowCovers can never serve it under another mode). The map
@@ -168908,17 +169153,51 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
                 // escalation coexists with the fine slot instead of
                 // destroying it), carrying raw0 for the exactness gate.
                 land(rawEff, ivEff, winStart, raw0);
-                if (opts.cacheOnly) return;
+                if (opts.cacheOnly || staleMode) return;   // V445: a stale mode's landing caches, never paints
                 if (!opts.silent) { obj._err = null; }
                 _vpApplyFromCache(obj, api, opts, obj._cache);
             }).catch(function () {
-                if (seq !== obj._flowSeq) return;
+                if (seq !== seqs[modeKey]) return;
                 if (!opts.silent && obj._loading) { obj._loading = false; _vpStopPaceObj(obj); }
-                obj._flowFailAt = Date.now();
-                if (!opts.silent) { obj._err = 'OI/CVD: fetch failed'; _vpRepaint(api); }
+                ffm[modeKey] = Date.now();
+                if (!opts.silent && _vpModeKey(obj) === modeKey) { obj._err = 'OI/CVD: fetch failed'; _vpRepaint(api); }
             });
         }
         attempt();
+    }
+
+    /** V445 FLOW PREFETCH (юзер: «если мы растянули инструмент, пусть он
+     *  изначально уже грузит в фоне ои и свд. И кст, иногда он грузит ои и
+     *  свд быстро, а иногда стоит и ждет оочень долго. Оптимизируй»): as
+     *  soon as a flow band's KLINE window is resident (commit adopt or a
+     *  fetch landing), the band's OTHER flow modes (oi / cvd-fut / cvd-spot)
+     *  are fetched in the BACKGROUND — silent + cacheOnly: the visible
+     *  mode's snapshot, loading state and error pill stay untouched, and
+     *  the ⇄ cycle afterwards paints 0-network. With the per-mode seq/fail
+     *  gates the parallel runs cannot supersede each other; each kick is
+     *  debounced (2s/mode) and a mode that just hard-missed waits out its
+     *  negative cache. */
+    function _vpKickFlowPrefetch(obj, api, slot) {
+        try {
+            if (!obj || obj.kind !== 'flow' || !slot || !slot.n) return;
+            var x1 = Math.min(obj.x1, obj.x2), x2 = Math.max(obj.x1, obj.x2);
+            if (!isFinite(x1) || !isFinite(x2) || !(x2 > x1)) return;
+            var cur = _vpModeKey(obj);
+            var ffm = obj._flowFailM || (obj._flowFailM = {});
+            var kicked = obj._pfKickAt || (obj._pfKickAt = {});
+            var now = Date.now();
+            var cycle = ['oi', 'cvd-fut', 'cvd-spot'];
+            for (var i = 0; i < cycle.length; i++) {
+                var mk = cycle[i];
+                if (mk === cur) continue;
+                if (now - (kicked[mk] || 0) < 2000) continue;          // kick debounce
+                if (now - (ffm[mk] || 0) < _VP_FLOW_FAIL_MS) continue; // recent hard miss
+                if (_vpFlowCacheFind(obj, x1, x2, slot.tfMs, mk)) continue; // covered 0-network
+                kicked[mk] = now;
+                _vpRunFlow(obj, api, { silent: true, cacheOnly: true, forceFlow: true, flowMode: mk },
+                    slot.tf, slot.tfMs, slot.reqStart, slot.reqEnd, x1);
+            }
+        } catch (_) {}
     }
 
     /** Recompute obj.profile from a cache slot for the CURRENT range (the
@@ -168941,6 +169220,7 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
         // cache (no CoinGlass involvement at all).
         var prof;
         var mk = _vpModeKey(obj);
+        var logB = _vpChartLog(api);   // V445: bins follow the chart's scale
         if (mk !== 'volume') {
             // V426: the FINEST-iv flow slot COVERING the current range (the
             // multi-slot scan) against THIS kline slot's grid — not just "the
@@ -168948,9 +169228,9 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
             // resolutions are resident, and the range decides which serves.
             var fc = _vpFlowCacheFind(obj, x1, x2, c.tfMs);
             if (!fc || !fc.pts || !fc.pts.length) return false;
-            prof = _vpComputeFlowCols(c, fc, x1, x2);
+            prof = _vpComputeFlowCols(c, fc, x1, x2, logB);
         } else {
-            prof = _vpComputeCols(c.t, c.h, c.l, c.v, c.n, c.tfMs, x1, x2);
+            prof = _vpComputeCols(c.t, c.h, c.l, c.v, c.n, c.tfMs, x1, x2, logB);
         }
         if (!prof) {
             obj._err = (mk !== 'volume') ? 'no flow data in the range' : 'no candles in the range';
@@ -169012,7 +169292,7 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
                 if (ohlc._x[chk] < ohlc._x[chk - 1]) return;
             }
             var chTf = ohlc._intervalMs || 60000;
-            var prof = _vpComputeCols(ohlc._x, ohlc.high, ohlc.low, ohlc.vol, ohlc.count, chTf, x1, x2);
+            var prof = _vpComputeCols(ohlc._x, ohlc.high, ohlc.low, ohlc.vol, ohlc.count, chTf, x1, x2, _vpChartLog(null));
             if (!prof) return;
             var c = obj._cache;
             prof.tf = _vpTfLabel(chTf);
@@ -169102,6 +169382,10 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
         // stage may still be due; it runs against the adopted slot's OWN
         // req-window (the two caches' coverage gates stay aligned).
         if (!opts.force && _vpAdoptWarm(obj, api, opts)) {
+            // V445 FLOW PREFETCH: the adopted kline window is resident — the
+            // band's other flow modes warm up in the background (the commit
+            // itself paints 0-network; the ⇄ cycle afterwards too).
+            if (obj.kind === 'flow') _vpKickFlowPrefetch(obj, api, obj._cache);
             // V423: volume mode (classic kind or the flow band's VP mode) is
             // DONE after the adopt — no CoinGlass stage exists for it.
             if (obj.kind !== 'flow' || _vpModeKey(obj) === 'volume') return;
@@ -169221,6 +169505,10 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
                 approx: !!(plan && plan.approx),
                 fetchedAt: Date.now(),
             });
+            // V445 FLOW PREFETCH: the kline window is resident — warm the
+            // band's OTHER flow modes in the background (silent + cacheOnly:
+            // the visible mode's snapshot/loading state stay untouched).
+            if (obj.kind === 'flow') _vpKickFlowPrefetch(obj, api, obj._cache);
             if (opts.cacheOnly) {
                 // V422: the restore warm-up fills the flow cache too (the
                 // snapshot itself stays untouched). V423: only for a FLOW
@@ -169835,6 +170123,24 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
     }
 
     /** onObjectAdded hook — fresh draw or restore: fetch only when needed. */
+    /** V445: the chart's price-scale mode changed — recompute every profile
+     *  band from its resident cache (0 network) so the bin grid follows the
+     *  chart (uniform bricks on log, classic on linear). Bands without a
+     *  covering cache keep their stored snapshot (its own logBins flag keeps
+     *  render consistent until the next fetch). */
+    window.__volProfileScaleRecompute = function (api) {
+        try {
+            var a = _vpApi(api);
+            var objs = (a && typeof a.getAllObjects === 'function') ? a.getAllObjects() : [];
+            for (var i = 0; i < objs.length; i++) {
+                var o = objs[i];
+                if (!o || o.type !== 'volprofile') continue;
+                _vpApplyFromCache(o, a, {}, o._cache);
+            }
+            _vpRepaint(a);
+        } catch (_) {}
+    };
+
     window.__volProfileReconcile = function (api, obj) {
         try {
             _vpHookBus();
@@ -169913,6 +170219,13 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset) {
             var i = _VP_MODE_CYCLE.indexOf(obj.mode);
             if (i < 0) i = 1;   // a legacy/unknown mode → start from 'oi'
             obj.mode = _VP_MODE_CYCLE[(i + 1) % _VP_MODE_CYCLE.length];
+            // V445: per-mode seq bump + per-mode fail reset (the NEW mode's
+            // own stale-landing guard; legacy fields stay for old readers).
+            var mkNew = _vpModeKey(obj);
+            var seqsT = obj._flowSeqM || (obj._flowSeqM = {});
+            seqsT[mkNew] = (seqsT[mkNew] || 0) + 1;
+            var ffmT = obj._flowFailM || (obj._flowFailM = {});
+            ffmT[mkNew] = 0;
             obj._flowSeq = (obj._flowSeq || 0) + 1;
             obj._flowFailAt = 0;
             obj.profile = null;   // the old mode's histogram must not linger under the new one
