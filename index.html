@@ -1,4 +1,17 @@
 <!DOCTYPE html>
+<!-- V448 — АКТИВНЫЙ ТАБ: КОМПАКТНЫЕ КАРТОЧКИ ×2, ТЕКУЩИЙ АССЕТ+ТФ ПЕРВЫМИ, ПАРАЛЛЕЛЬНАЯ ЗАГРУЗКА, ФОЛДЫ + TF-ФИЛЬТР, 📐-КНОПКА ЛЭЙАУТА, ДАБЛ-ТАП НА ТАЧЕ, СКРОЛЛ ТУЛЗ-БАРА, ГЛУБИНА ВАТЧЕРОВ 4000. Запрос юзера: «Карточки в активных стратегиях все еще большие, будто даже больше чем были. Нужно минимум в 2 раза меньше в высоту. Первым делом в них должны быть карточки текущего ассета и тф. Когда открываю активные, то пишут что нет сигналов а потом медленно заполняются — нужно убыстрить, первым делом те, что на текущем графике. Часть стратегий активных все равно пишет что нет сигналов, хотя они есть (пример — KVO на дневном эфире). Чтобы можно было сворачивать ассеты, и кнопки фолд все / анфолд все / фолд кроме текущего. Таймфреймы не текущие тоже группировать в ассете с фолдом. Фильтр-линия с кнопками таймфреймов, чтобы полностью скрыть. Все должно запоминаться. Карточки мобильные — бэйджи переносятся и рушат лэйаут, флип на отдельной строке хотя справа него нет ничего. Кнопка сразу применить временный индикатор лэйаут к графику от текущего. Дабл тап не работает — по первому тапу открывает индикаторы. Когда скроллю тулзы пальцем быстро, мув попадает на панель под этой панелью; и если палец остаётся над кнопкой тулза — вылезает подменю с фаворитес». МЕТРИКИ ВСЕГДА ТОЧНЫЕ — без аппроксимаций.
+① КОМПАКТНАЯ КАРТОЧКА ×2 (мобайл ≈70px → ≈34px): строка была плоским списком чипов — на телефоне risk-чип автофлоуился в ПУСТУЮ отдельную строку («флип на отдельной строке, хотя справа него нет ничего»), бэйджи имени переносились (`flex-wrap: wrap`) и рушили лэйаут. Теперь карточка = 4 ячейки: state-чип · строка имени (имя · tf · ×lev · scope — ОДНА строка, nowrap, эллипсис) · ОДНА body-строка (risk-чип + вход/последнее событие + мета «checked … · N bars · REST» инлайн, эллипсис, никогда не переносится) · иконки-действия 📐 ✎ ⏸ 🗑. Десктоп: 4 колонки вместо 5 (мета переехала в body). Кнопка «→ Editor» стала иконкой ✎ — все действия одного размера на телефоне и десктопе.
+② ТЕКУЩИЙ АССЕТ И ТФ ПЕРВЫМИ: сортировка групп — группа ТЕКУЩЕГО СИМВОЛА графика всегда первая, затем группы с открытыми позициями, затем по алфавиту; внутри группы ТФ-сортировка: ТФ текущего графика первым, затем порядок TF_LIST.
+③ БЫСТРАЯ ЗАГРУЗКА («пишут что нет сигналов, а потом медленно заполняются»): (а) ПАРАЛЛЕЛЬНЫЙ ПРЕФЕТЧ — новый bgwatch.prefetchAll() при открытии таба / буте / «↻ Check all» стартует загрузку свечей ВСЕХ self-fetch сим|тф ОДНОВРЕМЕННО (in-flight дедуп по ключу — eval-цикл переиспользует те же промисы; каждый прилёт данных зажигает eval-проход); (б) ПРИОРИТЕТ ПОРЯДКА ОЦЕНКИ — ватчеры на данных графика (0 сеть, бит-в-бит с редактором) оцениваются ПЕРВЫМИ, self-fetch после; (в) ЧЕСТНЫЙ СТАТУС СТРОКИ — пока свечи грузятся, строка пишет «⏳ loading candles…» / «queued…» вместо брехливого «no events yet», busy-флаги fetch-кэша в сигнатуре рендера — статусы появляются/исчезают мгновенно.
+④ «НЕТ СИГНАЛОВ, ХОТЯ ОНИ ЕСТЬ» (KVO 1d ETH, fast 99 / slow 104 / sig 63): ВОСПРОИЗВЕДЕНО И НАЙДЕН КОРЕНЬ — глубина данных. Ватчер фетчил ровно 2000 баров: реплей на 2000 барах даёт FLAT (cover 12-18), на 4000+ — LONG (buy 12-18); пограничный кросс EMA с гигантскими окнами флипается тёплup-краем. FETCH_BARS 2000 → 4000 (4×1000-барные страницы), и ГЛУБИНА БОЛЬШЕ НЕ ДОРОЖЕ: хвостовая страница (probe базы) + ВСЕ head-страницы ПАРАЛЛЕЛЬНО на выигравшей базе (2 RTT независимо от глубины — было 1 последовательная head-страница), сортированный дедуп-мердж по open time (перекрытие страниц на 1 бар — безопасно). Мета строки честно показывает «N bars».
+⑤ ФОЛДЫ И TF-ГРУППЫ («сворачивать ассеты… таймфреймы не текущие тоже группировать в ассете с возможностью фолда»): каждая группа ассета складывается кликом по ▸/▾ или по имени (заголовок показывает n · ▲x ▼y holding); внутри ассета с >1 ТФ — подгруппы по ТФ (заголовок «1d · n · ▲▼», у текущего ТФ тег «· this chart»), не-текущие ТФ по умолчанию СЛОЖЕНЫ, текущий развёрнут. Кнопки в строке вида: «▾ all» (сложить все ассеты), «▴ all» (разложить всё: ассеты + ТФ), «▾ ≠ cur» (сложить всё, кроме текущего ассета; внутри него остаётся развёрнутым только ТФ графика). Всё состояние (фолды ассетов sym→bool, фолды ТФ sym|tf→bool) персистится в ce_dsl_bg_view_v1.
+⑥ TF-ФИЛЬТР («небольшая фильтр линия с кнопками таймфреймов, чтобы полностью скрыть если что. Все должно запоминаться»): тонкая строка под шапкой — чипы ТОЛЬКО присутствующих среди разбуженных ватчеров ТФ (порядок TF_LIST), клик исключает/возвращает ТФ (чип .on = показан), «all» сбрасывает; группы без видимых строк скрываются целиком. Кнопка ◫ полностью прячет строку (остаётся мини-◫ для возврата); выбор ТФ и скрытие строки персистятся там же. Сигнатура рендера включает view-состояние — переключения перерисовываются мгновенно, живой цикл их не затирает.
+⑦ 📐 КНОПКА ЛЭЙАУТА НА КАРТОЧКЕ («сразу применить временный индикатор лэйаут к графику от текущего»): на каждой карточке 📐 строит темп-пресет из индикаторов ЭТОЙ стратегии (маппер V406: те же параметры из @param) через upsertTemp и СРАЗУ грузит на график loadById — один тап, без захода в редактор; тост с именем и числом индикаторов; не маппящиеся индикаторы честно перечисляются в тосте (как 📐 в редакторе).
+⑧ ДАБЛ-ТАП НА ТАЧЕ ПОЧИНЕН: корень — первый тап мгновенно открывал фуллскрин-бэкдроп менеджера индикаторов, второй тап двойного-тапа попадал В БЭКДРОП, а не в кнопку. На coarse-указателе (matchMedia '(pointer: coarse)' + одноразовый touchstart-фолбэк) открытие менеджера ОТКЛАДЫВАЕТСЯ на 380мс: второй тап попадает в кнопку, отменяет отложенное открытие и свапает на Лабу (Active); одиночный тап открывает менеджер с задержкой 380мс; мышинный путь не тронут (мгновенно). Окно двойного тапа 400→450мс.
+⑨ СКРОЛЛ ТУЛЗ-БАРА: (а) touch-action: pan-x + overscroll-behavior: contain на .tools-popup — вертикальный жест, начатый на баре, больше НЕ скроллит панель под ним, горизонтальный флинг не уходит за край бара цепочкой; (б) SCROLL-CATCH ГВАРД фаворитес: пойманный на лету флинг (тап по кнопке при ещё скользящем баре) не взводит 600мс таймер long-press — любой реальный скролл ставит штамп времени, пресс в пределах 400мс после него не взводится вовсе, и Android-контекстменю (~500мс) на таком прессе тоже глотается — подменю больше не вылезает под неподвижным пальцем во время скролла. Slop 10px / pointercancel / scroll-kill / swallow хвостового клика — как были.
+⑩ ПАССИВНОЕ: версия модуля bgwatch v448; сериализация eval-прохода и honest-статусы без изменений; сериализация/рестор ватчеров не тронуты (стейт-схема ст0 совместима).
+РЕГРЕСС: node --check всех script-блоков; vm-прогоны движка (KVO ETH 1d на 1000/2000/3000/4000/5000 барах — глубинная чувствительность задокументирована); Playwright-смоук v448 (рендер Active-таба, фолды/фильтр/персист, 📐-кнопка, статусы загрузки, двойной тап coarse, тулз-бар CSS) — см. verify_v448.js.
+-->
 <!-- V447 — АКТИВНЫЙ ТАБ ПЕРВЫМ, ДАБЛ-ТАП В ХЕДЕРЕ, РИСК СИГНАЛА (ПЕРЕСЕЧЕНИЯ), ФИКС «ЛИНИИ НЕ РЕНДЕРЯТСЯ ДО ПЕРЕЗАГРУЗКИ». Запрос юзера: «Сделай таб с активными стратегиями первым в стратегиях, и открывается по умолчанию. Еще когда я делаю дабл тап на кнопку индикаторов на хэдере на главном экране, то открываются сразу стратегии активные. Еще иногда когда я в эдиторе запускаю стратегию и еще временный лэйаут индикаторный включаю, то линии стратегий на главном графике типа ема, тема и тд, могут не рендериться пока не перезагрузишь страницу. Еще в стратегиях которые завязаны на пересечениях линий или с нулем или ценой или всякие макды и тд, то когда сигнал появляется то считай риск сигнала. То есть для каждого такого пересечения можно посчитать, на сколько процентов должна цена сдвинуться, чтобы те индикаторы пересеклись в обратном направлении (и учитывай среднюю длину фитилей/их распределение), таким образом можно посчитать риск и указывать у сигнала. И у лэйбла. Например если у Марков стоит лэйбл ценый писать, то можно не писать лонг или шорт, а более полезную инфу типа этой. Но правда если уже несколько свечей прошло, то риск будет другой, так что там надо пересчитывать на новых». МЕТРИКИ ВСЕГДА ТОЧНЫЕ — без аппроксимаций.
 ① АКТИВНЫЙ ТАБ — ПЕРВЫЙ И ОТКРЫВАЕТСЯ ПО УМОЛЧАНИЮ: порядок табов Strategy Lab — Active / Editor / Testing / Invent; каждая открытая лаба приземляется на Active (сохранённый последний таб больше не восстанавливается — «открывается по умолчанию» буквально). Бейдж на графике и ⚡-путь открываются туда же.
 ② ДАБЛ-ТАП ПО КНОПКЕ ИНДИКАТОРОВ В ХЕДЕРЕ → СТРАТЕГИИ (ACTIVE): одиночный клик ведёт себя как раньше (менеджер индикаторов, повторный клик по открытой модалке её закрывает), второй клик внутри 400мс — своп только что открытого менеджера на лабу, сразу на Active-табе.
@@ -1291,7 +1304,7 @@
         .ind-dsl-bggroup-sum .up { color: #3fb950; font-weight: 700; }
         .ind-dsl-bggroup-sum .dn { color: #f85149; font-weight: 700; }
         .ind-dsl-bggroup-line { flex: 1; height: 1px; background: rgba(255,255,255,.08); min-width: 20px; }
-        .ind-dsl-bgrow2 { display: grid; grid-template-columns: 64px minmax(130px, 1.1fr) minmax(180px, 1.5fr) minmax(120px, .9fr) 148px; gap: 8px; align-items: center; padding: 3px 8px; border-radius: 5px; margin-bottom: 2px; min-width: 0; background: rgba(255,255,255,.02); border: 1px solid rgba(255,255,255,.05); }
+        .ind-dsl-bgrow2 { display: grid; grid-template-columns: 64px minmax(130px, 1.1fr) minmax(0, 1fr) 132px; gap: 8px; align-items: center; padding: 3px 8px; border-radius: 5px; margin-bottom: 2px; min-width: 0; background: rgba(255,255,255,.02); border: 1px solid rgba(255,255,255,.05); }
         .ind-dsl-bgrow2:hover { background: rgba(255,255,255,.05); }
         .ind-dsl-bgrow2.off { opacity: .5; }
         .ind-dsl-bgrow2.err { border-color: rgba(248,81,73,.35); }
@@ -1314,21 +1327,45 @@
         .bgs2-chip.risk.rk-low { color: #3fb950; background: rgba(63,185,80,.14); border: 1px solid rgba(63,185,80,.45); }
         .bgs2-namecell { display: flex; align-items: center; gap: 5px; min-width: 0; overflow: hidden; }
         .bgs2-sigcell { min-width: 0; display: flex; flex-direction: column; justify-content: center; gap: 1px; }
-        .bgs2-sig { font-size: 10px; color: #cdd9e5; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+        .bgs2-sig { font-size: 10px; color: #cdd9e5; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex-shrink: 1; }
+        /* V448 — the ONE body line: risk chip + entry + meta, inline, never wraps */
+        .bgs2-body { display: flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; }
         .bgs2-sig.long { color: #3fb950; }
         .bgs2-sig.short { color: #f85149; }
         .bgs2-sig.dim { color: #8b949e; }
         .bgs2-sig.warn { color: #f0883e; }
         .bgs2-sig.dim.dim { opacity: .75; }
-        .bgs2-meta { font-size: 9px; color: #6e7681; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+        .bgs2-meta { font-size: 9px; color: #6e7681; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; margin-left: auto; flex-shrink: 2; }
         @media (max-width: 720px) {
-            .ind-dsl-bgrow2 { grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "chip name btns" "chip sig sig" "chip meta meta"; gap: 3px 8px; padding: 6px 8px; }
-            .ind-dsl-bgrow2 > .c-chip { grid-area: chip; align-self: start; }
-            .ind-dsl-bgrow2 > .c-name { grid-area: name; flex-wrap: wrap; }
-            .ind-dsl-bgrow2 > .c-sig { grid-area: sig; }
-            .ind-dsl-bgrow2 > .c-meta { grid-area: meta; }
+            /* V448 — compact 2-line card (was 3 rows ≈70px, ≈2× shorter):
+               line 1 = state chip · name+badges · icon actions,
+               line 2 = risk chip · entry/last event · freshness meta.
+               ONE body cell — the risk chip can no longer auto-flow onto
+               its own empty row, badges can no longer wrap. */
+            .ind-dsl-bgrow2 { grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "chip name btns" "chip body body"; gap: 1px 7px; padding: 1px 6px; }
+            .ind-dsl-bgrow2 > .c-chip { grid-area: chip; align-self: center; }
+            .ind-dsl-bgrow2 > .c-name { grid-area: name; flex-wrap: nowrap; }
+            .ind-dsl-bgrow2 > .c-body { grid-area: body; }
             .ind-dsl-bgrow2 > .c-btns { grid-area: btns; }
+            .ind-dsl-bgrow2 .bgs2-chip { font-size: 8px; padding: 0 4px; line-height: 12px; }
+            .ind-dsl-bgrow2 .bgs2-chip.state { min-width: 44px; }
+            .ind-dsl-bgrow2 .ind-dsl-bgrow-name { font-size: 10px; line-height: 13px; }
+            .ind-dsl-bgrow2 .bgs2-sig { font-size: 9px; line-height: 13px; }
+            .ind-dsl-bgrow2 .bgs2-meta { margin-left: auto; flex-shrink: 2; font-size: 8px; line-height: 13px; }
+            .ind-dsl-bgrow2 .ind-dsl-bg-btns { gap: 1px; }
+            .ind-dsl-bgrow2 .ind-dsl-bg-btns .ind-dsl-btn.tiny { min-width: 19px; width: 19px; height: 16px; padding: 0; font-size: 9.5px; line-height: 16px; }
         }
+        /* V448 — the view line: TF filter chips + fold controls, hideable (◫) */
+        .ind-dsl-bgview { display: flex; align-items: center; gap: 6px; margin: 2px 0 4px; min-width: 0; }
+        .ind-dsl-bgview-tfs { display: flex; gap: 3px; flex-wrap: wrap; align-items: center; min-width: 0; }
+        .ind-dsl-bgview .ind-dsl-btn.tiny { font-size: 9px; padding: 0 6px; line-height: 16px; min-width: 0; }
+        .ind-dsl-bgview-tfs .bgtf.on { color: #39c2cf; background: rgba(57,194,207,.16); border-color: rgba(57,194,207,.5); }
+        .ind-dsl-bgview-folds { display: flex; gap: 3px; margin-left: auto; flex-shrink: 0; }
+        /* TF subgroup rows inside an asset group */
+        .ind-dsl-bgtfrow { display: flex; align-items: center; gap: 6px; margin: 4px 0 2px; padding-left: 12px; min-width: 0; }
+        .ind-dsl-bgtf-name { font-size: 10px; font-weight: 700; color: #39c2cf; font-family: ui-monospace, Menlo, monospace; white-space: nowrap; }
+        .ind-dsl-bgtf-name .curtag { color: #8b949e; font-weight: 400; font-size: 9px; }
+        .ind-dsl-bggroup-hd, .ind-dsl-bggroup-tf { min-width: 20px; }
         .ind-dsl-bgdlg-field { display: flex; align-items: center; gap: 7px; margin-bottom: 8px; }
         .ind-dsl-bgdlg-field > span { flex-shrink: 0; width: 76px; font-size: 10px; color: #8b949e; text-transform: uppercase; letter-spacing: .4px; }
         .ind-dsl-bgdlg-field input, .ind-dsl-bgdlg-field select { flex: 1; min-width: 0; background: #0d1117; border: 1px solid #30363d; border-radius: 4px; color: #e6edf3; padding: 4px 7px; font-size: 11px; font-family: ui-monospace, Menlo, monospace; }
@@ -1444,6 +1481,13 @@
             gap: 3px;
             align-items: center;
             min-height: 30px;
+            /* V448 — the tools bar owns its own horizontal pan ONLY: a
+               vertical drag starting on it must not scroll the panel
+               underneath («этот мув попадает на панель под этой панелью»),
+               and a horizontal fling must not chain past the bar's end. */
+            touch-action: pan-x;
+            overscroll-behavior-x: contain;
+            overscroll-behavior-y: contain;
         }
         .tools-popup::-webkit-scrollbar { display: none; }
         .tools-popup.open { display: flex; }
@@ -91513,6 +91557,15 @@ class ChartFactory {
         // a touch press owns the opening (its slop-guarded timer); only a
         // desktop right-click (no touch press armed) opens immediately.
         let favLp = null;
+        // V448 — SCROLL-CATCH GUARD: catching a momentum fling (touch down
+        // on a button while the bar is still settling) must not arm the
+        // favorites long-press — the finger then sits STILL on some button
+        // while the bar slides under it, the 600ms timer fires and the menu
+        // pops mid-scroll («если палец при этом остаётся над кнопкой, то
+        // вылезает подменю с фаворитес»). Any real scroll stamps
+        // _toolsLastScrollAt; a press within 400ms of it never arms, and
+        // Android's ~500ms contextmenu on such a press is swallowed too.
+        let _toolsLastScrollAt = 0;
         toolsPopup.addEventListener('pointerdown', (e) => {
             if (e.pointerType === 'mouse') return;
             const btn = e.target && e.target.closest
@@ -91520,6 +91573,7 @@ class ChartFactory {
             favPressMode = null;   // a new press begins — a stale swallow must not eat its click
             if (!btn || !btn.dataset.toolMode) return;
             _hideToolFavMenu();
+            if (Date.now() - _toolsLastScrollAt < 400) return;   // V448 — a scroll catch, not a hold
             const lx = e.clientX, ly = e.clientY;
             const timer = setTimeout(() => {
                 favLp = null;
@@ -91540,6 +91594,7 @@ class ChartFactory {
         // (scroll does not bubble — the listener sits on the scroller itself;
         // momentum after pointerup is a no-op: favLp is already null.)
         toolsPopup.addEventListener('scroll', () => {
+            _toolsLastScrollAt = Date.now();   // V448 — feeds the scroll-catch guard
             if (favLp) { clearTimeout(favLp.timer); favLp = null; }
         }, { passive: true, capture: true });
         toolsPopup.addEventListener('contextmenu', (e) => {
@@ -91554,6 +91609,7 @@ class ChartFactory {
             // slop/scroll/pointercancel — nothing opens. Desktop ПКМ has
             // favLp === null and behaves exactly as before.
             if (favLp) return;
+            if (Date.now() - _toolsLastScrollAt < 400) return;   // V448 — a scroll catch: contextmenu must not open the menu either
             _showToolFavMenu(btn, e.clientX, e.clientY);
         });
         // Swallow the trailing click of the press that opened the menu (a
@@ -92308,14 +92364,33 @@ class ChartFactory {
         // V447 — DOUBLE-TAP on the header indicators button opens the
         // Strategy Lab straight on the ACTIVE tab (the user's fastest
         // path to their active strategies). A single click keeps the
-        // indicator manager; the second click inside 400ms swaps the
+        // indicator manager; the second click inside 450ms swaps the
         // just-opened manager for the Lab.
+        // V448 — TOUCH FIX («дабл тап не работает, он по первому тапу
+        // открывает индикаторы»): the first tap put the fullscreen backdrop
+        // up instantly, so the second tap landed on the BACKDROP, never on
+        // the button — the double-tap could never fire on a phone. Now on a
+        // COARSE pointer the manager open is DEFERRED by 380ms: the second
+        // tap still lands on the button, cancels the deferred open and
+        // swaps it for the Lab. A single tap opens the manager after the
+        // short delay; a fine pointer (mouse) keeps the instant behavior.
         let _indLastTapT = 0;
+        let _indDeferT = null;
+        try {
+            if (window.__coarsePointerV448 === undefined) {
+                window.__coarsePointerV448 = !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
+                if (!window.__coarsePointerV448 && typeof document !== 'undefined') {
+                    const _onFirstTouch = () => { window.__coarsePointerV448 = true; try { document.removeEventListener('touchstart', _onFirstTouch, true); } catch (_) {} };
+                    document.addEventListener('touchstart', _onFirstTouch, { capture: true, passive: true, once: true });
+                }
+            }
+        } catch (_) { try { window.__coarsePointerV448 = false; } catch (_e) {} }
         if (indBtn) {
             indBtn.addEventListener('click', () => {
                 const now = Date.now();
-                if (now - _indLastTapT < 400) {
+                if (now - _indLastTapT < 450) {
                     _indLastTapT = 0;
+                    if (_indDeferT) { clearTimeout(_indDeferT); _indDeferT = null; }
                     try {
                         const bd = document.querySelector('.ind-modal-backdrop');
                         if (bd) bd.remove();
@@ -92326,7 +92401,12 @@ class ChartFactory {
                     return;
                 }
                 _indLastTapT = now;
-                _openIndicatorManager(container, api, engine);
+                if (window.__coarsePointerV448) {
+                    if (_indDeferT) clearTimeout(_indDeferT);
+                    _indDeferT = setTimeout(() => { _indDeferT = null; _openIndicatorManager(container, api, engine); }, 380);
+                } else {
+                    _openIndicatorManager(container, api, engine);
+                }
             });
         }
 
@@ -129924,8 +130004,7 @@ if (document.readyState === 'loading') {
 }
 })();
 </script>
-<script id="ce-dsl-engine-v376">
-/* ============================================================================
+<script id="ce-dsl-engine-v376">/* ============================================================================
  * V376 DSL STRATEGY ENGINE + RESEARCH STACK — ported from the standalone DSL Strategy Tester
  * (upload: dsl-strategy-tester (31).html, engine rev 31).
  *
@@ -158773,10 +158852,8 @@ __ENGINE_V376.computeSignalRisks = computeSignalRisks;
 window.__DSLEngineV376 = __ENGINE_V376;
 window.__DSLEngineV375 = __ENGINE_V376;   // backward-compat alias
 
-})();
-</script>
-<script id="ce-dsl-marks-v376">
-/* ═══ V380: DSL strategy marks on the main chart ═══
+})();</script>
+<script id="ce-dsl-marks-v376">/* ═══ V380: DSL strategy marks on the main chart ═══
  * Fed by the Strategy Lab backtest (window.__DSLEngineV376 run).
  * Painted from the chart's overlay stage (engine _overlayStage_renderObjects)
  * right after the CoinGlass layers: triangles for entry/exit signals
@@ -159994,10 +160071,8 @@ window.__dslMarksV375 = (function () {
             } catch (_) { return null; }
         },
     };
-})();
-</script>
-<script id="ce-dsl-bgwatch-v428">
-/* ═══════════════════════════════════════════════════════════════════════════
+})();</script>
+<script id="ce-dsl-bgwatch-v428">/* ═══════════════════════════════════════════════════════════════════════════
    V429 — INVISIBLE (BACKGROUND) STRATEGY WATCHER — window.__dslBgWatchV428
    «…если стратегия сохранена только для тикера и или тф, то и показываться
    там она должна только когда график на них… чтобы активные стратегии
@@ -160100,7 +160175,14 @@ window.__dslMarksV375 = (function () {
     const STALE_MS = 90000;         // state older than this hides signals (honest)
     const AST_CACHE_MAX = 24;
     // ── V446: self-fetch — candles for a watcher's own sym+tf ──
-    const FETCH_BARS = 2000;        // initial depth (2 × 1000-bar pages)
+    // V448 — depth 2000 → 4000: the user's ETH-1d KVO strategy (fast 99 /
+    // slow 104 / sig 63 — huge EMA windows) produced a DIFFERENT end state
+    // at 2000 bars (flat, cover 12-18) than the editor replay on the chart's
+    // deeper history (long, buy 12-18): borderline crosses flip with the
+    // warmup edge. 4×1000-bar pages (all fetched IN PARALLEL) match the
+    // editor's typical loaded depth and stop the «watcher says no signal,
+    // the chart shows one» divergence.
+    const FETCH_BARS = 4000;        // initial depth (4 × 1000-bar pages, parallel)
     const FETCH_TAIL_BARS = 1000;   // refresh depth (1 tail page, merged)
     const FETCH_TTL_MS = 30000;     // min gap between refreshes per sym|tf
     const FETCH_EVAL_MS = 30000;    // background cadence for fetched watchers
@@ -160492,25 +160574,38 @@ window.__dslMarksV375 = (function () {
         const barsWanted = deep ? FETCH_BARS : FETCH_TAIL_BARS;
         const endMs = Math.floor(now / tfMs) * tfMs + tfMs;   // the forming bar's open + tf (exclusive end)
         // V446 — the exchange caps one page at 1000 bars: the deep load is
-        // the tail page (base probe) + ONE head page on the SAME base, then
-        // a sorted dedup merge → 2000 bars; a refresh is ONE tail page.
+        // the tail page (base probe) + ALL head pages on the SAME base IN
+        // PARALLEL, then a sorted dedup merge → 4000 bars (V448 — was one
+        // sequential head page / 2000 bars); a refresh is ONE tail page.
         // The winning base is PINNED in the cache entry (ent.tag): once a
         // base answered, refreshes reuse it directly (no re-probe — the
         // data source never switches mid-watch); only a failing pinned base
         // falls back to the full order.
         const order = ent.tag ? (() => { const p = _baseByTag(_fetchBaseOrder(r), ent.tag); return p ? [p].concat(_fetchBaseOrder(r).filter((b) => _baseTag(b) !== ent.tag)) : _fetchBaseOrder(r); })() : _fetchBaseOrder(r);
         const tailSpan = [endMs - Math.min(barsWanted, 1000) * tfMs, endMs];
-        const headSpan = deep ? [endMs - barsWanted * tfMs, endMs - 1000 * tfMs] : null;
+        // V448 — ALL head pages IN PARALLEL on the base that wins the tail
+        // probe (2 round-trips total regardless of depth, not 1-per-page)
+        const headSpans = deep ? (() => {
+            const spans = [];
+            // inclusive page ends overlap by one bar — the dedup merge below
+            // is by open time, so overlaps are safe and there are no gaps
+            for (let s = endMs - 1000 * tfMs, e = endMs - barsWanted * tfMs; s > e; s -= 1000 * tfMs) {
+                spans.push([Math.max(e, s - 1000 * tfMs), s]);
+            }
+            return spans;
+        })() : [];
         ent.inflight = _tryBases(order, sym, tf, tailSpan[0], tailSpan[1])
             .then((got) => {
                 if (!got) return null;
-                if (!headSpan || headSpan[1] <= headSpan[0]) return got;
-                // head page on the SAME base that won the tail probe
-                return _fetchKpage(got.base, sym, tf, headSpan[0], headSpan[1])
-                    .then((hrows) => {
-                        const rows = (hrows && hrows.length) ? hrows.concat(got.rows) : got.rows;
-                        return { rows, tag: got.tag, base: got.base };
-                    });
+                if (!headSpans.length) return got;
+                // head pages on the SAME base that won the tail probe — parallel
+                return Promise.all(headSpans.map((sp) =>
+                    _fetchKpage(got.base, sym, tf, sp[0], sp[1]).catch(() => null)
+                )).then((pages) => {
+                    let rows = got.rows;
+                    for (const p of pages) { if (p && p.length) rows = p.concat(rows); }
+                    return { rows, tag: got.tag, base: got.base };
+                });
             })
             .then((got) => {
                 ent.inflight = null;
@@ -160888,11 +160983,18 @@ window.__dslMarksV375 = (function () {
         }
         let changed = false;
         const nowT = Date.now();
-        for (const r of _recs) {
-            if (!r || !r.enabled || !r.code || !r.code.trim()) continue;
+        // V448 — PRIORITY ORDER: the user opens the Active tab and the rows
+        // must fill «сначала те, что на текущем графике» — chart-data
+        // watchers evaluate FIRST (zero network, bit-identical with the
+        // editor), self-fetched ones after. Two stable passes, no re-sort of
+        // the stored record list.
+        const ordered = [];
+        for (const r of _recs) { if (r && r.enabled && r.code && r.code.trim() && matchesChart(r)) ordered.push(r); }
+        for (const r of _recs) { if (r && r.enabled && r.code && r.code.trim() && !matchesChart(r) && selfFetchable(r)) ordered.push(r); }
+        for (const r of ordered) {
             if (matchesChart(r)) {
                 try { if (await _evalOne(r, { hard: force === true })) changed = true; } catch (_) {}
-            } else if (selfFetchable(r)) {
+            } else {
                 // V446 — OFF-CHART SELF-FETCHED watchers: their own cadence,
                 // independent of the chart binding («все сигналы… вне
                 // зависимости от тф»). Errors retry sooner than healthy ones.
@@ -160901,8 +161003,6 @@ window.__dslMarksV375 = (function () {
                     : (_uiTabOpen ? FETCH_EVAL_UI_MS : FETCH_EVAL_MS);
                 if (!force && (nowT - lastAt) < gate) continue;
                 try { if (await _evalOne(r, { hard: false })) changed = true; } catch (_) {}
-            } else {
-                continue;          // V429: asleep off its scope — no fetch, no eval, no error rows
             }
             // V433 — MACROTASK yield between watchers: each run is a long
             // synchronous block; without a real event-loop pause several
@@ -161163,6 +161263,11 @@ window.__dslMarksV375 = (function () {
         // late-arriving data honestly (an errored/changed state always
         // re-runs), so the kicks no longer hard-re-run unchanged data.
         setTimeout(() => { try { evalTick(false); } catch (_) {} }, 2500);
+        // V448 — the first boot kick also PREFETCHES every self-fetched
+        // dataset in parallel: after a reload the Active tab no longer
+        // trickles in row by row (each fetch is one _selfCandles call with
+        // in-flight dedup; the eval passes reuse whatever has landed).
+        setTimeout(() => { try { prefetchAll(); } catch (_) {} }, 2500);
         setTimeout(() => { try { evalTick(false); } catch (_) {} }, 8000);
         setTimeout(() => { try { evalTick(false); } catch (_) {} }, 15000);
     }
@@ -161173,9 +161278,34 @@ window.__dslMarksV375 = (function () {
     }
     _start();
 
+    // ═══ V448 — PARALLEL PREFETCH ═══
+    // Opening the Active tab used to fill row by row (each watcher awaited
+    // its own candles sequentially — «открываю активные, пишут что нет
+    // сигналов, потом медленно заполняются»). One call starts the candle
+    // fetch of EVERY self-fetched sym|tf AT ONCE (in-flight dedup per key
+    // means the eval loop reuses the same promises, they all land together,
+    // and the worker evals race through warm caches). Each landing fires an
+    // eval pass. Returns the number of fetches started NOW (cached/fresh
+    // keys are free).
+    function prefetchAll() {
+        let kicked = 0;
+        const nowT = Date.now();
+        for (const r of _recs) {
+            if (!r || !r.enabled || !r.code || !r.code.trim()) continue;
+            if (matchesChart(r)) continue;          // chart candles — nothing to fetch
+            if (!selfFetchable(r)) continue;        // asleep off its scope
+            const lastAt = (r.st && r.st.checkedAt) || 0;
+            const gate = (r.st && r.st.err) ? FETCH_ERR_RETRY_MS
+                : (_uiTabOpen ? FETCH_EVAL_UI_MS : FETCH_EVAL_MS);
+            if ((r.st && !r.st.err && r.st.checkedAt) && (nowT - lastAt) < gate) continue;   // fresh enough
+            try { _selfCandles(r).then(() => { try { evalTick(false); } catch (_) {} }); kicked++; } catch (_) {}
+        }
+        return kicked;
+    }
+
     // ── public API ──
     window.__dslBgWatchV428 = {
-        version: 'v446',
+        version: 'v448',
         TF_LIST,
         TF_MS,
         list() { return _recs.slice(); },
@@ -161194,6 +161324,7 @@ window.__dslMarksV375 = (function () {
             }
             return o;
         },
+        prefetchAll,
         add(spec) {
             const rec = {
                 id: 'bg' + Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36),
@@ -161245,10 +161376,8 @@ window.__dslMarksV375 = (function () {
         // V441 — test/diag hook: is the eval worker alive, failed, pending?
         _wkInfo() { return { failed: _wkFailed, active: !!_wk, booting: _wkBooting, pending: _wkPending.size }; },
     };
-})();
-</script>
-<script id="ce-dsl-lab-tabs-v376">
-/* ═══ V376: Strategy Lab tabs — Optimize / Walk-Forward / Monte Carlo / Invent ═══
+})();</script>
+<script id="ce-dsl-lab-tabs-v376">/* ═══ V376: Strategy Lab tabs — Optimize / Walk-Forward / Monte Carlo / Invent ═══
  * Consumed by dsl_lab_v376.js (main modal renderer). Each tab module gets a
  * ctx: { ENG, MKS, root, getDraft, getData, getOpts, getParamOverrides,
  *        applyBestParams, escH, fmtPct, fmtN2, tStr, showOut, markRender,
@@ -164557,10 +164686,8 @@ window.__dslTabsV376 = (function () {
     }
 
     return { renderOptimize, renderWF, renderMC, renderLab, renderEnhance };
-})();
-</script>
-<script id="ce-dsl-lab-ui-v376">
-/* ═══ V376: Strategy Lab (DSL) — full UI ═══
+})();</script>
+<script id="ce-dsl-lab-ui-v376">/* ═══ V376: Strategy Lab (DSL) — full UI ═══
  * Replaces the V375 builder modal. Tabs: Editor / Optimize / Walk-Forward /
  * Monte Carlo / Invent. Custom examples dropdown (search + built-in groups +
  * user's custom strategies), syntax-highlighted editor (gutter + overlay pre),
@@ -166360,6 +166487,13 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset, ini
                 const bw0 = (typeof _bw === 'function') ? _bw() : null;
                 if (bw0) {
                     if (bw0.setUiActive) bw0.setUiActive(true);
+                    // V448 — PARALLEL PREFETCH on entry: every self-fetched
+                    // sym|tf starts loading AT ONCE (the eval loop reuses
+                    // the same in-flight promises), the chart's own
+                    // watchers evaluate first. No more row-by-row trickle
+                    // («открываю активные — пишут что нет сигналов, потом
+                    // медленно заполняются»).
+                    if (bw0.prefetchAll) { try { bw0.prefetchAll(); } catch (_) {} }
                     if (bw0.evalTick) bw0.evalTick(true, true);
                 }
             } catch (_) {}
@@ -166402,8 +166536,13 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset, ini
         // sees actually changed (ages bucketed to 10s; V429: the chart
         // binding, the sleeping toggle and the scope flags are part of it;
         // V430: the exact bars-ago values are part of it too)
+        // V448 — the view state (asset folds / asset|tf folds / the TF
+        // filter / the filter-line visibility) and the per-key fetch
+        // busy/err flags are part of the signature too, so toggles and
+        // ⏳-loading rows re-render without a forced pass.
         const bw = _bw();
-        const head = 'bs:' + (bind ? (bind.sym + '|' + bind.tf) : '?') + ';sl:' + (_bgSleepShow ? 1 : 0) + ';';
+        const head = 'bs:' + (bind ? (bind.sym + '|' + bind.tf) : '?') + ';sl:' + (_bgSleepShow ? 1 : 0) + ';'
+            + 'view:' + _bgViewStateSig() + ';fs:' + _bgFetchSig() + ';';
         return head + recs.map((r) => {
             let a = { long: false, short: false, stale: true, longAgo: null, shortAgo: null };
             try { if (bw) a = bw.activity(r); } catch (_) {}
@@ -166416,6 +166555,45 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset, ini
             (function () { const rk = _bgPickRisk(st, a.pos); if (!rk) return ''; return rk.flipped ? 'F' : (rk.pct == null ? 'B' : (Math.round(rk.pct * 100) + '/' + (rk.rank == null ? '-' : rk.rank))); })()].join(':');
         }).join(';');
     }
+    // ═══ V448 — ACTIVE TAB VIEW STATE ═══
+    // Fold per asset, fold per asset|tf, the TF filter set and the
+    // filter-line visibility — ALL persisted («все должно запоминаться»,
+    // ce_dsl_bg_view_v1). Defaults: everything unfolded, no TF filter, the
+    // filter line visible; a NEW asset's non-current TF subgroups start
+    // folded (compact), the current chart's asset+TF unfolded.
+    const BG_VIEW_KEY = 'ce_dsl_bg_view_v1';
+    let _bgFolds = {};        // sym → true (asset group folded)
+    let _bgTfFolds = {};      // 'sym|tf' → true (TF subgroup folded)
+    let _bgTfFilter = [];     // selected TFs — empty = no filtering
+    let _bgFilterHidden = false;
+    try {
+        const _vv = JSON.parse(_readKeyVal(BG_VIEW_KEY) || 'null');
+        if (_vv && typeof _vv === 'object') {
+            if (_vv.folds && typeof _vv.folds === 'object') _bgFolds = _vv.folds;
+            if (_vv.tfFolds && typeof _vv.tfFolds === 'object') _bgTfFolds = _vv.tfFolds;
+            if (Array.isArray(_vv.tfFilter)) _bgTfFilter = _vv.tfFilter.filter((t) => typeof t === 'string');
+            _bgFilterHidden = !!_vv.filterHidden;
+        }
+    } catch (_) {}
+    function _bgSaveView() {
+        try { _persistKeyVal(BG_VIEW_KEY, JSON.stringify({ folds: _bgFolds, tfFolds: _bgTfFolds, tfFilter: _bgTfFilter, filterHidden: _bgFilterHidden })); } catch (_) {}
+    }
+    function _bgViewStateSig() {
+        return Object.keys(_bgFolds).filter((k) => _bgFolds[k]).sort().join(',')
+            + '|' + Object.keys(_bgTfFolds).filter((k) => _bgTfFolds[k]).sort().join(',')
+            + '|' + _bgTfFilter.slice().sort().join(',')
+            + '|' + (_bgFilterHidden ? 'h' : 'v');
+    }
+    function _bgFetchSig() {
+        // compact busy/err map — ⏳ loading rows appear/disappear promptly
+        const bw2 = _bw();
+        if (!bw2 || !bw2.fetchState) return '';
+        let o = {};
+        try { o = bw2.fetchState() || {}; } catch (_) { return ''; }
+        return Object.keys(o).filter((k) => o[k].busy || o[k].err).sort()
+            .map((k) => k + (o[k].busy ? '~' : '') + (o[k].err ? '!' : '')).join(',');
+    }
+
     function _agoTxt(ago) {
         if (ago == null) return '';
         return ago === 0 ? 'current bar' : (ago + ' bar' + (ago === 1 ? '' : 's') + ' ago');
@@ -166472,9 +166650,19 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset, ini
         }
         return L.join(' ');
     }
+    // V448 — COMPACT TWO-LINE ROW. The user: «Карточки в активных стратегиях
+    // все еще большие, будто даже больше чем были. Нужно минимум в 2 раза
+    // меньше в высоту… бэйджи в карточке могут переноситься, а там это
+    // рушит лэйаут. Флип на отдельной строке, хотя справа него нет ничего».
+    // The V447 card had a FLAT list of loose chips — on a phone the risk
+    // chip auto-flowed into its own (empty) row and the name badges wrapped.
+    // Now the row is 4 cells: state chip · name line · ONE body line
+    // (flip-risk chip + entry/last event + freshness meta, inline,
+    // ellipsized, never wrapping) · icon actions. Phone: 2 tight lines.
     function _bgRowHtml(r, opts) {
         const bw = _bw();
-        const inGroup = !!(opts && opts.groupSym);
+        let fsMap = {};
+        try { fsMap = (opts && opts.fetchState) || {}; } catch (_) {}
         let a = { long: false, short: false, stale: true, longAgo: null, shortAgo: null, pos: null, posPx: null, posAt: null, posRule: '', posEntries: null, lastEvt: null, dataSrc: null };
         try { if (bw) a = bw.activity(r); } catch (_) {}
         const st = r.st || {};
@@ -166487,7 +166675,7 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset, ini
             return Math.round(d / (ms / 1000));
         };
         const dimCls = (a.stale && !st.err) ? ' dim' : '';
-        // col 1 — CURRENT STATE chip
+        // cell 1 — CURRENT STATE chip
         const chipCls = st.err ? 'err' : (a.pos === 'long' ? 'long' : (a.pos === 'short' ? 'short' : 'flat'));
         const chipTxt = st.err ? 'ERR' : (a.pos === 'long' ? '▲ LONG' : (a.pos === 'short' ? '▼ SHORT' : (a.pos === 'flat' ? 'FLAT' : '…')));
         const stateTitle = st.err ? ('no state: ' + st.err)
@@ -166499,13 +166687,21 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset, ini
                     + (a.stale ? ' · check is stale — state may be outdated' : ''))
                 : (a.pos === 'flat'
                     ? ('no open position as of the last checked bar' + (a.stale ? ' · check is stale' : ''))
-                    : 'not evaluated yet — press «↻ Check all»');
+                    : 'not evaluated yet — the candles are loading');
         let h = '<div class="ind-dsl-bgrow2' + (r.enabled ? '' : ' off') + (st.err ? ' err' : '') + (a.pos === 'long' ? ' islong' : (a.pos === 'short' ? ' isshort' : '')) + '" data-bgrow="' + id + '">';
         h += '<span class="bgs2-chip state ' + chipCls + dimCls + ' c-chip" title="' + escH(stateTitle) + '">' + chipTxt + '</span>';
-        // V447 — FLIP RISK chip: the exact adverse move (in % of the current
-        // close) that flips the entry cross back at the next bar, ranked
-        // against the recent wick distribution. Side = the current position;
-        // flat → the newest entry signal's side.
+        // cell 2 — name + tf + lev (+ scope chips when they carry info) — one
+        // nowrap line; the name itself ellipsizes, chips never wrap
+        h += '<div class="bgs2-namecell c-name">' +
+            '<span class="ind-dsl-bgrow-name" title="' + escH(r.name) + '">' + escH(r.name) + '</span>' +
+            '<span class="bgs2-chip tf" title="timeframe of the checked candles">' + escH(r.tf || '?') + '</span>' +
+            '<span class="bgs2-chip lev" title="leverage seed — a leverage(N) line in the code overrides it (same as the editor)">×' + escH(r.lev || 1) + '</span>' +
+            (r.mode === 'look' ? '<span class="bgs2-chip dim" title="lookback window: a signal on any of the last N bars counts for the chart badge">L' + (r.lookback | 0 || 1) + '</span>' : '') +
+            (r.scopeSym === false ? '<span class="bgs2-chip dim" title="not pinned to a ticker — checked while the chart matches">any sym</span>' : '') +
+            (r.scopeTf === false ? '<span class="bgs2-chip dim" title="not pinned to a timeframe — checked while the chart matches">any tf</span>' : '') +
+            '</div>';
+        // cell 3 — ONE body line: flip-risk chip + entry/last-event + meta
+        let body = '';
         const _rk = _bgPickRisk(st, a.pos);
         if (_rk) {
             const lvl = _rk.level || 'mid';
@@ -166517,20 +166713,18 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset, ini
                 const num = mag >= 10 ? String(Math.round(mag * 10) / 10) : String(Math.round(mag * 100) / 100);
                 rkTxt = 'flip ' + num + '%' + (_rk.pct > 0 ? '↑' : '↓') + (_rk.rank != null ? ' ·p' + _rk.rank : '');
             }
-            h += '<span class="bgs2-chip risk rk-' + lvl + '" title="' + escH(_bgRiskTitle(_rk)) + '">' + escH(rkTxt) + '</span>';
+            body += '<span class="bgs2-chip risk rk-' + lvl + '" title="' + escH(_bgRiskTitle(_rk)) + '">' + escH(rkTxt) + '</span>';
         }
-        // col 2 — name + tf + lev (+ scope chips when they carry info)
-        h += '<div class="bgs2-namecell c-name">' +
-            '<span class="ind-dsl-bgrow-name" title="' + escH(r.name) + '">' + escH(r.name) + '</span>' +
-            '<span class="bgs2-chip tf" title="timeframe of the checked candles">' + escH(r.tf || '?') + '</span>' +
-            '<span class="bgs2-chip lev" title="leverage seed — a leverage(N) line in the code overrides it (same as the editor)">×' + escH(r.lev || 1) + '</span>' +
-            (r.mode === 'look' ? '<span class="bgs2-chip dim" title="lookback window: a signal on any of the last N bars counts for the chart badge">L' + (r.lookback | 0 || 1) + '</span>' : '') +
-            (r.scopeSym === false ? '<span class="bgs2-chip dim" title="not pinned to a ticker — checked while the chart matches">any sym</span>' : '') +
-            (r.scopeTf === false ? '<span class="bgs2-chip dim" title="not pinned to a timeframe — checked while the chart matches">any tf</span>' : '') +
-            '</div>';
-        // col 3 — the CURRENT position's entry / the last event of any side
         let sigTxt = '', sigCls = 'dim', sigTitle = '';
-        if (st.err) {
+        if (!st.checkedAt && !st.err) {
+            // V448 — honest loading state instead of a bare «no events yet»:
+            // the parallel prefetch of the tab open is visible per row
+            const fk = String(r.sym || '').toUpperCase() + '|' + r.tf;
+            const fs = fsMap[fk];
+            sigTxt = (fs && fs.busy) ? '⏳ loading candles…' : 'queued — waiting for candles…';
+            sigCls = 'dim';
+            sigTitle = 'the watcher has not been evaluated yet — its candles are being loaded';
+        } else if (st.err) {
             sigTxt = '⚠ ' + String(st.err).slice(0, 90);
             sigCls = 'warn';
             sigTitle = String(st.err);
@@ -166555,28 +166749,35 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset, ini
             sigTxt = 'no events yet' + (r.enabled ? '' : ' · watching paused');
             sigCls = 'dim';
         }
-        h += '<div class="bgs2-sigcell c-sig"><span class="bgs2-sig ' + sigCls + dimCls + '" title="' + escH(sigTitle) + '">' + sigTxt + '</span></div>';
-        // col 4 — meta: freshness · depth · data source
-        const metaBits = [];
-        if (!st.err) {
-            metaBits.push(st.checkedAt ? ('checked ' + _bgAgo(st.checkedAt)) : 'not checked yet');
+        body += '<span class="bgs2-sig ' + sigCls + dimCls + '" title="' + escH(sigTitle) + '">' + sigTxt + '</span>';
+        // freshness · depth · data source — inline at the tail of the body line
+        let metaTxt = '';
+        if (!st.err && st.checkedAt) {
+            const metaBits = [];
+            metaBits.push('checked ' + _bgAgo(st.checkedAt));
             if (st.nBars) metaBits.push(st.nBars + ' bars');
             if (st.dataSrc === 'fetch') {
                 metaBits.push('REST');
-                const fs = (opts && opts.fetchState) ? opts.fetchState[String(r.sym || '').toUpperCase() + '|' + r.tf] : null;
-                if (fs && fs.tag) metaBits.push(fs.tag);
+                const fs2 = fsMap[String(r.sym || '').toUpperCase() + '|' + r.tf];
+                if (fs2 && fs2.tag) metaBits.push(fs2.tag);
             } else if (st.dataSrc === 'chart') metaBits.push('chart data');
+            metaTxt = metaBits.join(' · ');
         }
-        h += '<div class="bgs2-meta c-meta" title="freshness · checked depth · data source">' + escH(metaBits.join(' · ')) + '</div>';
-        // col 5 — actions
+        body += '<span class="bgs2-meta" title="freshness · checked depth · data source">' + escH(metaTxt) + '</span>';
+        h += '<div class="bgs2-body c-body">' + body + '</div>';
+        // cell 4 — icon actions (the same compact set on phone and desktop):
+        // 📐 apply the temp indicator layout of THIS strategy to the chart,
+        // ✎ editor, ⏸/▶ pause, 🗑 remove
         h += '<div class="ind-dsl-bg-btns c-btns">' +
-            '<button class="ind-dsl-btn tiny primary" data-bg-edit="' + id + '" title="Open this strategy in the Editor tab (normal visible mode — marks, backtest, PnL)">→ Editor</button>' +
+            '<button class="ind-dsl-btn tiny" data-bg-layout="' + id + '" title="Apply a temporary indicator layout from THIS strategy to the chart right now — the strategy&#39;s indicators with the same parameters (Indicators › Presets, amber temp slot)">📐</button>' +
+            '<button class="ind-dsl-btn tiny primary" data-bg-edit="' + id + '" title="Open this strategy in the Editor tab (normal visible mode — marks, backtest, PnL)">✎</button>' +
             '<button class="ind-dsl-btn tiny" data-bg-toggle="' + id + '" title="' + (r.enabled ? 'Stop watching (the strategy stays saved, no signals are checked)' : 'Resume watching') + '">' + (r.enabled ? '⏸' : '▶') + '</button>' +
             '<button class="ind-dsl-btn tiny" data-bg-del="' + id + '" title="Remove from the watch list">🗑</button>' +
             '</div>';
         h += '</div>';
         return h;
     }
+
     function _bgSleepRowHtml(r) {
         const bw = _bw();
         let bind = null;
@@ -166614,12 +166815,13 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset, ini
         const recs = bw.list();
         let bind = null;
         try { bind = bw.chartBinding(); } catch (_) {}
-        // V446 — GROUPED BY ASSET («раздели там по ассетам таблицу») and ALL
-        // signals visible regardless of the timeframe: every watcher with
-        // both axes pinned is listed (it self-fetches its own candles); a
-        // watcher with an «any» axis is checked only while the chart matches
-        // and sleeps behind 💤 otherwise. Disabled watchers stay in their
-        // group, dimmed.
+        // V446 — GROUPED BY ASSET and ALL signals visible regardless of the
+        // timeframe; V448 — the CURRENT chart's asset is ALWAYS the first
+        // group and its current TF the first subgroup («Первым делом в них
+        // должны быть карточки текущего ассета и тф»), every asset group AND
+        // every TF subgroup folds (persisted), a slim TF-filter line hides
+        // whole timeframes, and non-current TFs live in foldable subgroups
+        // inside their asset.
         const groups = new Map();     // sym → [recs]
         const sleep = [];
         let fsMap = {};
@@ -166644,19 +166846,32 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset, ini
             return { L, S };
         };
         const tfIdx = (t) => { const L = bw.TF_LIST || []; const k = String(t || ''); return Math.max(0, L.indexOf(k === '1m' ? '1m' : k)); };
+        const curSym = bind ? String(bind.sym || '') : '';
+        const curTf = bind ? String(bind.tf || '') : '';
         const keys = Array.from(groups.keys()).sort((ka, kb) => {
+            const ca = ka === curSym ? 0 : 1, cb = kb === curSym ? 0 : 1;
+            if (ca !== cb) return ca - cb;          // the chart's own asset first
             const sa = sumOf(groups.get(ka)), sb = sumOf(groups.get(kb));
             const la = (sa.L + sa.S) > 0 ? 0 : 1, lb = (sb.L + sb.S) > 0 ? 0 : 1;
-            if (la !== lb) return la - lb;         // groups with open states first
+            if (la !== lb) return la - lb;          // then groups with open states
             return ka.localeCompare(kb);
         });
         for (const g of groups.values()) {
+            // rows: the chart's own TF first, then TF_LIST order, then name
             g.sort((ra, rb) => {
-                const d = tfIdx(ra.tf) - tfIdx(rb.tf);
-                if (d !== 0) return d;
+                const ta = String(ra.tf || ''), tb2 = String(rb.tf || '');
+                const da = (ta === curTf ? -1 : 0) * 1000 + tfIdx(ta);
+                const db = (tb2 === curTf ? -1 : 0) * 1000 + tfIdx(tb2);
+                if (da !== db) return da - db;
                 return String(ra.name || '').localeCompare(String(rb.name || ''));
             });
         }
+        // TF filter — chips only for TFs actually present among awake watchers
+        const tfPresent = [];
+        for (const k of keys) for (const r of groups.get(k)) { const t = String(r.tf || ''); if (t && !tfPresent.includes(t)) tfPresent.push(t); }
+        tfPresent.sort((a, b) => tfIdx(a) - tfIdx(b));
+        const ftf = _bgTfFilter.filter((t) => tfPresent.includes(t));   // stale selections ignored
+        const passTf = (t) => !ftf.length || ftf.includes(String(t || ''));
         const sig = _bgSigOf(recs, bind);
         if (sig === _bgSig && page.querySelector('.ind-dsl-bgrow, .ind-dsl-bgrow2, .ind-dsl-bghint-empty, .ind-dsl-bgsleep')) return;
         _bgSig = sig;
@@ -166667,7 +166882,7 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset, ini
             (bind ? ' · this chart: ' + escH(bind.sym) + ' ' + escH(bind.tf) : ' · chart not ready') +
             ') — the on-chart badge still counts only THIS chart&#39;s watchers inside their window</span>' +
             '<span class="ind-dsl-bgaddwrap" style="position:relative;display:inline-flex;gap:5px;align-items:center">' +
-                '<button class="ind-dsl-btn tiny" id="dsl-bg-checkall" title="Re-check every enabled watcher right now — off-chart watchers load their own candles (REST)">↻ Check all</button>' +
+                '<button class="ind-dsl-btn tiny" id="dsl-bg-checkall" title="Re-check every enabled watcher right now — off-chart watchers load their own candles (REST, all datasets in parallel)">↻ Check all</button>' +
                 '<button class="ind-dsl-btn tiny primary" id="dsl-bg-add" title="Watch the CURRENT editor strategy — scope prefilled from the chart / from the saved strategy">＋ Watch editor strategy</button>' +
                 '<button class="ind-dsl-btn tiny" id="dsl-bg-addsaved" title="Pick a SAVED strategy from a popup menu (the same UX as the editor\u0027s 📚 examples): no name typing, the scope prefills from what the strategy was saved for">📚 Saved…</button>' +
                 '<div class="ind-dsl-exmenu" id="dsl-bg-savedmenu" style="display:none;top:calc(100% + 4px);right:0;left:auto;z-index:40;"></div>' +
@@ -166680,16 +166895,62 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset, ini
                 '3. This list shows EVERY watcher GROUPED BY ASSET with its CURRENT STATE (▲ LONG / ▼ SHORT / FLAT), the opening entry and the last event — entries AND real exits (stop-loss / take-profit / trail / liquidation).<br><br>' +
                 'A watcher with both axes pinned (ticker + tf) checks itself against its own exchange candles even when the chart is elsewhere — all signals are visible regardless of the timeframe. Watchers with an «any» axis are checked while the chart matches them. Watchers survive page reloads.</div>';
         } else {
-            if (!groups.size) {
-                h += '<div class="ind-dsl-hint ind-dsl-bghint-empty">Every enabled watcher has an «any» axis and needs the chart on its scope — ' + sleep.length + ' asleep below.</div>';
-            }
+            // ═══ V448 — VIEW LINE: TF filter + fold controls; fully hideable ═══
+            const tfsHtml = _bgFilterHidden ? '' :
+                '<span class="ind-dsl-bgview-tfs">' +
+                tfPresent.map((t) => '<button class="ind-dsl-btn tiny bgtf' + (ftf.includes(t) ? ' on' : '') + '" data-bgtf="' + escH(t) + '" title="' + (ftf.includes(t) ? 'Show the ' + escH(t) + ' rows again (the filter is ON)' : 'Hide the ' + escH(t) + ' rows') + '">' + escH(t) + '</button>').join('') +
+                '<button class="ind-dsl-btn tiny" id="dsl-bg-tfall" title="Reset the timeframe filter — show every timeframe">all</button>' +
+                '</span>';
+            h += '<div class="ind-dsl-bgview' + (_bgFilterHidden ? ' hid' : '') + '">' + tfsHtml +
+                '<span class="ind-dsl-bgview-folds">' +
+                (_bgFilterHidden ? '' :
+                    '<button class="ind-dsl-btn tiny" id="dsl-bg-foldall" title="Fold EVERY asset group">▾ all</button>' +
+                    '<button class="ind-dsl-btn tiny" id="dsl-bg-unfoldall" title="Unfold every asset group AND its TF subgroups">▴ all</button>' +
+                    '<button class="ind-dsl-btn tiny" id="dsl-bg-foldcur" title="Fold everything EXCEPT the current chart&#39;s asset — inside it, only the current TF stays unfolded">▾ ≠ cur</button>') +
+                '<button class="ind-dsl-btn tiny" id="dsl-bg-viewtoggle" title="' + (_bgFilterHidden ? 'Show the filter line again (the state is remembered)' : 'Hide this line completely (the state is remembered)') + '">◫</button>' +
+                '</span>' +
+                '</div>';
+            const visKeys = [];
             for (const k of keys) {
-                const arr = groups.get(k);
+                const vis = groups.get(k).filter((r) => passTf(r.tf));
+                if (vis.length) visKeys.push(k);
+            }
+            if (!visKeys.length) {
+                h += '<div class="ind-dsl-hint ind-dsl-bghint-empty">The TF filter hides every row — press «all» above.</div>';
+            }
+            for (const k of visKeys) {
+                const arr = groups.get(k).filter((r) => passTf(r.tf));
                 const s = sumOf(arr);
-                h += '<div class="ind-dsl-bggroup"><span class="ind-dsl-bggroup-sym">' + escH(k) + '</span>' +
+                const folded = !!_bgFolds[k];
+                h += '<div class="ind-dsl-bggroup' + (folded ? ' folded' : '') + '">' +
+                    '<button class="ind-dsl-btn tiny ind-dsl-bggroup-hd" data-bgfold="' + escH(k) + '" title="' + (folded ? 'Unfold' : 'Fold') + ' the ' + escH(k) + ' group (remembered)">' + (folded ? '▸' : '▾') + '</button>' +
+                    '<span class="ind-dsl-bggroup-sym" data-bgfold="' + escH(k) + '" style="cursor:pointer">' + escH(k) + '</span>' +
                     '<span class="ind-dsl-bggroup-sum">' + arr.length + (s.L || s.S ? (' · <span class="up">▲' + s.L + '</span> <span class="dn">▼' + s.S + '</span> holding') : ' · no open state') + '</span>' +
                     '<span class="ind-dsl-bggroup-line"></span></div>';
-                for (const r of arr) h += _bgRowHtml(r, { groupSym: k, fetchState: fsMap });
+                if (folded) continue;
+                // V448 — TF SUBGROUPS: an asset with >1 timeframe folds its
+                // non-current TFs («Таймфреймы другие, что не текущий тоже
+                // должны быть группированы в ассете с возможностью фолда»)
+                const tfs = [];
+                for (const r of arr) { const t = String(r.tf || ''); if (t && !tfs.includes(t)) tfs.push(t); }
+                if (tfs.length < 2) {
+                    for (const r of arr) h += _bgRowHtml(r, { groupSym: k, fetchState: fsMap });
+                    continue;
+                }
+                tfs.sort((ta, tb) => (ta === curTf ? -1 : 0) * 1000 + tfIdx(ta) - ((tb === curTf ? -1 : 0) * 1000 + tfIdx(tb)));
+                for (const t of tfs) {
+                    const tkey = k + '|' + t;
+                    const tarr = arr.filter((r) => String(r.tf || '') === t);
+                    const ts = sumOf(tarr);
+                    const tfFolded = _bgTfFolds[tkey] != null ? !!_bgTfFolds[tkey] : (curTf ? t !== curTf : false);
+                    h += '<div class="ind-dsl-bgtfrow' + (tfFolded ? ' folded' : '') + '">' +
+                        '<button class="ind-dsl-btn tiny ind-dsl-bggroup-tf" data-bgtffold="' + escH(tkey) + '" title="' + (tfFolded ? 'Unfold' : 'Fold') + ' the ' + escH(t) + ' strategies (remembered)">' + (tfFolded ? '▸' : '▾') + '</button>' +
+                        '<span class="ind-dsl-bgtf-name" data-bgtffold="' + escH(tkey) + '" style="cursor:pointer">' + escH(t) + (t === curTf ? ' <span class="curtag">· this chart</span>' : '') + '</span>' +
+                        '<span class="ind-dsl-bggroup-sum">' + tarr.length + (ts.L || ts.S ? (' · <span class="up">▲' + ts.L + '</span> <span class="dn">▼' + ts.S + '</span>') : '') + '</span>' +
+                        '<span class="ind-dsl-bggroup-line"></span></div>';
+                    if (tfFolded) continue;
+                    for (const r of tarr) h += _bgRowHtml(r, { groupSym: k, fetchState: fsMap });
+                }
             }
             if (sleep.length) {
                 h += '<button class="ind-dsl-btn tiny ind-dsl-bgsleep" id="dsl-bg-sleep" title="Watchers with an «any» axis sleep until the chart matches them (their missing axis is only known on-chart)">💤 ' + sleep.length + ' on other chart contexts — ' + (_bgSleepShow ? 'hide' : 'show') + '</button>';
@@ -166702,10 +166963,62 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset, ini
             }
         }
         page.innerHTML = h;
+        // ═══ V448 — view-line handlers (all persisted, all re-render via the sig) ═══
+        const _toggleFold = (k) => { if (_bgFolds[k]) delete _bgFolds[k]; else _bgFolds[k] = true; _bgSaveView(); try { _renderActiveTab(); } catch (_) {} };
+        const _toggleTfFold = (tkey) => { if (_bgTfFolds[tkey]) delete _bgTfFolds[tkey]; else _bgTfFolds[tkey] = true; _bgSaveView(); try { _renderActiveTab(); } catch (_) {} };
+        page.querySelectorAll('[data-bgfold]').forEach((el) => { el.onclick = () => _toggleFold(el.getAttribute('data-bgfold')); });
+        page.querySelectorAll('[data-bgtffold]').forEach((el) => { el.onclick = () => _toggleTfFold(el.getAttribute('data-bgtffold')); });
+        page.querySelectorAll('[data-bgtf]').forEach((el) => {
+            el.onclick = () => {
+                const t = el.getAttribute('data-bgtf');
+                const i = _bgTfFilter.indexOf(t);
+                if (i >= 0) _bgTfFilter.splice(i, 1); else _bgTfFilter.push(t);
+                _bgSaveView();
+                try { _renderActiveTab(); } catch (_) {}
+            };
+        });
+        const tfAllBtn = page.querySelector('#dsl-bg-tfall');
+        if (tfAllBtn) tfAllBtn.onclick = () => { _bgTfFilter = []; _bgSaveView(); try { _renderActiveTab(); } catch (_) {} };
+        const foldAllBtn = page.querySelector('#dsl-bg-foldall');
+        if (foldAllBtn) foldAllBtn.onclick = () => { for (const k of keys) _bgFolds[k] = true; _bgSaveView(); try { _renderActiveTab(); } catch (_) {} };
+        const unfoldAllBtn = page.querySelector('#dsl-bg-unfoldall');
+        if (unfoldAllBtn) unfoldAllBtn.onclick = () => {
+            _bgFolds = {};
+            // V448 — «анфолд все» разворачивает ЛИТЕРАЛЬНО всё: каждая TF-
+            // подгруппа получает ЯВНЫЙ false (перебивает дефолт «не-текущий
+            // ТФ сложен»), иначе раскладка вернула бы не-текущие ТФ в сложенное
+            // состояние по умолчанию
+            _bgTfFolds = {};
+            for (const k of keys) {
+                const tfs = [];
+                for (const r of groups.get(k)) { const t = String(r.tf || ''); if (t && !tfs.includes(t)) tfs.push(t); }
+                for (const t of tfs) _bgTfFolds[k + '|' + t] = false;
+            }
+            _bgSaveView();
+            try { _renderActiveTab(); } catch (_) {}
+        };
+        const foldCurBtn = page.querySelector('#dsl-bg-foldcur');
+        if (foldCurBtn) foldCurBtn.onclick = () => {
+            for (const k of keys) { if (k !== curSym) _bgFolds[k] = true; else delete _bgFolds[k]; }
+            // inside the current asset only the chart's own TF stays unfolded
+            const cg = curSym && groups.get(curSym) ? groups.get(curSym) : null;
+            if (cg) {
+                const tfs = [];
+                for (const r of cg) { const t = String(r.tf || ''); if (t && !tfs.includes(t)) tfs.push(t); }
+                if (tfs.length > 1 && curTf) {
+                    for (const t of tfs) { if (t !== curTf) _bgTfFolds[curSym + '|' + t] = true; else delete _bgTfFolds[curSym + '|' + t]; }
+                }
+            }
+            _bgSaveView();
+            try { _renderActiveTab(); } catch (_) {}
+        };
+        const viewToggleBtn = page.querySelector('#dsl-bg-viewtoggle');
+        if (viewToggleBtn) viewToggleBtn.onclick = () => { _bgFilterHidden = !_bgFilterHidden; _bgSaveView(); try { _renderActiveTab(); } catch (_) {} };
         const chkBtn = page.querySelector('#dsl-bg-checkall');
         if (chkBtn) chkBtn.onclick = () => {
             chkBtn.disabled = true;
             chkBtn.textContent = '↻ checking…';
+            try { if (bw.prefetchAll) bw.prefetchAll(); } catch (_) {}
             try { bw.evalTick(true, true); } catch (_) {}
             setTimeout(() => { try { if (curTab === 'active') _renderActiveTab(); } catch (_) {} }, 1200);
         };
@@ -166736,6 +167049,20 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset, ini
             };
             document.addEventListener('mousedown', _bgMenuOutsideV431, true);
         }
+        page.querySelectorAll('[data-bg-layout]').forEach((b) => {
+            b.onclick = () => {
+                const r = recs.find((x) => x.id === b.getAttribute('data-bg-layout'));
+                if (!r) return;
+                let mgr = null;
+                try { mgr = api && api.getPresetManager ? api.getPresetManager() : null; } catch (_) {}
+                const built = _publishTempLayout(r.code, false);
+                if (!built) return;   // the publisher already toasted the reason
+                let ok = false;
+                try { if (mgr && typeof mgr.loadById === 'function' && built.presetId) ok = !!mgr.loadById(built.presetId); } catch (_) { ok = false; }
+                if (ok) toast('temp layout on the chart: ' + built.name + ' (' + built.n + ' indicator' + (built.n === 1 ? '' : 's') + ')');
+                else toast('temp layout "' + built.name + '" is in Indicators › Presets — chart load failed');
+            };
+        });
         page.querySelectorAll('[data-bg-edit]').forEach((b) => {
             b.onclick = () => {
                 const r = recs.find((x) => x.id === b.getAttribute('data-bg-edit'));
@@ -168345,8 +168672,7 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset, ini
     // V402: header via the data-lock helper — a live background run keeps
     //   its own symbol/tf in the header even after a chart switch.
     try { window.__dslLabSyncSrcV402(); } catch (_) {}
-};
-</script>
+};</script>
 <script id="ce-range-pnl-v379">
 /* ═══ V379: Range PnL — strategy backtest panel for the range tool ═══
  * V387 SIGNAL PARITY — the brick run AND __stratRangeRefreshMarks feed the
