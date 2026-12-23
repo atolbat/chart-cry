@@ -1,4 +1,5 @@
 <!DOCTYPE html>
+<!-- V452 — 20 НЕОБЫЧНЫХ ПОЛУЗАБЫТЫХ ИНДИКАТОРОВ + РАН ИЗ АКТИВНОГО МЕНЯЕТ ТФ + БЕЗ ТОАСТОВ ЗАГРУЗКИ. Запрос юзера: «Еще 20 необычных, полузабытых, с другими принципами нежели текущие индикаторы. Еще когда в активном я запускаю стратегию и меня выкидывает на главную, то таймфрейм не меняет на тот что там был. Еще убери тоасты загрузок стратегии. Тоаст загрузки движка зеленый тоже убери». ① 20 НОВЫХ СЕМЕЙСТВ (принципы, которых в каталоге НЕ БЫЛО — никаких повторов v451: counting/number theory/projection/regression stats/polynomial lag/band-pass/asymmetric stops/pivot grids): inertia (Blau Inertia — RVI от LSMA-конца, p/r/s, −100..100), vhf (Vertical Horizontal Filter 1991 — (размах close)/(Σ|Δclose|), трендовость одним числом), pfe (Polarized Fractal Efficiency Ханнулы — знаковая эффективность пути, EMA5), rwi (Random Walk Index Поулоса — pack {hi,lo}: (h−min)/(avgRange·√p), >1 = ход против случайного блуждания), td_seq (DeMark TD Sequential SETUP-счётчик — pack {up,down}, 9 = истощение), tdrp (Demark Range Projection — pack {hi,lo}, прогноз H/L СЛЕДУЮЩЕГО бара из OHLC ПРЕДЫДУЩЕГО, без lookahead), pno (Prime Number Oscillator — расстояние от high до ближайшего простого сверху минус от low до простого снизу, решето ≤20M, дальше честный NaN), cam (Camarilla Equation 1989 — pack {h4,h3,l3,l4} от предыдущего бара), hilo (Gann High-Low Activator — стоп-и-реверс линия: SMA(high) сверху / SMA(low) снизу), safezone (Elder SafeZone — pack {long,short}: стопы от СРЕДНЕГО проникновения за прошлый low/high с коэф. k, храповик), ckstop (Chande Kroll 1994 — pack {hi,lo}: WMA(highest−m·ATR)/WMA(lowest+m·ATR), p/m/q), asi (Wilder Accumulative Swing Index — накопленное свинг-давление с открытиями, T-константа параметром), r2 (Chande R-Squared — качество OLS-тренда 0..1), gapo (Gopalakrishnan Range Index — SMA(ln(h−l)), лог-диапазон), tii (Trend Intensity Index — ДВУХОКОННАЯ конструкция ma=60/dev=30: доля положительных отклонений close от SMA(60) за 30 баров; наивная однооконная версия ВЫРОЖДАЛАСЬ В КОНСТАНТУ 50 — Σотклонений от собственного среднего всегда 0 — найдено тестом на реальном ETH), vidya (Chande VIDYA — EMA с α·|CMO|), laguerre (фильтр Лагерра Элерса — 4-членный полиномиальный каскад с γ), roof (Roofing filter Элерса — band-pass: 2-полюсный high-pass (l2) → SuperSmoother (l1) = детрендированная циклическая волна), ifish (Inverse Fisher на RSI — 0.1(RSI−50) → WMA(9) → обратное преобразование Фишера, −1..1), ac (Accelerator Oscillator Билла Вильямса — AO − SMA(AO,5), «момент момента»). ВСЯ ПОВЕРХНОСТЬ: геттеры движка (U28-конвенции: Float64Array, NaN-warmup, кэш рунера + XS-кэш кандидатов), resolveSeriesValue, вектор-зеркала _buildSeriesVec, скалярный evaluateCallDispatch, _packPropFast для 6 pack-семейств (rwi/td_seq/tdrp/cam/safezone/ckstop), PACK_CALLS, KNOWN_FUNCTION_NAMES (+20), кирпичи-панели в DSL_SPECS (7 оверлеев + 13 панелей), _PICKER_SHORT, tmap (темп-лейаут из стратегии ставит правильные кирпичи), 17 signal- и 15 filter-шаблонов Invent (gen_*). ② РЕГРЕСС v452: reg_v452.js 64/64 — КАЖДЫЙ геттер против НЕЗАВИСИМОЙ эталонной реализации (свежий код в тесте) на синтетике с вырожденными барами: максимум относительной ошибки 2e-12 (vii — дрейф бегущей суммы SMA; остальное 0/1e-15); tdrp/cam — точность на копейку + проверка «не зависит от будущего среза»; td_seq — точные счётчики; pno — против решета на пробных делениях; валидатор не ругается на 20 имён; каждая семья ТОРГУЕТ на реальном ETH 12h (1017-3981 баров, сигналы+PnL конечные); rwi(14).hi через member access == pack бит-в-бит. Найдены и убиты тестом: off-by-one в скользящей сумме vhf (стирание Δ(i−p) при i=p читало data[−1] → TypeError) и вырождение tii. РЕГРЕСС v451↔v452 41/41 (reg_v451_vs_452.js): три «нет-сигнала» стратегии (MASS 12h/1d, KVO 1d, MACD 1d/12h) — сигналы/сделки/PnL/DD бит-в-бит, risks (pct/flipPx/rank/drift) и proximity точные поля не тронуты, v451-семейства торгуют. node --check всех 15 блоков. ③ РАН ИЗ АКТИВНОГО ТЕПЕРЬ МЕНЯЕТ ТФ («таймфрейм не меняет на тот что там был»): кнопка 📐▶ передавала r.sym/r.tf ТОЛЬКО при scopeSym/scopeTf=true — ватчер «только тикер» (scopeTf=false) давал wantTf='' и ТФ не переключался вовсе. Теперь ран всегда идёт на СОБСТВЕННЫЕ оси записи (r.sym/r.tf — те, что видны в группе/подгруппе карточки): флаги скоупа говорят, ГДЕ ЖИВЁТ ватчер, а не куда его ранить; плюс нормализация ТФ как в диалоге ('1M' остаётся, остальное lower-case) — старые записи с '12H' тоже переключают. ④ ТОАСТЫ ЗАГРУЗКИ СТРАТЕГИИ УДАЛЕНЫ: «running on the chart · SYM tf (switched)» → console.info; «chart switch unavailable — ran on the current chart» и «the chart did not switch … in 15s» → console.warn (честный фолбэк-путь в редактор остался, без плашки); «loaded into the Editor» (✎ карточки) и «Strategy loaded into the editor» (→ Editor на доске) — без тостов, редактор сам и есть ответ; авто-публикация темп-лейаута после рана осталась, её тост «temp layout … (from run)» → console.info. ЗЕЛЁНАЯ ПЛАШКА ЗАГРУЗКИ ДВИЖКА «⏳ backtesting N bars on a worker thread…» (ind-dsl-errbox.ok) удалена — зона вывода не перетирается, результат приходит сам; зелёная пилюля «✓ done» инвента НЕ тронута (её юзер просил оставить в v393). Чип марок, бэйдж Active, «watching: …» (предупреждение об asleep при добавлении ватчера) — на месте.
 <!-- V451 — ФЛИП/БЛИЗОСТЬ СТАНОВЯТСЯ ВЕРОЯТНОСТЯМИ + ПОРЯДОК БОРДА ИНВЕНТА = FINALSCORE + 10 НОВЫХ ИНДИКАТОРОВ + 3 НОВЫЕ КРИВЫЕ. Запрос юзера: «Флипы и близость сигнала все еще неправильны. Теперь 79% пишет флип. Ну смешно. И это на дневке бтс. Еще походу в инвенте сломались очки. Раньше список хоть плюс минус был по пнл топ, немного иначе, но все же напоминал, а щас вообще рандом какой-то. На втором месте вообще -100% с ликвидацией. Еще добавь 10 новых индикаторов в приложение (и дсл с инвентом). Но чтобы были не похожи на текущие. И еще 3 новых кривых. Тоже желательно другие (но не рваные)». ① ЧИП ФЛИПА = ВЕРОЯТНОСТЬ: «flip 79%» читался как вероятность, а был ХОДОМ ЦЕНЫ (дистанция до точной флип-цены) — путаница дистанции и вероятности устранена: чип теперь показывает P(входной кросс умирает за ≤5 закрытых баров) — DRIFT-ПОДПРАВЛЕННЫЙ БУТСТРАП на собственных изменениях пары: остаточная база = 40 реальных по-барных изменений diff пары (точно, на данных движка), каждый путь = drift3 (среднее последних 3 изменений — текущий импульс пары) + центрированный остаток на бар, 600 сидированных путей (mulberry32 от сигнал-времени + бар-времени + стороны — детерминировано: те же данные → то же число). Свежий кросс с импульсом → большинство путей выживает → низкий %; пара, сходящаяся к нулю → высокий %. Точная флип-цена + перцентиль фитилей НЕ пропали — уехали в тултип и остались на лейблах меток (там они и были запрошены юзером). Уровень (high/mid/low) теперь от вероятности (≥65/≥35). Аналогично близость: «sig NN%·5b» = P(вход стреляет за ≤5 баров), «sig now» если кросс уже по нужную сторону нуля. ② ПОРЯДОК ФИНАЛЬНОГО БОРДА ИНВЕНТА (воркер-пул): _labFinalize сливал шардовые доски сортировкой по SEARCH-fitness (min(train,test) окно поиска), при этом пилюли показывали FULL-период PnL → список выглядел случайным относительно своих чисел, а стратегия, ликвидировавшаяся на полной истории, могла сидеть на #2 (поисковый фитнес у неё высокий). Каждый шард УЖЕ финализируется честно (selectFinalBoard + полный рескор + finalScore идут внутри lab.run() воркера) — слияние теперь сортирует по finalScore (full-период PnL − DD-штраф; фолбэк rank/fitness), семейственный кап [2,3,4,5] + бюджет 16 строк против 8-шардового флуда близнецов, seed-строка остаётся внизу. Число в шапке строки = finalScore (тултип объясняет), лайв-борд во время рана остаётся поисковым порядком. ③ 10 НОВЫХ ИНДИКАТОРОВ (DSL + кирпичи-панели + пикер + generic-адаптеры Invent, все из семейств, которых не было): CMO (Chande Momentum — симметричный момент −100..100 без сглаживания внутри окна), Qstick (SMA тел свечей), SMI (Blau Stochastic Momentum — двойное сглаживание позиции close к середине окна, −100..100), KST (Know Sure Thing — 10·SMA(ROC10)+15·SMA(ROC15)+20·SMA(ROC20)+30·SMA(ROC30,15)), PVO (PPO от ОБЪЁМА: line/signal/hist — % темпа объёма), Ulcer Index (RMS просадки от максимального close окна — риск «глубина×длительность»), ConnorsRSI (композит: RSI(close,3) + RSI(streak,2) + PercentRank(ROC(1),100)), Elder Ray (bull/bear power против EMA: high−ema / low−ema), Ehlers COG (центр гравитации окна с EMA-сглаживанием), Chande Forecast Osc (close против МНК-конца окна, % цены). ④ 3 НОВЫЕ КРИВЫЕ (оверлеи, гладкие, из другого класса, чем sma/ema/hma/alma/jma/edsma/kama): McGinley Dynamic (адаптив с (c/md)^4 — прилипает к цене без пилы), Ehlers Super Smoother (2-полюсный фильтр Элерса — самый плоский отклик в классе), Sine-Weighted MA (веса sin(π(k+1)/(n+1)) — колокол без рваных краёв). Все три — и кирпичи (Overlay), и DSL (mcgd/ssf/sinwma), и generic-адаптеры Invent; вектор-путь диспетчера, _rsvPure и evaluateCallDispatch синхронизированы (те же геттеры, те же NaN-фолбэки); tmap знает все 13 имён (временный лэйаут из стратегии ставит правильные кирпичи); PACK_CALLS пополнили pvo/elderray (возврат pack-объекта). РЕГРЕСС: node-тесты (паритет 13 новых геттеров против независимых эталонных реализаций на синтетике; вероятность флипа: свежий кросс с импульсом → ниже, чем у сходящейся пары; детерминизм сидов; KNOWN_FUNCTION_NAMES — валидатор не ругается на новые имена; борт-порядок слияния шардов по finalScore), vm.Script всех блоков, браузерный смоук.
 -->
 <!-- V450 — ВАТЧЕР СКАЗЫВАЕТ ПРАВДУ + РАН НА ГРАФИКЕ + КАРТОЧКИ. ① «НЕТ СИГНАЛОВ В АКТИВНОМ» — корень: редактор гоняет стратегию НА ДАННЫХ ГРАФИКА (стартовый REST = 1000 баров на Binance/Bybit), а вотчер самофетчил ФИКСИРОВАННЫЕ 4000. На реальном ETH KVO-dual (fast 99/slow 104/sig 63) на 1000 барах даёт свежий buy 5 баров до конца (long), на 2000+ граничные кроссы перестраиваются и конец flat без свежих событий — «вотчер молчит, редактор показывает сигнал». Фикс: вотчер пинит глубину, ВИДЕННУЮ НА ГРАФИКЕ (rec.depth, обновляется при каждом визите графика на его sym|tf), и самофетчит ровно столько баров (дефолт 1000; хвостовые рефреши подрезаются до пина). ② «ФЛИП 98% НЕВОЗМОЖЕН»: свежий кросс MACD на реальном ETH 1d показывал «flip 4.4%↑ ·p95 → LOW». Одно-баровая флип-цена математически ТОЧНА (сверено с независимой pure-JS EMA реализацией — корень +4.3766% в обоих) но отвечает НЕ на тот вопрос: пара стоит у нуля, где ОДИН ОБЫЧНЫЙ БАР собственного шума индикатора перекrosses её без всякого хода цены. Движок теперь меряет по-барные изменения diff пары НА РЕАЛЬНЫХ барах (медиана |Δ| последних 8 + среднее последних 3 = drift): gap ≤ шум одного бара → HIGH («noise-level gap»), drift доходит до нуля за ≤2 бара → HIGH («recross ~N bars»), иначе — точная флип-цена + перцентиль фитилей как раньше. Абсурд mass_index «flip >±32%» становится честным «recross ~N bars». ③ БЛИЗОСТЬ К СИГНАЛУ (юзер: «на том месте, где раньше было сколько баров назад, напиши насколько близко мы к сигналу. Вычисляй близость сигнала математически»): новый экспорт computeSignalProximity — для каждого ПРАВИЛА ВХОДА с кроссом: точный ход цены (%), зануляющий пару на следующем баре, направление (↑/↓), стреляет ли кросс нулем ВХОДОМ этой стороны, перцентиль фитилей и drift/шум-вердикт (сигнал может прийти БЕЗ хода цены — по drift). Карточка показывает «sig 1.2%↑» / «sig in ~2 bars» / «sig: noise-level» для ближайшей стороны, которую текущая позиция не блокирует. ④ КАРТОЧКИ: «сколько баров назад» переехало ПОД чип лонг/шорт (левая колонка, ellipsis — «если надпись вылезает, то режь»); в строке тела — флип-риск + близость + вход/событие + мета без старого текста баров. ⑤ 📐▶ РАН ПРЯМО НА ГРАФИКЕ (без захода в редактор): закрывает Лабу, переводит ГРАФИК на монету/ТФ стратегии (bus source:param), ждёт датасет, надевает темп-лейаут индикаторов УЖЕ на новые данные, ставит режим марок labels (off/plain → labels — стратегию запускают чтобы ВИДЕТЬ), гоняет бэктест на этом датасете (марки + лэйблы + риски атрибуцированы ПРАВИЛЬНОЙ монете — досвитч-ран атрибуцировал марки старому графику и symTfMatch их прятал: «запускаю из активного — Маркова нет») и скроллит вьюпорт к самой свежей входной марке. Фолбэк в редактор через 15с таймаута свитча (честный тост). ✎ сохраняет путь через редактор. ⑥ ГЛИФ ИЗ КНОПКИ: мобильная сетка фиксировала все tiny-кнопки в 19px — второй глиф ▶ у «📐▶» вываливался («доп символ вываливается из кнопки»). 25px + центр + десктоп-паддинг ужат. ⑦ МАРКИ ПО УМОЛЧАНИЮ LABELS: свежие инсталлы получают режим 'labels' (старый дефолт 'plain' = треугольники без текста — причина «Маркова нет даже после перезагрузки» у тех, кто не находил сегмент режимов). МЕТРИКИ ВСЕГДА ТОЧНЫЕ — drift/шум это точные измерения собственных серий движка; нерешённые условия честно пропускаются, никогда не аппроксимируются. Прежняя заметка V449: ФРИЗ НАЙДЕН И УБИТ: root cause of «вешается намертво без инвента». computeSignalRisks (v447 flip-risk) on mass_index-family strategies ran the probe factory through the GENERIC per-bar dispatch loop: each of ~340 bisection probes rebuilt the operand series via n × evaluateCallDispatch — 37-148 SECONDS per solve on real histories (measured: MASS short, 2k bars = 47s, 8k bars = 148s). The 30s eval-worker timeout then flipped _wkFailed PERMANENTLY and the SAME heavy solve ran on the MAIN THREAD every poll — the UI died on entry and after a while in any session (Activity rows stuck in «queued…» behind the frozen pass looked like «no signals»). Fixes: ① vector builder gains the U28 scalar family (mass_index/eom/bop/force_index/atr_pct — bit-identical dispatch mirrors), probe builds drop ~50×; ② computeSignalRisks carries budgetMs (default 2500) + a probe cap + bisect 45→22 steps + honest «unverified» skip (no approximation ever shown — an unsolved condition is omitted, not guessed); ③ bgwatch worker timeout is TRANSIENT — a 3-timeout streak restarts the worker (≤2/session) instead of the permanent main-thread fallback; crashes restart too; main-thread fallback risks budgetMs 260, worker risks budgetMs 2000, marks 15s refresher budgetMs 300, editor run budgetMs 2500. UI: ⑥ the Lab opens on the LAST opened tab (Active stays the default; the double-tap still forces Active); ⑦ the Active-card 📐 button is now 📐▶ — temp indicator layout ON the chart + the strategy RUNS in the Editor in one tap; ⑧ TF-subgroup fold arrows work on non-current TFs too (the toggle now flips the default-aware effective state — before, a first click on a folded non-current TF wrote «folded=true» again and the arrow looked dead). МЕТРИКИ ВСЕГДА ТОЧНЫЕ — unsolved risks are omitted honestly, never approximated.
@@ -94512,6 +94513,27 @@ class ChartFactory {
             mcgd: 'McGinley Dynamic — adaptive, no whipsaw',
             ssf: 'Ehlers Super Smoother — flattest filter',
             sinwma: 'Sine Weighted MA — smooth bell weights',
+            // V452 — unusual / semi-forgotten families
+            inertia: 'Blau Inertia — RVI of the LSMA endpoint',
+            vhf: 'Vertical Horizontal Filter — trendiness ratio',
+            pfe: 'Polarized Fractal Efficiency — path efficiency',
+            rwi: 'Random Walk Index — hi/lo vs random baseline',
+            td_seq: 'TD Sequential setup counts (Demark)',
+            tdrp: 'Demark Range Projection — next-bar H/L',
+            pno: 'Prime Number Oscillator — distance to primes',
+            cam: 'Camarilla Equation — H4/H3/L3/L4 grid',
+            hilo: 'Gann High-Low Activator — flip line',
+            safezone: 'Elder SafeZone — penetration-based stops',
+            ckstop: 'Chande Kroll stops — WMA ATR channels',
+            asi: 'Accumulative Swing Index (Wilder)',
+            r2: 'Chande R-Squared — regression trend quality',
+            gapo: 'Gopalakrishnan Range Index — log-range',
+            tii: 'Trend Intensity Index — deviation share',
+            vidya: 'Chande VIDYA — CMO-modulated EMA',
+            laguerre: 'Ehlers Laguerre filter — γ cascade',
+            roof: 'Ehlers Roofing filter — band-pass wave',
+            ifish: 'Inverse Fisher on RSI — probability squash',
+            ac: 'Accelerator Oscillator — momentum of momentum',
             rvi: 'Relative Vigor Index + signal', aroon: 'Aroon Up/Down — days since extreme',
             vortex: 'Vortex VI+/VI− crossovers', donchian: 'Donchian high/low channel',
             chandelier: 'ATR trailing stops', rvol: 'Relative Volume vs SMA',
@@ -114883,6 +114905,363 @@ CE.registerModule('chart-engine-app', ['ce-engine', 'chart-engine-adapters', 'ce
             },
         },
 
+        // ═══ V452 — TWENTY UNUSUAL / SEMI-FORGOTTEN FAMILIES ═══
+        // Values come from the Lab engine's own getters (bit-identical with
+        // strategies); pack families read the pack props directly.
+
+        // ─── Panel · Blau Inertia (V452) ────────────────────────────────
+        {
+            type: 'inertia', label: 'Inertia (Blau)', shortLabel: 'INRT',
+            description: 'Blau Inertia (Lab: inertia(40, 10, 4)) — RVI of the LSMA endpoint, double-smoothed; −100..100.',
+            category: 'momentum', panelMode: 'separate', color: '#ec7cb9',
+            tags: ['inertia', 'blau', 'rvi', 'lsma', 'fractal'],
+            params: [
+                P('period', 'LSMA period', 40, 2, 200, 1, 'Calculation'),
+                P('r', 'Momentum r', 10, 1, 100, 1, 'Calculation'),
+                P('s', 'Smoothing s', 4, 1, 50, 1, 'Calculation'),
+            ],
+            outputs: [new _BO({ name: 'line', label: 'Inertia', type: 'line', color: '#ec7cb9' })],
+            levels: [L(0, '0', 'zero', true, true)],
+            compute(params, inputs, count, ohlc) {
+                const a = DSLB.getter(ohlc, count, 'getInertiaSeries',
+                    [_clampI(params.period, 2, 200), _clampI(params.r, 1, 100), _clampI(params.s, 1, 50)]);
+                if (!a) return null;
+                return { line: DSLB.mapArr(a, count) };
+            },
+        },
+
+        // ─── Panel · Vertical Horizontal Filter (V452) ──────────────────
+        {
+            type: 'vhf', label: 'Vertical Horiz Filter', shortLabel: 'VHF',
+            description: 'VHF (Lab: vhf(28)) — (range of closes)/Σ|Δclose|; ≈0 chop, high = one-directional trend.',
+            category: 'trend', panelMode: 'separate', color: '#58a6ff',
+            tags: ['vhf', 'vertical horizontal filter', 'trendiness', 'chop'],
+            params: [P('period', 'Period', 28, 2, 300, 1, 'Calculation')],
+            outputs: [new _BO({ name: 'line', label: 'VHF', type: 'line', color: '#58a6ff' })],
+            compute(params, inputs, count, ohlc) {
+                const a = DSLB.getter(ohlc, count, 'getVhfSeries', [_clampI(params.period, 2, 300)]);
+                if (!a) return null;
+                return { line: DSLB.mapArr(a, count) };
+            },
+        },
+
+        // ─── Panel · Polarized Fractal Efficiency (V452) ────────────────
+        {
+            type: 'pfe', label: 'Fractal Efficiency', shortLabel: 'PFE',
+            description: 'Polarized Fractal Efficiency (Lab: pfe(10)) — signed path efficiency of the price walk, EMA(5)-smoothed; −100..100.',
+            category: 'momentum', panelMode: 'separate', color: '#f0883e',
+            tags: ['pfe', 'polarized fractal efficiency', 'hannula', 'path'],
+            params: [P('period', 'Period', 10, 3, 60, 1, 'Calculation')],
+            outputs: [new _BO({ name: 'line', label: 'PFE', type: 'line', color: '#f0883e' })],
+            levels: [L(0, '0', 'zero', true, true), L(50, '50', 'up', true, false), L(-50, '-50', 'down', true, false)],
+            compute(params, inputs, count, ohlc) {
+                const a = DSLB.getter(ohlc, count, 'getPfeSeries', [_clampI(params.period, 3, 60)]);
+                if (!a) return null;
+                return { line: DSLB.mapArr(a, count) };
+            },
+        },
+
+        // ─── Panel · Random Walk Index (V452) ───────────────────────────
+        {
+            type: 'rwi', label: 'Random Walk Index', shortLabel: 'RWI',
+            description: 'RWI (Lab: rwi(14)) — how far high/low moved vs the random-walk baseline (avgRange·√p); >1 = real move.',
+            category: 'volatility', panelMode: 'separate', color: '#bc8cff',
+            tags: ['rwi', 'random walk index', 'poulos', 'baseline'],
+            params: [P('period', 'Period', 14, 2, 100, 1, 'Calculation')],
+            outputs: [
+                new _BO({ name: 'hi', label: 'RWI high', type: 'line', color: '#3fb950' }),
+                new _BO({ name: 'lo', label: 'RWI low', type: 'line', color: '#f85149' }),
+            ],
+            levels: [L(1, '1', 'walk', true, true)],
+            compute(params, inputs, count, ohlc) {
+                const pack = DSLB.getter(ohlc, count, 'getRandomWalkIndexSeries', [_clampI(params.period, 2, 100)]);
+                if (!pack) return null;
+                return DSLB.mapPack(pack, [['hi', 'hi'], ['lo', 'lo']], count);
+            },
+        },
+
+        // ─── Panel · DeMark TD Sequential setup (V452) ──────────────────
+        {
+            type: 'td_seq', label: 'TD Sequential setup', shortLabel: 'TD',
+            description: 'DeMark TD Sequential setup counts (Lab: td_seq()) — consecutive closes above/below the close 4 bars earlier; 9 = exhaustion.',
+            category: 'composite', panelMode: 'separate', color: '#e3b341',
+            tags: ['td sequential', 'demark', 'setup', 'exhaustion', 'count'],
+            params: [],
+            outputs: [
+                new _BO({ name: 'up', label: 'Up count', type: 'line', color: '#3fb950' }),
+                new _BO({ name: 'down', label: 'Down count', type: 'line', color: '#f85149' }),
+            ],
+            levels: [L(9, '9', 'setup', true, false)],
+            compute(params, inputs, count, ohlc) {
+                const pack = DSLB.getter(ohlc, count, 'getTdSeqSeries', []);
+                if (!pack) return null;
+                return DSLB.mapPack(pack, [['up', 'up'], ['down', 'down']], count);
+            },
+        },
+
+        // ─── Overlay · Demark Range Projection (V452) ───────────────────
+        {
+            type: 'tdrp', label: 'Demark Projection', shortLabel: 'TDRP',
+            description: 'Demark Range Projection (Lab: tdrp()) — the next bar\'s expected high/low from the PREVIOUS bar\'s OHLC relationships.',
+            category: 'composite', panelMode: 'overlay', color: '#f85149',
+            tags: ['demark', 'range projection', 'pivot', 'levels'],
+            params: [],
+            outputs: [
+                new _BO({ name: 'hi', label: 'Projected high', type: 'line', color: '#f85149' }),
+                new _BO({ name: 'lo', label: 'Projected low', type: 'line', color: '#3fb950' }),
+            ],
+            compute(params, inputs, count, ohlc) {
+                const pack = DSLB.getter(ohlc, count, 'getTdrpSeries', []);
+                if (!pack) return null;
+                return DSLB.mapPack(pack, [['hi', 'hi'], ['lo', 'lo']], count);
+            },
+        },
+
+        // ─── Panel · Prime Number Oscillator (V452) ─────────────────────
+        {
+            type: 'pno', label: 'Prime Oscillator', shortLabel: 'PNO',
+            description: 'Prime Number Oscillator (Lab: pno()) — distance from the high to the nearest prime above minus the distance from the low to the nearest prime below; number-theory exhaustion gauge.',
+            category: 'composite', panelMode: 'separate', color: '#e3b341',
+            tags: ['prime', 'number theory', 'pno', 'exhaustion'],
+            params: [],
+            outputs: [new _BO({ name: 'line', label: 'PNO', type: 'line', color: '#e3b341' })],
+            levels: [L(0, '0', 'zero', true, true)],
+            compute(params, inputs, count, ohlc) {
+                const a = DSLB.getter(ohlc, count, 'getPnoSeries', []);
+                if (!a) return null;
+                return { line: DSLB.mapArr(a, count) };
+            },
+        },
+
+        // ─── Overlay · Camarilla Equation (V452) ────────────────────────
+        {
+            type: 'cam', label: 'Camarilla levels', shortLabel: 'CAM',
+            description: 'Camarilla Equation (Lab: cam()) — the H4/H3/L3/L4 grid from the PREVIOUS bar (R = h−l, k = 1.1); semi-forgotten intraday S/R.',
+            category: 'composite', panelMode: 'overlay', color: '#f0883e',
+            tags: ['camarilla', 'levels', 'support resistance', 'intraday'],
+            params: [],
+            outputs: [
+                new _BO({ name: 'h4', label: 'H4', type: 'line', color: '#f85149' }),
+                new _BO({ name: 'h3', label: 'H3', type: 'line', color: '#f0883e' }),
+                new _BO({ name: 'l3', label: 'L3', type: 'line', color: '#39c5cf' }),
+                new _BO({ name: 'l4', label: 'L4', type: 'line', color: '#58a6ff' }),
+            ],
+            compute(params, inputs, count, ohlc) {
+                const pack = DSLB.getter(ohlc, count, 'getCamarillaSeries', []);
+                if (!pack) return null;
+                return DSLB.mapPack(pack, [['h4', 'h4'], ['h3', 'h3'], ['l3', 'l3'], ['l4', 'l4']], count);
+            },
+        },
+
+        // ─── Overlay · Gann High-Low Activator (V452) ───────────────────
+        {
+            type: 'hilo', label: 'Gann HiLo Activator', shortLabel: 'HiLo',
+            description: 'Gann High-Low Activator (Lab: hilo(3)) — rides SMA(high) above the line and SMA(low) below it; classic stop-and-reverse flip.',
+            category: 'trend', panelMode: 'overlay', color: '#d29922',
+            tags: ['gann', 'hilo', 'activator', 'stop and reverse'],
+            params: [P('period', 'Period', 3, 2, 100, 1, 'Calculation')],
+            outputs: [new _BO({ name: 'line', label: 'HiLo', type: 'line', color: '#d29922' })],
+            compute(params, inputs, count, ohlc) {
+                const a = DSLB.getter(ohlc, count, 'getHiloSeries', [_clampI(params.period, 2, 100)]);
+                if (!a) return null;
+                return { line: DSLB.mapArr(a, count) };
+            },
+        },
+
+        // ─── Overlay · Elder SafeZone stops (V452) ──────────────────────
+        {
+            type: 'safezone', label: 'Elder SafeZone', shortLabel: 'SFZN',
+            description: 'Elder SafeZone stops (Lab: safezone(22, 2)) — stops from the AVERAGE directional penetration of the prior low/high, ratcheting; asymmetric noise pricing.',
+            category: 'volatility', panelMode: 'overlay', color: '#3fb950',
+            tags: ['elder', 'safezone', 'stops', 'penetration'],
+            params: [
+                P('period', 'Window', 22, 2, 100, 1, 'Calculation'),
+                P('k', 'Coefficient', 2, 0.5, 5, 0.25, 'Calculation'),
+            ],
+            outputs: [
+                new _BO({ name: 'long', label: 'Long stop', type: 'line', color: '#3fb950' }),
+                new _BO({ name: 'short', label: 'Short stop', type: 'line', color: '#f85149' }),
+            ],
+            compute(params, inputs, count, ohlc) {
+                const pack = DSLB.getter(ohlc, count, 'getSafeZoneSeries',
+                    [_clampI(params.period, 2, 100), _clampF(params.k, 0.5, 5)]);
+                if (!pack) return null;
+                return DSLB.mapPack(pack, [['long', 'long'], ['short', 'short']], count);
+            },
+        },
+
+        // ─── Overlay · Chande Kroll stops (V452) ────────────────────────
+        {
+            type: 'ckstop', label: 'Chande Kroll stops', shortLabel: 'CK',
+            description: 'Chande Kroll stops (Lab: ckstop(10, 1, 9)) — WMA-smoothed ATR offset channels: highest − m·ATR / lowest + m·ATR.',
+            category: 'volatility', panelMode: 'overlay', color: '#f85149',
+            tags: ['chande kroll', 'stops', 'atr channels', 'trailing'],
+            params: [
+                P('p', 'ATR period', 10, 2, 100, 1, 'Calculation'),
+                P('m', 'ATR multiplier', 1, 0.5, 5, 0.25, 'Calculation'),
+                P('q', 'WMA smoothing', 9, 2, 50, 1, 'Calculation'),
+            ],
+            outputs: [
+                new _BO({ name: 'hi', label: 'Hi stop', type: 'line', color: '#f85149' }),
+                new _BO({ name: 'lo', label: 'Lo stop', type: 'line', color: '#3fb950' }),
+            ],
+            compute(params, inputs, count, ohlc) {
+                const pack = DSLB.getter(ohlc, count, 'getChandeKrollSeries',
+                    [_clampI(params.p, 2, 100), _clampF(params.m, 0.5, 5), _clampI(params.q, 2, 50)]);
+                if (!pack) return null;
+                return DSLB.mapPack(pack, [['hi', 'hi'], ['lo', 'lo']], count);
+            },
+        },
+
+        // ─── Panel · Accumulative Swing Index (V452) ────────────────────
+        {
+            type: 'asi', label: 'Swing Index (Wilder)', shortLabel: 'ASI',
+            description: 'Wilder Accumulative Swing Index (Lab: asi(1000)) — open-relative swing pressure accumulated; T is the limit-move constant (shape is scale-free).',
+            category: 'composite', panelMode: 'separate', color: '#bc8cff',
+            tags: ['wilder', 'asi', 'swing index', 'accumulative'],
+            params: [P('t', 'Limit move T', 1000, 1, 100000, 10, 'Calculation')],
+            outputs: [new _BO({ name: 'line', label: 'ASI', type: 'line', color: '#bc8cff' })],
+            levels: [L(0, '0', 'zero', true, true)],
+            compute(params, inputs, count, ohlc) {
+                const a = DSLB.getter(ohlc, count, 'getAsiSeries', [_clampF(params.t, 1, 100000)]);
+                if (!a) return null;
+                return { line: DSLB.mapArr(a, count) };
+            },
+        },
+
+        // ─── Panel · Chande R-Squared (V452) ────────────────────────────
+        {
+            type: 'r2', label: 'R-Squared (Chande)', shortLabel: 'R²',
+            description: 'Chande R-Squared (Lab: r2(20)) — OLS goodness of fit of close over the window; 0 = directionless, 1 = perfectly linear trend.',
+            category: 'composite', panelMode: 'separate', color: '#79c0ff',
+            tags: ['r squared', 'chande', 'regression', 'trend quality'],
+            params: [P('period', 'Period', 20, 3, 200, 1, 'Calculation')],
+            outputs: [new _BO({ name: 'line', label: 'R²', type: 'line', color: '#79c0ff' })],
+            levels: [L(0.5, '0.5', 'mid', true, true)],
+            compute(params, inputs, count, ohlc) {
+                const a = DSLB.getter(ohlc, count, 'getR2Series', [_clampI(params.period, 3, 200)]);
+                if (!a) return null;
+                return { line: DSLB.mapArr(a, count) };
+            },
+        },
+
+        // ─── Panel · Gopalakrishnan Range Index (V452) ──────────────────
+        {
+            type: 'gapo', label: 'Range Index (GAPO)', shortLabel: 'GAPO',
+            description: 'Gopalakrishnan Range Index (Lab: gapo(10)) — SMA of ln(h − l); the log-range volatility gauge.',
+            category: 'volatility', panelMode: 'separate', color: '#bc8cff',
+            tags: ['gapo', 'gopalakrishnan', 'log range', 'volatility'],
+            params: [P('period', 'Period', 10, 2, 200, 1, 'Calculation')],
+            outputs: [new _BO({ name: 'line', label: 'GAPO', type: 'line', color: '#bc8cff' })],
+            compute(params, inputs, count, ohlc) {
+                const a = DSLB.getter(ohlc, count, 'getGapoSeries', [_clampI(params.period, 2, 200)]);
+                if (!a) return null;
+                return { line: DSLB.mapArr(a, count) };
+            },
+        },
+
+        // ─── Panel · Trend Intensity Index (V452) ───────────────────────
+        {
+            type: 'tii', label: 'Trend Intensity', shortLabel: 'TII',
+            description: 'Trend Intensity Index (Lab: tii(60, 30)) — the share of positive close deviations from the SMA(60) base over a 30-bar window; 0..100, 50 = neutral.',
+            category: 'trend', panelMode: 'separate', color: '#3fb950',
+            tags: ['tii', 'trend intensity', 'pressure', 'share'],
+            params: [
+                P('maP', 'SMA base', 60, 5, 300, 1, 'Calculation'),
+                P('devP', 'Dev window', 30, 2, 200, 1, 'Calculation'),
+            ],
+            outputs: [new _BO({ name: 'line', label: 'TII', type: 'line', color: '#3fb950' })],
+            levels: [L(50, '50', 'mid', true, true), L(75, '75', 'up', true, false), L(25, '25', 'down', true, false)],
+            compute(params, inputs, count, ohlc) {
+                const a = DSLB.getter(ohlc, count, 'getTiiSeries',
+                    [_clampI(params.maP, 5, 300), _clampI(params.devP, 2, 200)]);
+                if (!a) return null;
+                return { line: DSLB.mapArr(a, count) };
+            },
+        },
+
+        // ─── Overlay · Chande VIDYA (V452) ──────────────────────────────
+        {
+            type: 'vidya', label: 'VIDYA (Chande)', shortLabel: 'VIDYA',
+            description: 'Chande VIDYA (Lab: vidya(14)) — EMA whose smoothing constant is scaled by |CMO|; volatility-adaptive average.',
+            category: 'trend', panelMode: 'overlay', color: '#4dd0e1',
+            tags: ['vidya', 'chande', 'adaptive', 'variable index'],
+            params: [P('period', 'Period', 14, 2, 200, 1, 'Calculation')],
+            outputs: [new _BO({ name: 'line', label: 'VIDYA', type: 'line', color: '#4dd0e1' })],
+            compute(params, inputs, count, ohlc) {
+                const a = DSLB.getter(ohlc, count, 'getVidyaSeries', [_clampI(params.period, 2, 200)]);
+                if (!a) return null;
+                return { line: DSLB.mapArr(a, count) };
+            },
+        },
+
+        // ─── Overlay · Ehlers Laguerre filter (V452) ────────────────────
+        {
+            type: 'laguerre', label: 'Laguerre filter', shortLabel: 'LAG',
+            description: 'Ehlers Laguerre filter (Lab: laguerre(0.5)) — 4-term Laguerre polynomial cascade with the γ damping factor; smooth with almost no lag.',
+            category: 'trend', panelMode: 'overlay', color: '#ec7cb9',
+            tags: ['laguerre', 'ehlers', 'gamma', 'polynomial'],
+            params: [P('gamma', 'Gamma', 0.5, 0.1, 0.9, 0.05, 'Calculation')],
+            outputs: [new _BO({ name: 'line', label: 'Laguerre', type: 'line', color: '#ec7cb9' })],
+            compute(params, inputs, count, ohlc) {
+                const a = DSLB.getter(ohlc, count, 'getLaguerreSeries', [_clampF(params.gamma, 0.1, 0.9)]);
+                if (!a) return null;
+                return { line: DSLB.mapArr(a, count) };
+            },
+        },
+
+        // ─── Panel · Ehlers Roofing filter (V452) ───────────────────────
+        {
+            type: 'roof', label: 'Roofing filter', shortLabel: 'ROOF',
+            description: 'Ehlers Roofing filter (Lab: roof(48, 10)) — two-pole high-pass removes the drift, SuperSmoother kills the noise; the detrended cycle wave.',
+            category: 'composite', panelMode: 'separate', color: '#d29922',
+            tags: ['ehlers', 'roofing', 'band pass', 'cycle'],
+            params: [
+                P('l1', 'SSF cutoff', 48, 4, 200, 1, 'Calculation'),
+                P('l2', 'HP cutoff', 10, 2, 100, 1, 'Calculation'),
+            ],
+            outputs: [new _BO({ name: 'line', label: 'Roof', type: 'line', color: '#d29922' })],
+            levels: [L(0, '0', 'zero', true, true)],
+            compute(params, inputs, count, ohlc) {
+                const a = DSLB.getter(ohlc, count, 'getRoofSeries',
+                    [_clampI(params.l1, 4, 200), _clampI(params.l2, 2, 100)]);
+                if (!a) return null;
+                return { line: DSLB.mapArr(a, count) };
+            },
+        },
+
+        // ─── Panel · Inverse Fisher RSI (V452) ──────────────────────────
+        {
+            type: 'ifish', label: 'Inverse Fisher RSI', shortLabel: 'IFSH',
+            description: 'Ehlers Inverse Fisher on RSI (Lab: ifish(5)) — 0.1(RSI−50), WMA(9), then the inverse Fisher transform; −1..1 probability squash.',
+            category: 'momentum', panelMode: 'separate', color: '#e3b341',
+            tags: ['ehlers', 'inverse fisher', 'rsi', 'squash'],
+            params: [P('period', 'RSI period', 5, 1, 50, 1, 'Calculation')],
+            outputs: [new _BO({ name: 'line', label: 'iFisher', type: 'line', color: '#e3b341' })],
+            levels: [L(0, '0', 'zero', true, true), L(0.5, '0.5', 'up', true, false), L(-0.5, '-0.5', 'down', true, false)],
+            compute(params, inputs, count, ohlc) {
+                const a = DSLB.getter(ohlc, count, 'getIfishSeries', [_clampI(params.period, 1, 50)]);
+                if (!a) return null;
+                return { line: DSLB.mapArr(a, count) };
+            },
+        },
+
+        // ─── Panel · Accelerator Oscillator (V452) ──────────────────────
+        {
+            type: 'ac', label: 'Accelerator Osc', shortLabel: 'AC',
+            description: 'Bill Williams Accelerator Oscillator (Lab: ac()) — AO − SMA(AO, 5); the momentum of momentum, accelerating before the price turns.',
+            category: 'momentum', panelMode: 'separate', color: '#f0883e',
+            tags: ['bill williams', 'accelerator', 'ao', 'momentum of momentum'],
+            params: [],
+            outputs: [new _BO({ name: 'line', label: 'AC', type: 'line', color: '#f0883e' })],
+            levels: [L(0, '0', 'zero', true, true)],
+            compute(params, inputs, count, ohlc) {
+                const a = DSLB.getter(ohlc, count, 'getAcSeries', []);
+                if (!a) return null;
+                return { line: DSLB.mapArr(a, count) };
+            },
+        },
+
         // ─── Panel · ATR% / BBW ─────────────────────────────────────────
         {
             type: 'atr_pct', label: 'ATR %', shortLabel: 'ATR%',
@@ -132385,6 +132764,18 @@ const KNOWN_FUNCTION_NAMES = new Set([
   // chart bricks, picker, Invent generic adapters):
   'cmo','qstick','smi','kst','pvo','ulcer','crsi','elderray','cog','cfo',
   'mcgd','ssf','sinwma',
+  // V452 — twenty UNUSUAL / SEMI-FORGOTTEN families whose principles the
+  // existing catalog does not cover: bar-count sequences (td_seq), number
+  // theory (pno), next-bar projections (tdrp/cam), regression statistics
+  // (r2/inertia), polynomial lag (laguerre), band-pass detrending (roof),
+  // asymmetric noise stops (safezone), smoothed ATR channels (ckstop),
+  // stop-and-reverse flips (hilo), randomness baseline (rwi/vhf/pfe),
+  // probability squash (ifish), momentum of momentum (ac), open-relative
+  // swing pressure (asi), log-range (gapo), deviation share (tii),
+  // CMO-modulated α (vidya).
+  'inertia','vhf','pfe','rwi','td_seq','tdrp','pno','cam','hilo',
+  'safezone','ckstop','asi','r2','gapo','tii','vidya','laguerre',
+  'roof','ifish','ac',
 ]);
 
 const KNOWN_MODIFIER_NAMES = new Set([
@@ -135797,6 +136188,708 @@ class StrategyRunner {
     return series;
   }
 
+  // ═══════════════════════════════════════════════════════════════════
+  // V452 — TWENTY UNUSUAL / SEMI-FORGOTTEN FAMILIES (principles the
+  // existing catalog does not cover: bar-count sequences, number theory,
+  // next-bar projections, regression statistics, polynomial lag, band-
+  // pass detrending, asymmetric noise stops, pivot grids…). Same U28
+  // conventions: Float64Array over the whole slice, NaN = warmup, cached
+  // per (family + params) on the runner AND in the cross-candidate XS
+  // cache. Pack families (rwi/td_seq/tdrp/cam/safezone/ckstop) stay on
+  // the classic per-bar path (PACK_CALLS), bit-identical values.
+  // ═══════════════════════════════════════════════════════════════════
+
+  // 1) Blau Inertia — the Relative Vigor Index applied to a linear-
+  //    regression endpoint: how much of the LSMA's movement over r bars
+  //    is positive vs negative, double-smoothed:
+  //      x = LSMA(close, p)
+  //      num = EMA_s(EMA_s(x − x[−r])), den = EMA_s(EMA_s(|x − x[−r]|))
+  //      inertia = 100 · num / den   (−100..100)
+  getInertiaSeries(period, rP, sP) {
+    const key = `inertia_${period}_${rP}_${sP}`;
+    if (this._u28Series[key]) return this._u28Series[key];
+    { const _xc = this._xsTake('inertia', key); if (_xc) { this._u28Series[key] = _xc; return _xc; } }
+
+    const n = this.data.length;
+    const series = new Float64Array(n).fill(NaN);
+    this._u28Series[key] = series;
+    if (n === 0 || period < 2 || rP < 1 || sP < 1) return series;
+
+    const lsma = new Float64Array(n).fill(NaN);
+    for (let i = period - 1; i < n; i++) {
+      const s0 = i - period + 1;
+      let sx = 0, sy = 0, sxy = 0, sx2 = 0;
+      for (let j = 0; j < period; j++) {
+        const y = this.data[s0 + j].close;
+        sx += j; sy += y; sxy += j * y; sx2 += j * j;
+      }
+      const d = period * sx2 - sx * sx;
+      if (d !== 0) {
+        const sl = (period * sxy - sx * sy) / d;
+        lsma[i] = (sy - sl * sx) / period + sl * (period - 1);
+      }
+    }
+    const mom = new Float64Array(n).fill(NaN);
+    const amom = new Float64Array(n).fill(NaN);
+    for (let i = rP; i < n; i++) {
+      if (isNaN(lsma[i]) || isNaN(lsma[i - rP])) continue;
+      const d = lsma[i] - lsma[i - rP];
+      mom[i] = d; amom[i] = Math.abs(d);
+    }
+    const num = this.emaOverSeries(this.emaOverSeries(mom, sP), sP);
+    const den = this.emaOverSeries(this.emaOverSeries(amom, sP), sP);
+    for (let i = 0; i < n; i++) {
+      if (isFinite(num[i]) && isFinite(den[i]) && den[i] > 0) series[i] = 100 * num[i] / den[i];
+    }
+    this._xsPut('inertia', key, series);
+    return series;
+  }
+
+  // 2) Vertical Horizontal Filter (B. P. Bains, 1991) — trendiness as a
+  //    single ratio over p bars:
+  //      vhf = (highest close − lowest close) / Σ|Δclose|
+  //    ≈0 chop, large = one-directional market.
+  getVhfSeries(period) {
+    const key = `vhf_${period}`;
+    if (this._u28Series[key]) return this._u28Series[key];
+    { const _xc = this._xsTake('vhf', key); if (_xc) { this._u28Series[key] = _xc; return _xc; } }
+
+    const n = this.data.length;
+    const series = new Float64Array(n).fill(NaN);
+    this._u28Series[key] = series;
+    if (n === 0 || period < 2) return series;
+
+    const HH = this.getRollingExtremum('c', 0, period, 'agg', 'max');
+    const LL = this.getRollingExtremum('c', 0, period, 'agg', 'min');
+    let s = 0;
+    for (let i = 0; i < n; i++) {
+      if (i > 0) {
+        const d = Math.abs(this.data[i].close - this.data[i - 1].close);
+        s += d;
+        // drop the change that just left the window: Δ(i−period) needs bar
+        // (i−period−1), so it only exists once i−period ≥ 1
+        if (i - period >= 1) s -= Math.abs(this.data[i - period].close - this.data[i - period - 1].close);
+      }
+      if (i >= period && isFinite(HH[i]) && isFinite(LL[i]) && s > 0) series[i] = (HH[i] - LL[i]) / s;
+    }
+    this._xsPut('vhf', key, series);
+    return series;
+  }
+
+  // 3) Polarized Fractal Efficiency (Hans Hannula) — path efficiency of
+  //    the price walk: each p−1 segment contributes
+  //      sign(Δc) · sqrt(Δc² + Δx²)   (Δx = 1 bar)
+  //    the signed and absolute window sums are smoothed with EMA(5) and
+  //    divided: pfe = 100 · EMA5(Σsign·seg) / EMA5(Σ|seg|)   (−100..100).
+  getPfeSeries(period) {
+    const key = `pfe_${period}`;
+    if (this._u28Series[key]) return this._u28Series[key];
+    { const _xc = this._xsTake('pfe', key); if (_xc) { this._u28Series[key] = _xc; return _xc; } }
+
+    const n = this.data.length;
+    const series = new Float64Array(n).fill(NaN);
+    this._u28Series[key] = series;
+    if (n === 0 || period < 2) return series;
+
+    const seg = new Float64Array(n).fill(NaN);
+    const segAbs = new Float64Array(n).fill(NaN);
+    for (let i = 1; i < n; i++) {
+      const d = this.data[i].close - this.data[i - 1].close;
+      const v = (d > 0 ? 1 : (d < 0 ? -1 : 0)) * Math.sqrt(d * d + 1);
+      seg[i] = v; segAbs[i] = Math.abs(v);
+    }
+    const signedSum = new Float64Array(n).fill(NaN);
+    const absSum = new Float64Array(n).fill(NaN);
+    let sp = 0, sa = 0, have = 0;
+    for (let i = 1; i < n; i++) {
+      sp += seg[i]; sa += segAbs[i]; have++;
+      const j = i - period;
+      if (j >= 1) { sp -= seg[j]; sa -= segAbs[j]; have--; }
+      if (i >= period) { signedSum[i] = sp; absSum[i] = sa; }
+    }
+    const num = this.emaOverSeries(signedSum, 5);
+    const den = this.emaOverSeries(absSum, 5);
+    for (let i = 0; i < n; i++) {
+      if (isFinite(num[i]) && isFinite(den[i]) && den[i] > 0) series[i] = 100 * num[i] / den[i];
+    }
+    this._xsPut('pfe', key, series);
+    return series;
+  }
+
+  // 4) Random Walk Index (Michael P. Poulos, 1991) — how far price moved
+  //    vs what a random walk of the same average bar range would do:
+  //      rwi.hi = (h − lowest(low, p)) / (avgRange_p · √p)
+  //      rwi.lo = (highest(high, p) − l) / (avgRange_p · √p)
+  //    >1 = the move exceeds the random-walk baseline.
+  getRandomWalkIndexSeries(period) {
+    const key = `rwi_${period}`;
+    if (this._u28Series[key]) return this._u28Series[key];
+    { const _xc = this._xsTake('rwi', key); if (_xc) { this._u28Series[key] = _xc; return _xc; } }
+
+    const n = this.data.length;
+    const hi = new Float64Array(n).fill(NaN);
+    const lo = new Float64Array(n).fill(NaN);
+    const pack = { hi, lo };
+    this._u28Series[key] = pack;
+    if (n === 0 || period < 2) return pack;
+
+    const minL = this.getRollingExtremum('l', 0, period, 'agg', 'min');
+    const maxH = this.getRollingExtremum('h', 0, period, 'agg', 'max');
+    const sq = Math.sqrt(period);
+    let s = 0;
+    for (let i = 0; i < n; i++) {
+      s += this.data[i].high - this.data[i].low;
+      if (i - period >= 0) s -= this.data[i - period].high - this.data[i - period].low;
+      if (i >= period && isFinite(minL[i]) && isFinite(maxH[i])) {
+        const avg = s / period;
+        if (avg > 0) {
+          hi[i] = (this.data[i].high - minL[i]) / (avg * sq);
+          lo[i] = (maxH[i] - this.data[i].low) / (avg * sq);
+        }
+      }
+    }
+    this._xsPut('rwi', key, pack);
+    return pack;
+  }
+
+  // 5) DeMark TD Sequential — the SETUP counter: a running count of bars
+  //    whose close is ABOVE the close 4 bars earlier (up) / BELOW it
+  //    (down); the count resets to 0 as soon as the comparison fails.
+  //    9 counts = the classic exhaustion setup. Pack {up, down}.
+  getTdSeqSeries() {
+    const key = 'tdseq';
+    if (this._u28Series[key]) return this._u28Series[key];
+    { const _xc = this._xsTake('tdseq', key); if (_xc) { this._u28Series[key] = _xc; return _xc; } }
+
+    const n = this.data.length;
+    const up = new Float64Array(n);
+    const down = new Float64Array(n);
+    const pack = { up, down };
+    this._u28Series[key] = pack;
+    for (let i = 0; i < n; i++) {
+      const prevUp = i > 0 ? up[i - 1] : 0;
+      const prevDn = i > 0 ? down[i - 1] : 0;
+      if (i >= 4) {
+        const cmp = this.data[i].close - this.data[i - 4].close;
+        up[i] = cmp > 0 ? prevUp + 1 : 0;
+        down[i] = cmp < 0 ? prevDn + 1 : 0;
+      } else {
+        up[i] = 0; down[i] = 0;
+      }
+    }
+    this._xsPut('tdseq', key, pack);
+    return pack;
+  }
+
+  // 6) DeMark Range Projection — the NEXT bar's expected high/low from the
+  //    PREVIOUS bar's OHLC relationships (no lookahead: bar i uses bar i−1):
+  //      X = c>o ? h + 2l + c : (c<o ? 2h + l + c : h + l + 2c)
+  //      proj.hi = X/2 − l,  proj.lo = X/2 − h
+  //    Bar 0 has no previous bar — it projects from ITSELF (documented).
+  getTdrpSeries() {
+    const key = 'tdrp';
+    if (this._u28Series[key]) return this._u28Series[key];
+    { const _xc = this._xsTake('tdrp', key); if (_xc) { this._u28Series[key] = _xc; return _xc; } }
+
+    const n = this.data.length;
+    const hi = new Float64Array(n).fill(NaN);
+    const lo = new Float64Array(n).fill(NaN);
+    const pack = { hi, lo };
+    this._u28Series[key] = pack;
+    const projFrom = (b) => {
+      const X = b.close > b.open ? b.high + 2 * b.low + b.close
+              : b.close < b.open ? 2 * b.high + b.low + b.close
+              : b.high + b.low + 2 * b.close;
+      return { hi: X / 2 - b.low, lo: X / 2 - b.high };
+    };
+    for (let i = 0; i < n; i++) {
+      const r = projFrom(i > 0 ? this.data[i - 1] : this.data[i]);
+      hi[i] = r.hi; lo[i] = r.lo;
+    }
+    this._xsPut('tdrp', key, pack);
+    return pack;
+  }
+
+  // 7) Prime Number Oscillator — the number-theory gauge: the distance
+  //    from the bar's HIGH up to the nearest prime ABOVE it, minus the
+  //    distance from the bar's LOW down to the nearest prime BELOW it:
+  //      pno = (primeUp(h) − h) − (l − primeDn(l))
+  //    Prime gaps grow like ln(price) — spikes mark exhaustion zones.
+  //    A sieve is built once up to maxHigh·1.02 (+8); if that exceeds 20M
+  //    the family honestly returns NaN for the whole slice (never guesses).
+  getPnoSeries() {
+    const key = 'pno';
+    if (this._u28Series[key]) return this._u28Series[key];
+    { const _xc = this._xsTake('pno', key); if (_xc) { this._u28Series[key] = _xc; return _xc; } }
+
+    const n = this.data.length;
+    const series = new Float64Array(n).fill(NaN);
+    this._u28Series[key] = series;
+    if (n === 0) return series;
+
+    let maxH = 0;
+    for (let i = 0; i < n; i++) { const h = this.data[i].high; if (h > maxH) maxH = h; }
+    const cap = Math.ceil(maxH * 1.02) + 8;
+    if (!isFinite(cap) || cap < 2 || cap > 20e6) return series;   // honest skip
+
+    const sieve = new Uint8Array(cap + 1);   // 0 = prime candidate
+    sieve[0] = sieve[1] = 1;
+    for (let i = 2; (i * i) <= cap; i++) {
+      if (sieve[i]) continue;
+      for (let j = i * i; j <= cap; j += i) sieve[j] = 1;
+    }
+    for (let i = 0; i < n; i++) {
+      const h = this.data[i].high, l = this.data[i].low;
+      let pu = Math.ceil(h);
+      while (pu <= cap && sieve[pu]) pu++;
+      let pd = Math.floor(l);
+      while (pd >= 2 && sieve[pd]) pd--;
+      if (pu > cap || pd < 2) continue;      // no prime on one side — skip honestly
+      series[i] = (pu - h) - (l - pd);
+    }
+    this._xsPut('pno', key, series);
+    return series;
+  }
+
+  // 8) Camarilla Equation (Nick Scott "Camarilla", 1989, semi-forgotten) —
+  //    the intraday S/R grid from the PREVIOUS bar (no lookahead):
+  //      R = h − l;  k = 1.1
+  //      h4 = c + kR/2, h3 = c + kR/4, l3 = c − kR/4, l4 = c − kR/2
+  //    Bar 0 has no previous bar — it builds the grid from ITSELF.
+  getCamarillaSeries() {
+    const key = 'cam';
+    if (this._u28Series[key]) return this._u28Series[key];
+    { const _xc = this._xsTake('cam', key); if (_xc) { this._u28Series[key] = _xc; return _xc; } }
+
+    const n = this.data.length;
+    const h3 = new Float64Array(n).fill(NaN);
+    const h4 = new Float64Array(n).fill(NaN);
+    const l3 = new Float64Array(n).fill(NaN);
+    const l4 = new Float64Array(n).fill(NaN);
+    const pack = { h3, h4, l3, l4 };
+    this._u28Series[key] = pack;
+    for (let i = 0; i < n; i++) {
+      const b = i > 0 ? this.data[i - 1] : this.data[i];
+      const R = b.high - b.low, C = b.close;
+      h4[i] = C + 1.1 * R / 2; h3[i] = C + 1.1 * R / 4;
+      l3[i] = C - 1.1 * R / 4; l4[i] = C - 1.1 * R / 2;
+    }
+    this._xsPut('cam', key, pack);
+    return pack;
+  }
+
+  // 9) Gann High-Low Activator (semi-forgotten stop-and-reverse line):
+  //    the line rides SMA(high, p) while close is above it and SMA(low, p)
+  //    while close is below it:
+  //      v[i] = c[i] > v[i−1] ? smaH[i] : smaL[i]
+  //    The first bar seeds by comparing close with its own SMA(high, p).
+  getHiloSeries(period) {
+    const key = `hilo_${period}`;
+    if (this._u28Series[key]) return this._u28Series[key];
+    { const _xc = this._xsTake('hilo', key); if (_xc) { this._u28Series[key] = _xc; return _xc; } }
+
+    const n = this.data.length;
+    const series = new Float64Array(n).fill(NaN);
+    this._u28Series[key] = series;
+    if (n === 0 || period < 1) return series;
+
+    const hs = new Float64Array(n), ls = new Float64Array(n);
+    for (let i = 0; i < n; i++) { hs[i] = this.data[i].high; ls[i] = this.data[i].low; }
+    const smaH = this.smaOverSeries(hs, period);
+    const smaL = this.smaOverSeries(ls, period);
+    let prev = NaN;
+    for (let i = 0; i < n; i++) {
+      if (!isFinite(smaH[i]) || !isFinite(smaL[i])) continue;
+      if (isNaN(prev)) prev = this.data[i].close > smaH[i] ? smaH[i] : smaL[i];
+      else prev = this.data[i].close > prev ? smaH[i] : smaL[i];
+      series[i] = prev;
+    }
+    this._xsPut('hilo', key, series);
+    return series;
+  }
+
+  // 10) Elder SafeZone stops — asymmetric noise-adjusted stops. Only bars
+  //     that PENETRATE the previous low/high count as noise:
+  //       penDn(i) = max(0, low[i−1] − low[i]),  penUp(i) = max(0, high[i] − high[i−1])
+  //       avgDn(i) = Σ penDn over p / count(penDn > 0)   (same for up)
+  //       long[i]  = max(long[i−1], low[i−1] − k·avgDn[i])   (ratchets up)
+  //       short[i] = min(short[i−1], high[i−1] + k·avgUp[i]) (ratchets down)
+  //     Pack {long, short} — price-scale overlays.
+  getSafeZoneSeries(period, k) {
+    const key = `safezone_${period}_${k}`;
+    if (this._u28Series[key]) return this._u28Series[key];
+    { const _xc = this._xsTake('safezone', key); if (_xc) { this._u28Series[key] = _xc; return _xc; } }
+
+    const n = this.data.length;
+    const long = new Float64Array(n).fill(NaN);
+    const short = new Float64Array(n).fill(NaN);
+    const pack = { long, short };
+    this._u28Series[key] = pack;
+    if (n === 0 || period < 1) return pack;
+
+    let sd = 0, cd = 0, su = 0, cu = 0;
+    let prevL = NaN, prevH = NaN, stopL = NaN, stopS = NaN;
+    for (let i = 0; i < n; i++) {
+      const b = this.data[i];
+      if (i > 0) {
+        const penDn = Math.max(0, prevL - b.low);
+        const penUp = Math.max(0, b.high - prevH);
+        sd += penDn; cd += penDn > 0 ? 1 : 0;
+        su += penUp; cu += penUp > 0 ? 1 : 0;
+        const j = i - period;
+        if (j > 0) {
+          const pd = Math.max(0, this.data[j - 1].low - this.data[j].low);
+          const pu = Math.max(0, this.data[j].high - this.data[j - 1].high);
+          sd -= pd; cd -= pd > 0 ? 1 : 0;
+          su -= pu; cu -= pu > 0 ? 1 : 0;
+        }
+        if (i >= period) {
+          const avgDn = cd > 0 ? sd / cd : 0;
+          const avgUp = cu > 0 ? su / cu : 0;
+          const calcL = prevL - k * avgDn;
+          const calcS = prevH + k * avgUp;
+          stopL = isNaN(stopL) ? calcL : Math.max(stopL, calcL);
+          stopS = isNaN(stopS) ? calcS : Math.min(stopS, calcS);
+        }
+      }
+      long[i] = stopL; short[i] = stopS;
+      prevL = b.low; prevH = b.high;
+    }
+    this._xsPut('safezone', key, pack);
+    return pack;
+  }
+
+  // 11) Chande Kroll stops (1994) — WMA-smoothed ATR offset channels:
+  //       first:  hi0 = highest(high, p) − m·ATR(p), lo0 = lowest(low, p) + m·ATR(p)
+  //       final:  hi = WMA(hi0, q), lo = WMA(lo0, q)     (defaults 10 / 1 / 9)
+  //     Pack {hi, lo} — price-scale overlays.
+  getChandeKrollSeries(p, m, q) {
+    const key = `ckstop_${p}_${m}_${q}`;
+    if (this._u28Series[key]) return this._u28Series[key];
+    { const _xc = this._xsTake('ckstop', key); if (_xc) { this._u28Series[key] = _xc; return _xc; } }
+
+    const n = this.data.length;
+    const hi = new Float64Array(n).fill(NaN);
+    const lo = new Float64Array(n).fill(NaN);
+    const pack = { hi, lo };
+    this._u28Series[key] = pack;
+    if (n === 0 || p < 1 || q < 1) return pack;
+
+    const atr = this.getATRSeries(p);
+    const maxH = this.getRollingExtremum('h', 0, p, 'agg', 'max');
+    const minL = this.getRollingExtremum('l', 0, p, 'agg', 'min');
+    const hi0 = new Float64Array(n).fill(NaN);
+    const lo0 = new Float64Array(n).fill(NaN);
+    for (let i = 0; i < n; i++) {
+      if (isFinite(atr[i]) && isFinite(maxH[i]) && isFinite(minL[i])) {
+        hi0[i] = maxH[i] - m * atr[i];
+        lo0[i] = minL[i] + m * atr[i];
+      }
+    }
+    const hiW = this.wmaOverSeries(hi0, q);
+    const loW = this.wmaOverSeries(lo0, q);
+    for (let i = 0; i < n; i++) { hi[i] = hiW[i]; lo[i] = loW[i]; }
+    this._xsPut('ckstop', key, pack);
+    return pack;
+  }
+
+  // 12) Wilder's Accumulative Swing Index — open-relative swing pressure
+  //     accumulated over the whole slice. Per bar (T = the limit-move
+  //     constant, exposed as a parameter):
+  //       R1 = |c − c_prev|, R2 = |h − c_prev|, R3 = |l − c_prev|, K = max
+  //       R = R1 = K ? R1 + R2/2 + R3/4
+  //           : R2 = K ? R2 + (l − c_prev)/2 + R3/4
+  //           :           R3 + (h − c_prev)/2 + R2/4
+  //       SI = 50 · (Δc + 0.5(c − o) + 0.25(c_prev − o_prev)) / R · K/T
+  //       asi = Σ SI
+  getAsiSeries(t) {
+    const key = `asi_${t}`;
+    if (this._u28Series[key]) return this._u28Series[key];
+    { const _xc = this._xsTake('asi', key); if (_xc) { this._u28Series[key] = _xc; return _xc; } }
+
+    const n = this.data.length;
+    const series = new Float64Array(n).fill(NaN);
+    this._u28Series[key] = series;
+    if (n === 0 || !(t > 0)) return series;
+
+    let acc = 0;
+    for (let i = 0; i < n; i++) {
+      if (i === 0) { series[0] = 0; continue; }
+      const b = this.data[i], p = this.data[i - 1];
+      const dc = b.close - p.close;
+      const r1 = Math.abs(dc), r2 = Math.abs(b.high - p.close), r3 = Math.abs(b.low - p.close);
+      const K = Math.max(r1, r2, r3);
+      if (K === 0) { series[i] = acc; continue; }   // zero-range bar → SI 0
+      let R;
+      if (r1 === K) R = r1 + r2 / 2 + r3 / 4;
+      else if (r2 === K) R = r2 + (b.low - p.close) / 2 + r3 / 4;
+      else R = r3 + (b.high - p.close) / 2 + r2 / 4;
+      if (R === 0) { series[i] = acc; continue; }
+      const si = 50 * (dc + 0.5 * (b.close - b.open) + 0.25 * (p.close - p.open)) / R * K / t;
+      acc += si;
+      series[i] = acc;
+    }
+    this._xsPut('asi', key, series);
+    return series;
+  }
+
+  // 13) Chande R-Squared — the OLS goodness of fit of close over p bars:
+  //       slope/intercept from the closed form, R² = 1 − SSE/SST
+  //     0 = directionless, 1 = perfectly linear trend.
+  getR2Series(period) {
+    const key = `r2_${period}`;
+    if (this._u28Series[key]) return this._u28Series[key];
+    { const _xc = this._xsTake('r2', key); if (_xc) { this._u28Series[key] = _xc; return _xc; } }
+
+    const n = this.data.length;
+    const series = new Float64Array(n).fill(NaN);
+    this._u28Series[key] = series;
+    if (n === 0 || period < 3) return series;
+
+    for (let i = period - 1; i < n; i++) {
+      const s0 = i - period + 1;
+      let sx = 0, sy = 0, sxy = 0, sx2 = 0, syy = 0;
+      for (let j = 0; j < period; j++) {
+        const y = this.data[s0 + j].close;
+        sx += j; sy += y; sxy += j * y; sx2 += j * j; syy += y * y;
+      }
+      const d = period * sx2 - sx * sx;
+      if (d === 0) continue;
+      const sl = (period * sxy - sx * sy) / d;
+      const ic = (sy - sl * sx) / period;
+      // SST = Σ(y − ȳ)², SSE = Σ(y − ŷ)²; both from the closed form.
+      const sst = syy - sy * sy / period;
+      if (!(sst > 0)) continue;                 // flat window — no trend info
+      const sse = syy - 2 * sl * sxy - 2 * ic * sy + period * ic * ic + sl * (2 * sx * ic + sl * sx2);
+      series[i] = Math.max(0, Math.min(1, 1 - sse / sst));
+    }
+    this._xsPut('r2', key, series);
+    return series;
+  }
+
+  // 14) Gopalakrishnan Range Index — the log-range volatility gauge:
+  //       gapo = SMA( ln(h − l), p )   (a zero-range bar is honest NaN)
+  getGapoSeries(period) {
+    const key = `gapo_${period}`;
+    if (this._u28Series[key]) return this._u28Series[key];
+    { const _xc = this._xsTake('gapo', key); if (_xc) { this._u28Series[key] = _xc; return _xc; } }
+
+    const n = this.data.length;
+    const series = new Float64Array(n).fill(NaN);
+    this._u28Series[key] = series;
+    if (n === 0 || period < 1) return series;
+
+    let s = 0, cnt = 0;
+    for (let i = 0; i < n; i++) {
+      const r = this.data[i].high - this.data[i].low;
+      const v = r > 0 ? Math.log(r) : NaN;
+      if (isFinite(v)) { s += v; cnt++; }
+      const j = i - period;
+      if (j >= 0) {
+        const rj = this.data[j].high - this.data[j].low;
+        if (rj > 0) { s -= Math.log(rj); cnt--; }
+      }
+      if (i >= period - 1 && cnt === period) series[i] = s / period;
+    }
+    this._xsPut('gapo', key, series);
+    return series;
+  }
+
+  // 15) Trend Intensity Index — the share of POSITIVE close deviations
+  //     from a LONG SMA base, summed over a SHORTER deviation window:
+  //       ma  = SMA(close, maP)        (defaults 60)
+  //       tii = 100 · Σ_devP(c − ma)⁺ / Σ_devP|c − ma|   (0..100, 50 = neutral)
+  //     (deviations from the deviation window's OWN mean would sum to zero
+  //     by construction — the two-window split is what makes the gauge live)
+  getTiiSeries(maP, devP) {
+    const key = `tii_${maP}_${devP}`;
+    if (this._u28Series[key]) return this._u28Series[key];
+    { const _xc = this._xsTake('tii', key); if (_xc) { this._u28Series[key] = _xc; return _xc; } }
+
+    const n = this.data.length;
+    const series = new Float64Array(n).fill(NaN);
+    this._u28Series[key] = series;
+    if (n === 0 || maP < 2 || devP < 2) return series;
+
+    const ma = this.smaOverSeries(
+      (() => { const a = new Float64Array(n); for (let i = 0; i < n; i++) a[i] = this.data[i].close; return a; })(),
+      maP);
+    for (let i = maP + devP - 2; i < n; i++) {
+      if (isNaN(ma[i])) continue;
+      let pos = 0, tot = 0;
+      for (let j = i - devP + 1; j <= i; j++) {
+        const d = this.data[j].close - ma[i];
+        tot += Math.abs(d);
+        if (d > 0) pos += d;
+      }
+      if (tot > 0) series[i] = 100 * pos / tot;
+    }
+    this._xsPut('tii', key, series);
+    return series;
+  }
+
+  // 16) Chande VIDYA — Variable Index Dynamic Average: the EMA smoothing
+  //     constant α = 2/(p+1) is scaled by |CMO(p)|/100:
+  //       vidya[i] = vidya[i−1] + |CMO_p|/100 · 2/(p+1) · (c − vidya[i−1])
+  //     Seeded with the first bar that has a CMO value (documented).
+  getVidyaSeries(period) {
+    const key = `vidya_${period}`;
+    if (this._u28Series[key]) return this._u28Series[key];
+    { const _xc = this._xsTake('vidya', key); if (_xc) { this._u28Series[key] = _xc; return _xc; } }
+
+    const n = this.data.length;
+    const series = new Float64Array(n).fill(NaN);
+    this._u28Series[key] = series;
+    if (n === 0 || period < 1) return series;
+
+    const cmo = this.getCmoSeries(period);
+    const alpha = 2 / (period + 1);
+    let prev = NaN;
+    for (let i = 0; i < n; i++) {
+      if (isNaN(cmo[i])) continue;
+      if (isNaN(prev)) prev = this.data[i].close;
+      else {
+        const a = Math.abs(cmo[i]) / 100 * alpha;
+        prev = prev + a * (this.data[i].close - prev);
+      }
+      series[i] = prev;
+    }
+    this._xsPut('vidya', key, series);
+    return series;
+  }
+
+  // 17) Ehlers Laguerre filter — a 4-term Laguerre polynomial cascade
+  //     with the γ damping factor (0..1):
+  //       L0' = (1−γ)c + γL0, L1' = (1−γ)L0 + γL1, L2' = (1−γ)L1 + γL2,
+  //       L3' = (1−γ)L2 + γL3
+  //       laguerre = (L0' + 2L1' + 2L2' + L3') / 6   (price scale)
+  getLaguerreSeries(gamma) {
+    const gRaw = (isFinite(gamma) ? gamma : 0.5);
+    const g = gRaw < 0 ? 0 : (gRaw > 1 ? 1 : gRaw);
+    const key = `laguerre_${g}`;
+    if (this._u28Series[key]) return this._u28Series[key];
+    { const _xc = this._xsTake('laguerre', key); if (_xc) { this._u28Series[key] = _xc; return _xc; } }
+
+    const n = this.data.length;
+    const series = new Float64Array(n).fill(NaN);
+    this._u28Series[key] = series;
+    if (n === 0) return series;
+
+    let L0 = this.data[0].close, L1 = L0, L2 = L0, L3 = L0;
+    for (let i = 0; i < n; i++) {
+      const c = this.data[i].close;
+      const l0 = (1 - g) * c + g * L0;
+      const l1 = (1 - g) * l0 + g * L1;
+      const l2 = (1 - g) * l1 + g * L2;
+      const l3 = (1 - g) * l2 + g * L3;
+      L0 = l0; L1 = l1; L2 = l2; L3 = l3;
+      series[i] = (l0 + 2 * l1 + 2 * l2 + l3) / 6;
+    }
+    this._xsPut('laguerre', key, series);
+    return series;
+  }
+
+  // 18) Ehlers Roofing filter — a band-pass: the two-pole high-pass
+  //     (cutoff period l2) removes the drift, then the SuperSmoother
+  //     (cutoff period l1) kills the short noise (defaults 48 / 10):
+  //       α = (cos(0.707ω) + sin(0.707ω) − 1) / cos(0.707ω),  ω = 2π/l2
+  //       hp[i] = (1−α/2)²(c−2c[−1]+c[−2]) + 2(1−α)hp[−1] − (1−α)²hp[−2]
+  //       then the exact getSsfSeries recursion over hp with period l1.
+  getRoofSeries(l1, l2) {
+    const key = `roof_${l1}_${l2}`;
+    if (this._u28Series[key]) return this._u28Series[key];
+    { const _xc = this._xsTake('roof', key); if (_xc) { this._u28Series[key] = _xc; return _xc; } }
+
+    const n = this.data.length;
+    const series = new Float64Array(n).fill(NaN);
+    this._u28Series[key] = series;
+    if (n === 0 || l1 < 2 || l2 < 2) return series;
+
+    const w = (2 * Math.PI) / l2;
+    const al = (Math.cos(0.707 * w) + Math.sin(0.707 * w) - 1) / Math.cos(0.707 * w);
+    const a2 = (1 - al / 2) * (1 - al / 2);
+    const hp = new Float64Array(n).fill(NaN);
+    for (let i = 0; i < n; i++) {
+      const c = this.data[i].close;
+      if (i < 2) { hp[i] = 0; continue; }
+      const c1 = this.data[i - 1].close, c2 = this.data[i - 2].close;
+      hp[i] = a2 * (c - 2 * c1 + c2) + 2 * (1 - al) * hp[i - 1] - (1 - al) * (1 - al) * hp[i - 2];
+    }
+    // SuperSmoother over the high-passed series — the EXACT getSsfSeries
+    // coefficients (x = 1.414π/l1), same seeding (first value, then the
+    // two-value average).
+    const x = (1.414 * Math.PI) / l1;
+    const a = Math.exp(-x);
+    const b = 2 * a * Math.cos(x);
+    const c1 = 1 - b + a * a, c2 = b, c3 = -a * a;
+    let s1 = NaN, s2 = NaN, pv = NaN;
+    for (let i = 0; i < n; i++) {
+      const v = hp[i];
+      if (!isFinite(s1)) { s1 = v; pv = v; series[i] = v; continue; }
+      if (!isFinite(s2)) { s2 = (s1 + v) / 2; pv = v; series[i] = s2; continue; }
+      const s = c1 * (v + pv) / 2 + c2 * s1 + c3 * s2;
+      pv = v; s2 = s1; s1 = s;
+      series[i] = s;
+    }
+    this._xsPut('roof', key, series);
+    return series;
+  }
+
+  // 19) Ehlers Inverse Fisher Transform on RSI — the probability squash:
+  //       v1 = 0.1·(rsi(p) − 50);  v2 = WMA(v1, 9)
+  //       ifish = (e^{2v2} − 1) / (e^{2v2} + 1)   (−1..1, 0 = mid)
+  getIfishSeries(period) {
+    const key = `ifish_${period}`;
+    if (this._u28Series[key]) return this._u28Series[key];
+    { const _xc = this._xsTake('ifish', key); if (_xc) { this._u28Series[key] = _xc; return _xc; } }
+
+    const n = this.data.length;
+    const series = new Float64Array(n).fill(NaN);
+    this._u28Series[key] = series;
+    if (n === 0 || period < 1) return series;
+
+    const rsi = this.getRSISeries(period);
+    const v1 = new Float64Array(n).fill(NaN);
+    for (let i = 0; i < n; i++) { if (!isNaN(rsi[i])) v1[i] = 0.1 * (rsi[i] - 50); }
+    const v2 = this.wmaOverSeries(v1, 9);
+    for (let i = 0; i < n; i++) {
+      if (isNaN(v2[i])) continue;
+      const e = Math.exp(2 * v2[i]);
+      series[i] = (e - 1) / (e + 1);
+    }
+    this._xsPut('ifish', key, series);
+    return series;
+  }
+
+  // 20) Bill Williams Accelerator Oscillator — the momentum of momentum:
+  //       AO = SMA(hl2, 5) − SMA(hl2, 34)
+  //       ac = AO − SMA(AO, 5)
+  getAcSeries() {
+    const key = 'ac';
+    if (this._u28Series[key]) return this._u28Series[key];
+    { const _xc = this._xsTake('ac', key); if (_xc) { this._u28Series[key] = _xc; return _xc; } }
+
+    const n = this.data.length;
+    const series = new Float64Array(n).fill(NaN);
+    this._u28Series[key] = series;
+    if (n === 0) return series;
+
+    const hl2 = new Float64Array(n);
+    for (let i = 0; i < n; i++) hl2[i] = (this.data[i].high + this.data[i].low) / 2;
+    const s5 = this.smaOverSeries(hl2, 5);
+    const s34 = this.smaOverSeries(hl2, 34);
+    const ao = new Float64Array(n).fill(NaN);
+    for (let i = 0; i < n; i++) {
+      if (!isNaN(s5[i]) && !isNaN(s34[i])) ao[i] = s5[i] - s34[i];
+    }
+    const sA = this.smaOverSeries(ao, 5);
+    for (let i = 0; i < n; i++) {
+      if (!isNaN(ao[i]) && !isNaN(sA[i])) series[i] = ao[i] - sA[i];
+    }
+    this._xsPut('ac', key, series);
+    return series;
+  }
+
 
   // Negative / Positive Volume Index — the cumulative price change on
   // quiet days (NVI, "smart money") vs loud days (PVI, "crowd").
@@ -138386,6 +139479,74 @@ class StrategyRunner {
         const s = this._rsvPure(exprNode, () => this.getSinwmaSeries(this.resolvePeriodArg(args[0], 20)));
         return s[barIndex] ?? NaN;
       }
+
+      // ── V452: unusual / semi-forgotten families (scalar resolution) ──
+      if (name === 'inertia') {
+        const s = this._rsvPure(exprNode, () => this.getInertiaSeries(
+          this.resolvePeriodArg(args[0], 40),
+          this.resolvePeriodArg(args[1], 10),
+          this.resolvePeriodArg(args[2], 4)));
+        return s[barIndex] ?? NaN;
+      }
+      if (name === 'vhf') {
+        const s = this._rsvPure(exprNode, () => this.getVhfSeries(this.resolvePeriodArg(args[0], 28)));
+        return s[barIndex] ?? NaN;
+      }
+      if (name === 'pfe') {
+        const s = this._rsvPure(exprNode, () => this.getPfeSeries(this.resolvePeriodArg(args[0], 10)));
+        return s[barIndex] ?? NaN;
+      }
+      if (name === 'pno') {
+        const s = this._rsvPure(exprNode, () => this.getPnoSeries());
+        return s[barIndex] ?? NaN;
+      }
+      if (name === 'hilo') {
+        const s = this._rsvPure(exprNode, () => this.getHiloSeries(this.resolvePeriodArg(args[0], 3)));
+        return s[barIndex] ?? NaN;
+      }
+      if (name === 'asi') {
+        const s = this._rsvPure(exprNode, () => this.getAsiSeries(
+          args[0] ? this.extractNumber(this.evaluateNode(args[0])) : 1000));
+        return s[barIndex] ?? NaN;
+      }
+      if (name === 'r2') {
+        const s = this._rsvPure(exprNode, () => this.getR2Series(this.resolvePeriodArg(args[0], 20)));
+        return s[barIndex] ?? NaN;
+      }
+      if (name === 'gapo') {
+        const s = this._rsvPure(exprNode, () => this.getGapoSeries(this.resolvePeriodArg(args[0], 10)));
+        return s[barIndex] ?? NaN;
+      }
+      if (name === 'tii') {
+        const s = this._rsvPure(exprNode, () => this.getTiiSeries(
+          this.resolvePeriodArg(args[0], 60),
+          this.resolvePeriodArg(args[1], 30)));
+        return s[barIndex] ?? NaN;
+      }
+      if (name === 'vidya') {
+        const s = this._rsvPure(exprNode, () => this.getVidyaSeries(this.resolvePeriodArg(args[0], 14)));
+        return s[barIndex] ?? NaN;
+      }
+      if (name === 'laguerre') {
+        const s = this._rsvPure(exprNode, () => this.getLaguerreSeries(
+          args[0] ? this.extractNumber(this.evaluateNode(args[0])) : 0.5));
+        return s[barIndex] ?? NaN;
+      }
+      if (name === 'roof') {
+        const s = this._rsvPure(exprNode, () => this.getRoofSeries(
+          this.resolvePeriodArg(args[0], 48),
+          this.resolvePeriodArg(args[1], 10)));
+        return s[barIndex] ?? NaN;
+      }
+      if (name === 'ifish') {
+        const s = this._rsvPure(exprNode, () => this.getIfishSeries(this.resolvePeriodArg(args[0], 5)));
+        return s[barIndex] ?? NaN;
+      }
+      if (name === 'ac') {
+        const s = this._rsvPure(exprNode, () => this.getAcSeries());
+        return s[barIndex] ?? NaN;
+      }
+
       if (name === 'kalman') {
         const q = args[0] ? this.extractNumber(this.evaluateNode(args[0])) : NaN;
         const r = args[1] ? this.extractNumber(this.evaluateNode(args[1])) : NaN;
@@ -138885,6 +140046,9 @@ class StrategyRunner {
     'ppo', 'stochf', 'kvo', 'ichimoku', 'alligator', 'wavetrend',
     // V451 — pack-returning additions stay on the classic per-bar path
     'pvo', 'elderray',
+    // V452 — the six pack-returning unusual families stay on the same
+    // classic per-bar path (values are bit-identical either way)
+    'rwi', 'td_seq', 'tdrp', 'cam', 'safezone', 'ckstop',
   ]);
 
   // V437 — ZONE CALLS: hysteresis comparisons. The value at bar i
@@ -139916,6 +141080,87 @@ class StrategyRunner {
         for (let i = 0; i < n; i++) { const v = s[i]; out[i] = v !== v ? this.getRawField('c', i) : v; }
         return true;
       }
+
+      // ── V452: unusual / semi-forgotten families — vector mirrors (same
+      // getters, same NaN fallbacks as evaluateCallDispatch) ──
+      case 'inertia': {
+        const s = this.getInertiaSeries(
+          this.resolvePeriodArg(args[0], 40),
+          this.resolvePeriodArg(args[1], 10),
+          this.resolvePeriodArg(args[2], 4));
+        for (let i = 0; i < n; i++) { const v = s[i]; out[i] = v !== v ? 0 : v; }
+        return true;
+      }
+      case 'vhf': {
+        const s = this.getVhfSeries(this.resolvePeriodArg(args[0], 28));
+        for (let i = 0; i < n; i++) { const v = s[i]; out[i] = v !== v ? 0.3 : v; }
+        return true;
+      }
+      case 'pfe': {
+        const s = this.getPfeSeries(this.resolvePeriodArg(args[0], 10));
+        for (let i = 0; i < n; i++) { const v = s[i]; out[i] = v !== v ? 0 : v; }
+        return true;
+      }
+      case 'pno': {
+        const s = this.getPnoSeries();
+        for (let i = 0; i < n; i++) { const v = s[i]; out[i] = v !== v ? 0 : v; }
+        return true;
+      }
+      case 'hilo': {
+        const s = this.getHiloSeries(this.resolvePeriodArg(args[0], 3));
+        for (let i = 0; i < n; i++) { const v = s[i]; out[i] = v !== v ? this.getRawField('c', i) : v; }
+        return true;
+      }
+      case 'asi': {
+        const s = this.getAsiSeries(args[0] ? this.extractNumber(this.evaluateNode(args[0])) : 1000);
+        for (let i = 0; i < n; i++) { const v = s[i]; out[i] = v !== v ? 0 : v; }
+        return true;
+      }
+      case 'r2': {
+        const s = this.getR2Series(this.resolvePeriodArg(args[0], 20));
+        for (let i = 0; i < n; i++) { const v = s[i]; out[i] = v !== v ? 0 : v; }
+        return true;
+      }
+      case 'gapo': {
+        const s = this.getGapoSeries(this.resolvePeriodArg(args[0], 10));
+        for (let i = 0; i < n; i++) { const v = s[i]; out[i] = v !== v ? 0 : v; }
+        return true;
+      }
+      case 'tii': {
+        const s = this.getTiiSeries(
+          this.resolvePeriodArg(args[0], 60),
+          this.resolvePeriodArg(args[1], 30));
+        for (let i = 0; i < n; i++) { const v = s[i]; out[i] = v !== v ? 50 : v; }
+        return true;
+      }
+      case 'vidya': {
+        const s = this.getVidyaSeries(this.resolvePeriodArg(args[0], 14));
+        for (let i = 0; i < n; i++) { const v = s[i]; out[i] = v !== v ? this.getRawField('c', i) : v; }
+        return true;
+      }
+      case 'laguerre': {
+        const s = this.getLaguerreSeries(args[0] ? this.extractNumber(this.evaluateNode(args[0])) : 0.5);
+        for (let i = 0; i < n; i++) { const v = s[i]; out[i] = v !== v ? this.getRawField('c', i) : v; }
+        return true;
+      }
+      case 'roof': {
+        const s = this.getRoofSeries(
+          this.resolvePeriodArg(args[0], 48),
+          this.resolvePeriodArg(args[1], 10));
+        for (let i = 0; i < n; i++) { const v = s[i]; out[i] = v !== v ? 0 : v; }
+        return true;
+      }
+      case 'ifish': {
+        const s = this.getIfishSeries(this.resolvePeriodArg(args[0], 5));
+        for (let i = 0; i < n; i++) { const v = s[i]; out[i] = v !== v ? 0 : v; }
+        return true;
+      }
+      case 'ac': {
+        const s = this.getAcSeries();
+        for (let i = 0; i < n; i++) { const v = s[i]; out[i] = v !== v ? 0 : v; }
+        return true;
+      }
+
       case 'rvol': {
         const s = this.getRvolSeries(this.resolvePeriodArg(args[0], 20));
         for (let i = 0; i < n; i++) { const v = s[i]; out[i] = v !== v ? 1 : v; }
@@ -140813,6 +142058,102 @@ class StrategyRunner {
         this._xsPut('pack', _pk, out);
         return out;
       }
+
+      // ── V452 pack props — same getters, same NaN fallbacks as the
+      // scalar evaluateCallDispatch cases (fail-safe: unknown prop/args →
+      // null → the generic buildPackSeries loop takes over) ──
+      if (name === 'rwi') {
+        if (prop !== 'hi' && prop !== 'lo') return null;
+        const period = this.resolvePeriodArg(args[0], 14);
+        const _pk = 'rwi|' + prop + '|' + period;
+        { const _xc = this._xsTake('pack', _pk); if (_xc) return _xc; }
+        const pack = this.getRandomWalkIndexSeries(period);
+        const src = prop === 'hi' ? pack.hi : pack.lo;
+        const out = new Float64Array(n);
+        for (let i = 0; i < n; i++) { const v = src[i]; out[i] = isNaN(v) ? 1 : v; }
+        this._xsPut('pack', _pk, out);
+        return out;
+      }
+      if (name === 'td_seq') {
+        if (prop !== 'up' && prop !== 'down') return null;
+        const _pk = 'tdseq|' + prop;
+        { const _xc = this._xsTake('pack', _pk); if (_xc) return _xc; }
+        const pack = this.getTdSeqSeries();
+        const src = prop === 'up' ? pack.up : pack.down;
+        const out = new Float64Array(n);
+        for (let i = 0; i < n; i++) out[i] = src[i];
+        this._xsPut('pack', _pk, out);
+        return out;
+      }
+      if (name === 'tdrp') {
+        if (prop !== 'hi' && prop !== 'lo') return null;
+        const _pk = 'tdrp|' + prop;
+        { const _xc = this._xsTake('pack', _pk); if (_xc) return _xc; }
+        const pack = this.getTdrpSeries();
+        const src = prop === 'hi' ? pack.hi : pack.lo;
+        const fb = prop === 'hi' ? 'high' : 'low';
+        const out = new Float64Array(n);
+        const data = this.data;
+        for (let i = 0; i < n; i++) {
+          const v = src[i];
+          out[i] = isNaN(v) ? (data[i][fb] || 0) : v;
+        }
+        this._xsPut('pack', _pk, out);
+        return out;
+      }
+      if (name === 'cam') {
+        if (prop !== 'h3' && prop !== 'h4' && prop !== 'l3' && prop !== 'l4') return null;
+        const _pk = 'cam|' + prop;
+        { const _xc = this._xsTake('pack', _pk); if (_xc) return _xc; }
+        const pack = this.getCamarillaSeries();
+        const src = pack[prop];
+        const fb = (prop === 'h3' || prop === 'h4') ? 'high' : 'low';
+        const out = new Float64Array(n);
+        const data = this.data;
+        for (let i = 0; i < n; i++) {
+          const v = src[i];
+          out[i] = isNaN(v) ? (data[i][fb] || 0) : v;
+        }
+        this._xsPut('pack', _pk, out);
+        return out;
+      }
+      if (name === 'safezone') {
+        if (prop !== 'long' && prop !== 'short') return null;
+        const period = this.resolvePeriodArg(args[0], 22);
+        const k = args[1] ? this.extractNumber(this.evaluateNode(args[1])) : 2;
+        const _pk = 'safezone|' + prop + '|' + period + '|' + k;
+        { const _xc = this._xsTake('pack', _pk); if (_xc) return _xc; }
+        const pack = this.getSafeZoneSeries(period, k);
+        const src = prop === 'long' ? pack.long : pack.short;
+        const fb = prop === 'long' ? 'low' : 'high';
+        const out = new Float64Array(n);
+        const data = this.data;
+        for (let i = 0; i < n; i++) {
+          const v = src[i];
+          out[i] = isNaN(v) ? (data[i][fb] || 0) : v;
+        }
+        this._xsPut('pack', _pk, out);
+        return out;
+      }
+      if (name === 'ckstop') {
+        if (prop !== 'hi' && prop !== 'lo') return null;
+        const p = this.resolvePeriodArg(args[0], 10);
+        const m = args[1] ? this.extractNumber(this.evaluateNode(args[1])) : 1;
+        const q = this.resolvePeriodArg(args[2], 9);
+        const _pk = 'ckstop|' + prop + '|' + p + '|' + m + '|' + q;
+        { const _xc = this._xsTake('pack', _pk); if (_xc) return _xc; }
+        const pack = this.getChandeKrollSeries(p, m, q);
+        const src = prop === 'hi' ? pack.hi : pack.lo;
+        const fb = prop === 'hi' ? 'high' : 'low';
+        const out = new Float64Array(n);
+        const data = this.data;
+        for (let i = 0; i < n; i++) {
+          const v = src[i];
+          out[i] = isNaN(v) ? (data[i][fb] || 0) : v;
+        }
+        this._xsPut('pack', _pk, out);
+        return out;
+      }
     } catch (_e) {
       return null;
     }
@@ -141215,6 +142556,138 @@ class StrategyRunner {
                 : this.getSinwmaSeries(p);
         const val = s[this.currentBar];
         result = isNaN(val) ? (this.getRawField('c', this.currentBar) || 0) : val;
+        break;
+      }
+
+      // ── V452: unusual / semi-forgotten families — scalar dispatch ──
+      case 'inertia': {
+        const val = this.getInertiaSeries(
+          this.resolvePeriodArg(args[0], 40),
+          this.resolvePeriodArg(args[1], 10),
+          this.resolvePeriodArg(args[2], 4))[this.currentBar];
+        result = isNaN(val) ? 0 : val;
+        break;
+      }
+      case 'vhf': {
+        const val = this.getVhfSeries(this.resolvePeriodArg(args[0], 28))[this.currentBar];
+        result = isNaN(val) ? 0.3 : val;
+        break;
+      }
+      case 'pfe': {
+        const val = this.getPfeSeries(this.resolvePeriodArg(args[0], 10))[this.currentBar];
+        result = isNaN(val) ? 0 : val;
+        break;
+      }
+      case 'pno': {
+        const val = this.getPnoSeries()[this.currentBar];
+        result = isNaN(val) ? 0 : val;
+        break;
+      }
+      case 'hilo': {
+        const val = this.getHiloSeries(this.resolvePeriodArg(args[0], 3))[this.currentBar];
+        result = isNaN(val) ? (this.getRawField('c', this.currentBar) || 0) : val;
+        break;
+      }
+      case 'asi': {
+        const val = this.getAsiSeries(args[0] ? this.extractNumber(this.evaluateNode(args[0])) : 1000)[this.currentBar];
+        result = isNaN(val) ? 0 : val;
+        break;
+      }
+      case 'r2': {
+        const val = this.getR2Series(this.resolvePeriodArg(args[0], 20))[this.currentBar];
+        result = isNaN(val) ? 0 : val;
+        break;
+      }
+      case 'gapo': {
+        const val = this.getGapoSeries(this.resolvePeriodArg(args[0], 10))[this.currentBar];
+        result = isNaN(val) ? 0 : val;
+        break;
+      }
+      case 'tii': {
+        const val = this.getTiiSeries(
+          this.resolvePeriodArg(args[0], 60),
+          this.resolvePeriodArg(args[1], 30))[this.currentBar];
+        result = isNaN(val) ? 50 : val;
+        break;
+      }
+      case 'vidya': {
+        const val = this.getVidyaSeries(this.resolvePeriodArg(args[0], 14))[this.currentBar];
+        result = isNaN(val) ? (this.getRawField('c', this.currentBar) || 0) : val;
+        break;
+      }
+      case 'laguerre': {
+        const val = this.getLaguerreSeries(args[0] ? this.extractNumber(this.evaluateNode(args[0])) : 0.5)[this.currentBar];
+        result = isNaN(val) ? (this.getRawField('c', this.currentBar) || 0) : val;
+        break;
+      }
+      case 'roof': {
+        const val = this.getRoofSeries(
+          this.resolvePeriodArg(args[0], 48),
+          this.resolvePeriodArg(args[1], 10))[this.currentBar];
+        result = isNaN(val) ? 0 : val;
+        break;
+      }
+      case 'ifish': {
+        const val = this.getIfishSeries(this.resolvePeriodArg(args[0], 5))[this.currentBar];
+        result = isNaN(val) ? 0 : val;
+        break;
+      }
+      case 'ac': {
+        const val = this.getAcSeries()[this.currentBar];
+        result = isNaN(val) ? 0 : val;
+        break;
+      }
+      // pack-returning V452 families — the object reaches property access
+      // via _packPropFast / the generic buildPackSeries loop.
+      case 'rwi': {
+        const pack = this.getRandomWalkIndexSeries(this.resolvePeriodArg(args[0], 14));
+        const bar = this.currentBar;
+        result = { hi: isNaN(pack.hi[bar]) ? 1 : pack.hi[bar],
+                   lo: isNaN(pack.lo[bar]) ? 1 : pack.lo[bar] };
+        break;
+      }
+      case 'td_seq': {
+        const pack = this.getTdSeqSeries();
+        const bar = this.currentBar;
+        result = { up: pack.up[bar], down: pack.down[bar] };
+        break;
+      }
+      case 'tdrp': {
+        const pack = this.getTdrpSeries();
+        const bar = this.currentBar;
+        const b = this.data[bar] || {};
+        result = { hi: isNaN(pack.hi[bar]) ? (b.high || 0) : pack.hi[bar],
+                   lo: isNaN(pack.lo[bar]) ? (b.low || 0) : pack.lo[bar] };
+        break;
+      }
+      case 'cam': {
+        const pack = this.getCamarillaSeries();
+        const bar = this.currentBar;
+        const b = this.data[bar] || {};
+        const fb = (v, dflt) => isNaN(v) ? dflt : v;
+        result = { h3: fb(pack.h3[bar], b.high || 0), h4: fb(pack.h4[bar], b.high || 0),
+                   l3: fb(pack.l3[bar], b.low || 0),  l4: fb(pack.l4[bar], b.low || 0) };
+        break;
+      }
+      case 'safezone': {
+        const pack = this.getSafeZoneSeries(
+          this.resolvePeriodArg(args[0], 22),
+          args[1] ? this.extractNumber(this.evaluateNode(args[1])) : 2);
+        const bar = this.currentBar;
+        const b = this.data[bar] || {};
+        result = { long: isNaN(pack.long[bar]) ? (b.low || 0) : pack.long[bar],
+                   short: isNaN(pack.short[bar]) ? (b.high || 0) : pack.short[bar] };
+        break;
+      }
+      case 'ckstop': {
+        const pack = this.getChandeKrollSeries(
+          this.resolvePeriodArg(args[0], 10),
+          args[1] ? this.extractNumber(this.evaluateNode(args[1])) : 1,
+          this.resolvePeriodArg(args[2], 9));
+        const bar = this.currentBar;
+        const b = this.data[bar] || {};
+        result = { hi: isNaN(pack.hi[bar]) ? (b.high || 0) : pack.hi[bar],
+                   lo: isNaN(pack.lo[bar]) ? (b.low || 0) : pack.lo[bar] };
         break;
       }
 
@@ -151225,6 +152698,170 @@ const LAB_GENERIC_SIGNALS = [
       return side === 'long' ? { entry: up, exit: down } : { entry: down, exit: up };
     },
   },
+
+  // ── V452 — unusual / semi-forgotten families: generic signal templates ──
+  {
+    id: 'gen_inertia_zero', label: 'Inertia zero cross', family: 'momentum', fn: 'inertia', generic: true,
+    params: { p: [20, 60, 10], r: [5, 15, 1], s: [2, 6, 1] },
+    gen(p, side) {
+      const m = `inertia(${p.p}, ${p.r}, ${p.s})`;
+      const up   = `cross_up(${m}, 0)`;
+      const down = `cross_down(${m}, 0)`;
+      return side === 'long' ? { entry: up, exit: down } : { entry: down, exit: up };
+    },
+  },
+  {
+    id: 'gen_vhf_on', label: 'VHF trend onset', family: 'trend', fn: 'vhf', generic: true,
+    params: { p: [14, 40, 2], v: [0.15, 0.4, 0.05] },
+    gen(p, side) {
+      const up   = `cross_up(vhf(${p.p}), ${p.v})`;
+      const down = `cross_down(vhf(${p.p}), ${p.v})`;
+      return side === 'long' ? { entry: up, exit: down } : { entry: down, exit: up };
+    },
+  },
+  {
+    id: 'gen_pfe_zero', label: 'PFE zero cross', family: 'momentum', fn: 'pfe', generic: true,
+    params: { p: [6, 30, 2] },
+    gen(p, side) {
+      const up   = `cross_up(pfe(${p.p}), 0)`;
+      const down = `cross_down(pfe(${p.p}), 0)`;
+      return side === 'long' ? { entry: up, exit: down } : { entry: down, exit: up };
+    },
+  },
+  {
+    id: 'gen_rwi_walk', label: 'RWI beyond random walk', family: 'trend', fn: 'rwi', generic: true,
+    params: { p: [8, 30, 2] },
+    gen(p, side) {
+      const r = `rwi(${p.p})`;
+      // long: the HIGH walks beyond the random baseline; short: the LOW does
+      const up   = `cross_up(${r}.hi, 1)`;
+      const down = `cross_down(${r}.lo, 1)`;
+      return side === 'long' ? { entry: up, exit: down } : { entry: down, exit: up };
+    },
+  },
+  {
+    id: 'gen_tdseq_rev', label: 'TD setup 9 reversal', family: 'meanrev', fn: 'td_seq', generic: true,
+    params: { n: [7, 13, 1], m: [1, 4, 1] },
+    gen(p, side) {
+      // long: the DOWN setup is exhausted (buy the 9-count), short mirrored
+      const up   = `td_seq().down >= ${p.n}`;
+      const exitL = `td_seq().down <= ${p.m}`;
+      const down = `td_seq().up >= ${p.n}`;
+      const exitS = `td_seq().up <= ${p.m}`;
+      return side === 'long' ? { entry: up, exit: exitL } : { entry: down, exit: exitS };
+    },
+  },
+  {
+    id: 'gen_tdproj_break', label: 'Price × Demark projection', family: 'trend', fn: 'tdrp', generic: true,
+    params: {},
+    gen(p, side) {
+      const up   = `cross_up(c, tdrp().hi)`;
+      const down = `cross_down(c, tdrp().lo)`;
+      return side === 'long' ? { entry: up, exit: down } : { entry: down, exit: up };
+    },
+  },
+  {
+    id: 'gen_hilo_flip', label: 'Gann HiLo flip', family: 'trend', fn: 'hilo', generic: true,
+    params: { p: [3, 20, 1] },
+    gen(p, side) {
+      const up   = `cross_up(c, hilo(${p.p}))`;
+      const down = `cross_down(c, hilo(${p.p}))`;
+      return side === 'long' ? { entry: up, exit: down } : { entry: down, exit: up };
+    },
+  },
+  {
+    id: 'gen_safezone_break', label: 'SafeZone stop break', family: 'volatility', fn: 'safezone', generic: true,
+    params: { p: [10, 30, 2], k: [1.5, 3.5, 0.5] },
+    gen(p, side) {
+      const s = `safezone(${p.p}, ${p.k})`;
+      // long: price breaks the short-side stop upward; exit: breaks the long-side stop down
+      const up   = `cross_up(c, ${s}.short)`;
+      const down = `cross_down(c, ${s}.long)`;
+      return side === 'long' ? { entry: up, exit: down } : { entry: down, exit: up };
+    },
+  },
+  {
+    id: 'gen_ckstop_cross', label: 'Chande Kroll channel', family: 'trend', fn: 'ckstop', generic: true,
+    params: { p: [8, 20, 2], m: [0.5, 2, 0.5], q: [5, 15, 1] },
+    gen(p, side) {
+      const s = `ckstop(${p.p}, ${p.m}, ${p.q})`;
+      const up   = `cross_up(c, ${s}.lo)`;
+      const down = `cross_down(c, ${s}.hi)`;
+      return side === 'long' ? { entry: up, exit: down } : { entry: down, exit: up };
+    },
+  },
+  {
+    id: 'gen_cami_break', label: 'Camarilla H3/L3 break', family: 'meanrev', fn: 'cam', generic: true,
+    params: {},
+    gen(p, side) {
+      const up   = `cross_up(c, cam().h3)`;
+      const down = `cross_down(c, cam().l3)`;
+      return side === 'long' ? { entry: up, exit: down } : { entry: down, exit: up };
+    },
+  },
+  {
+    id: 'gen_asi_turn', label: 'ASI turn', family: 'composite', fn: 'asi', generic: true,
+    params: { n: [2, 6, 1] },
+    gen(p, side) {
+      const up   = `rising(asi(), ${p.n})`;
+      const down = `falling(asi(), ${p.n})`;
+      return side === 'long' ? { entry: up, exit: down } : { entry: down, exit: up };
+    },
+  },
+  {
+    id: 'gen_tii_side', label: 'TII pressure cross', family: 'trend', fn: 'tii', generic: true,
+    params: { ma: [20, 80, 10], dev: [10, 50, 5] },
+    gen(p, side) {
+      const up   = `cross_up(tii(${p.ma}, ${p.dev}), 55)`;
+      const down = `cross_down(tii(${p.ma}, ${p.dev}), 45)`;
+      return side === 'long' ? { entry: up, exit: down } : { entry: down, exit: up };
+    },
+  },
+  {
+    id: 'gen_vidya_price', label: 'Price × VIDYA', family: 'trend', fn: 'vidya', generic: true,
+    params: { p: [9, 30, 1] },
+    gen(p, side) {
+      const up   = `cross_up(c, vidya(${p.p}))`;
+      const down = `cross_down(c, vidya(${p.p}))`;
+      return side === 'long' ? { entry: up, exit: down } : { entry: down, exit: up };
+    },
+  },
+  {
+    id: 'gen_laguerre_price', label: 'Price × Laguerre', family: 'trend', fn: 'laguerre', generic: true,
+    params: { g: [0.4, 0.8, 0.05] },
+    gen(p, side) {
+      const up   = `cross_up(c, laguerre(${p.g}))`;
+      const down = `cross_down(c, laguerre(${p.g}))`;
+      return side === 'long' ? { entry: up, exit: down } : { entry: down, exit: up };
+    },
+  },
+  {
+    id: 'gen_roof_zero', label: 'Roofing zero cross', family: 'composite', fn: 'roof', generic: true,
+    params: { l1: [20, 60, 4], l2: [6, 16, 2] },
+    gen(p, side) {
+      const up   = `cross_up(roof(${p.l1}, ${p.l2}), 0)`;
+      const down = `cross_down(roof(${p.l1}, ${p.l2}), 0)`;
+      return side === 'long' ? { entry: up, exit: down } : { entry: down, exit: up };
+    },
+  },
+  {
+    id: 'gen_ifish_mid', label: 'Inverse Fisher mid', family: 'momentum', fn: 'ifish', generic: true,
+    params: { p: [3, 10, 1] },
+    gen(p, side) {
+      const up   = `cross_up(ifish(${p.p}), 0)`;
+      const down = `cross_down(ifish(${p.p}), 0)`;
+      return side === 'long' ? { entry: up, exit: down } : { entry: down, exit: up };
+    },
+  },
+  {
+    id: 'gen_ac_zero', label: 'Accelerator zero cross', family: 'momentum', fn: 'ac', generic: true,
+    params: {},
+    gen(p, side) {
+      const up   = `cross_up(ac(), 0)`;
+      const down = `cross_down(ac(), 0)`;
+      return side === 'long' ? { entry: up, exit: down } : { entry: down, exit: up };
+    },
+  },
 ];
 
 const LAB_GENERIC_FILTERS
@@ -151373,6 +153010,70 @@ const LAB_GENERIC_FILTERS
       return side === 'long'
         ? `pvo(${p.fast}, ${sl}, ${p.sig}).hist > 0`
         : `pvo(${p.fast}, ${sl}, ${p.sig}).hist < 0`;
+    } },
+
+  // ── V452 — unusual / semi-forgotten families: generic filters ──
+  { id: 'gen_inertia_side_f', label: 'Inertia side', family: 'momentum', fn: 'inertia', generic: true,
+    params: { p: [20, 60, 10], r: [5, 15, 1], s: [2, 6, 1] },
+    cond(p, side) {
+      return side === 'long' ? `inertia(${p.p}, ${p.r}, ${p.s}) > 0` : `inertia(${p.p}, ${p.r}, ${p.s}) < 0`;
+    } },
+  { id: 'gen_vhf_trend_f', label: 'VHF trending', family: 'trend', fn: 'vhf', generic: true,
+    params: { p: [14, 40, 2], v: [0.15, 0.4, 0.05] },
+    cond(p) { return `vhf(${p.p}) > ${p.v}`; } },
+  { id: 'gen_pfe_side_f', label: 'PFE side', family: 'momentum', fn: 'pfe', generic: true,
+    params: { p: [6, 30, 2], v: [10, 60, 5] },
+    cond(p, side) {
+      return side === 'long' ? `pfe(${p.p}) > ${p.v}` : `pfe(${p.p}) < -${p.v}`;
+    } },
+  { id: 'gen_rwi_walk_f', label: 'RWI beyond walk', family: 'trend', fn: 'rwi', generic: true,
+    params: { p: [8, 30, 2] },
+    cond(p, side) {
+      return side === 'long' ? `rwi(${p.p}).hi > 1` : `rwi(${p.p}).lo > 1`;
+    } },
+  { id: 'gen_tdseq_setup_f', label: 'TD setup exhausted', family: 'meanrev', fn: 'td_seq', generic: true,
+    params: { n: [7, 13, 1] },
+    cond(p, side) {
+      return side === 'long' ? `td_seq().down >= ${p.n}` : `td_seq().up >= ${p.n}`;
+    } },
+  { id: 'gen_hilo_side_f', label: 'Gann HiLo side', family: 'trend', fn: 'hilo', generic: true,
+    params: { p: [3, 20, 1] },
+    cond(p, side) {
+      return side === 'long' ? `c > hilo(${p.p})` : `c < hilo(${p.p})`;
+    } },
+  { id: 'gen_tii_side_f', label: 'TII pressure side', family: 'trend', fn: 'tii', generic: true,
+    params: { ma: [20, 80, 10], dev: [10, 50, 5], v: [55, 80, 5] },
+    cond(p, side) {
+      return side === 'long' ? `tii(${p.ma}, ${p.dev}) > ${p.v}` : `tii(${p.ma}, ${p.dev}) < ${100 - p.v}`;
+    } },
+  { id: 'gen_r2_trend_f', label: 'R² trend quality', family: 'trend', fn: 'r2', generic: true,
+    params: { p: [10, 40, 2], v: [0.3, 0.8, 0.05] },
+    cond(p) { return `r2(${p.p}) > ${p.v}`; } },
+  { id: 'gen_ifish_side_f', label: 'Inverse Fisher side', family: 'momentum', fn: 'ifish', generic: true,
+    params: { p: [3, 10, 1] },
+    cond(p, side) {
+      return side === 'long' ? `ifish(${p.p}) > 0` : `ifish(${p.p}) < 0`;
+    } },
+  { id: 'gen_cami_inside_f', label: 'Inside Camarilla inner', family: 'meanrev', fn: 'cam', generic: true,
+    params: {},
+    cond() { return `c < cam().h3 && c > cam().l3`; } },
+  { id: 'gen_tdproj_room_f', label: 'Room to projection', family: 'trend', fn: 'tdrp', generic: true,
+    params: {},
+    cond(p, side) {
+      return side === 'long' ? `c < tdrp().hi` : `c > tdrp().lo`;
+    } },
+  { id: 'gen_gapo_quiet_f', label: 'Quiet log-range', family: 'volatility', fn: 'gapo', generic: true,
+    params: { p: [8, 30, 2], v: [0.5, 3, 0.25] },
+    cond(p) { return `gapo(${p.p}) < ${p.v}`; } },
+  { id: 'gen_vidya_side_f', label: 'VIDYA side', family: 'trend', fn: 'vidya', generic: true,
+    params: { p: [9, 30, 1] },
+    cond(p, side) {
+      return side === 'long' ? `c > vidya(${p.p})` : `c < vidya(${p.p})`;
+    } },
+  { id: 'gen_laguerre_side_f', label: 'Laguerre side', family: 'trend', fn: 'laguerre', generic: true,
+    params: { g: [0.4, 0.8, 0.05] },
+    cond(p, side) {
+      return side === 'long' ? `c > laguerre(${p.g})` : `c < laguerre(${p.g})`;
     } },
 ];
 
@@ -162965,7 +164666,7 @@ window.__dslMarksV375 = (function () {
 
     // ── public API ──
     window.__dslBgWatchV428 = {
-        version: 'v451',
+        version: 'v452',
         TF_LIST,
         TF_MS,
         list() { return _recs.slice(); },
@@ -165772,7 +167473,7 @@ window.__dslTabsV376 = (function () {
             if (!entry) return;
             if (btn.dataset.load !== undefined) {
                 loadIntoEditor(entry.code);
-                toast('Strategy loaded into the editor');
+                // V452: no toast — the editor with the loaded code IS the feedback
             } else if (btn.dataset.show !== undefined) {
                 // V391: «мне надо сразу уметь отобразить стратегию на графике,
                 // посмотреть ее, даже если инвент еще идет» — run the row's
@@ -167335,7 +169036,12 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset, ini
     // back to the editor path with an honest toast.
     function runWatcherOnChart(code, sym, tf, name) {
         const wantSym = String(sym || '').trim().toUpperCase();
-        const wantTf = String(tf || '').trim();
+        const wantTfRaw = String(tf || '').trim();
+        // V452: normalize the record's TF exactly like the watch dialog does
+        // ('1M' stays uppercase, everything else lowercase) — the orchestrator
+        // compares/validates the same way, so '12H'/'1D' style leftovers from
+        // old records still switch the chart.
+        const wantTf = wantTfRaw === '1M' ? '1M' : wantTfRaw.toLowerCase();
         try {
             codeEl.value = String(code || '');
             _persistDraft(codeEl.value);
@@ -167392,12 +169098,14 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset, ini
                     }
                 } catch (_) {}
             }, 800);
-            toast((name ? name + ' — ' : '') + 'running on the chart' + (wantSym ? (' · ' + wantSym) : '') + (wantTf ? (' ' + wantTf) : '') + (switched ? ' (switched)' : ''));
+            // V452: strategy-launch toasts are GONE («убери тоасты загрузок
+            // стратегии») — the chart + marks themselves ARE the feedback.
+            try { console.info('[lab] ' + (name ? name + ' — ' : '') + 'running on the chart' + (wantSym ? (' · ' + wantSym) : '') + (wantTf ? (' ' + wantTf) : '') + (switched ? ' (switched)' : '')); } catch (_) {}
         };
         if (!switched) {
-            // no bus — run on the current chart honestly
+            // no bus — run on the current chart honestly (console only, no toast)
+            try { console.warn('[lab] chart switch unavailable — ran on the current chart'); } catch (_) {}
             try { runEditorBacktest(); } catch (_) {}
-            toast('chart switch unavailable — ran on the current chart');
             return;
         }
         const _t0 = Date.now();
@@ -167420,7 +169128,9 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset, ini
             } catch (_) {}
             if (!ready && (Date.now() - _t0) < 15000) { setTimeout(_wait, 300); return; }
             if (!ready) {
-                toast('the chart did not switch to ' + (wantSym || '?') + (wantTf ? ' ' + wantTf : '') + ' in 15s — opening the Editor instead');
+                // V452: honest fallback WITHOUT the toast — the editor itself
+                // shows what happened; the console keeps the diagnostic.
+                try { console.warn('[lab] the chart did not switch to ' + (wantSym || '?') + (wantTf ? ' ' + wantTf : '') + ' in 15s — opening the Editor instead'); } catch (_) {}
                 try { window.__dslLabOpenFromMiniV391('editor'); } catch (_) {}
                 try { loadIntoEditor(code); } catch (_) {}
                 return;
@@ -167867,6 +169577,27 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset, ini
         mcgd:      { type: 'mcgd',      srcArg: 0, args: { 1: ['length', 'p'] }, norm: { length: 14 } },
         ssf:       { type: 'ssf',       srcArg: 0, args: { 1: ['length', 'p'] }, norm: { length: 10 } },
         sinwma:    { type: 'sinwma',    srcArg: 0, args: { 1: ['length', 'p'] }, norm: { length: 20 } },
+        // — V452: unusual / semi-forgotten families —
+        inertia:   { type: 'inertia',   args: { 0: ['period', 'p'], 1: ['r', 'p'], 2: ['s', 'p'] }, norm: { period: 40, r: 10, s: 4 } },
+        vhf:       { type: 'vhf',       args: { 0: ['period', 'p'] }, norm: { period: 28 } },
+        pfe:       { type: 'pfe',       args: { 0: ['period', 'p'] }, norm: { period: 10 } },
+        rwi:       { type: 'rwi',       args: { 0: ['period', 'p'] }, norm: { period: 14 } },
+        td_seq:    { type: 'td_seq' },
+        tdrp:      { type: 'tdrp' },
+        pno:       { type: 'pno' },
+        cam:       { type: 'cam' },
+        hilo:      { type: 'hilo',      args: { 0: ['period', 'p'] }, norm: { period: 3 } },
+        safezone:  { type: 'safezone',  args: { 0: ['period', 'p'], 1: ['k', 'n'] }, norm: { period: 22, k: 2 } },
+        ckstop:    { type: 'ckstop',    args: { 0: ['p', 'p'], 1: ['m', 'n'], 2: ['q', 'p'] }, norm: { p: 10, m: 1, q: 9 } },
+        asi:       { type: 'asi',       args: { 0: ['t', 'n'] }, norm: { t: 1000 } },
+        r2:        { type: 'r2',        args: { 0: ['period', 'p'] }, norm: { period: 20 } },
+        gapo:      { type: 'gapo',      args: { 0: ['period', 'p'] }, norm: { period: 10 } },
+        tii:       { type: 'tii',       args: { 0: ['maP', 'p'], 1: ['devP', 'p'] }, norm: { maP: 60, devP: 30 } },
+        vidya:     { type: 'vidya',     args: { 0: ['period', 'p'] }, norm: { period: 14 } },
+        laguerre:  { type: 'laguerre',  args: { 0: ['gamma', 'n'] }, norm: { gamma: 0.5 } },
+        roof:      { type: 'roof',      args: { 0: ['l1', 'p'], 1: ['l2', 'p'] }, norm: { l1: 48, l2: 10 } },
+        ifish:     { type: 'ifish',     args: { 0: ['period', 'p'] }, norm: { period: 5 } },
+        ac:        { type: 'ac' },
     };
     // tiny AST evaluator for @param defaults (mirrors the engine's
     // evaluateSimpleNode + Identifier chaining; returns null when unresolvable)
@@ -168251,7 +169982,9 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset, ini
             if (!code || !code.trim()) return;
             if (code === _tmpAutoLastCode || code === _tmpWindowCode()) return;   // same draft → the slot already reflects it
             const r = _publishTempLayout(code, true);
-            if (r) { _tmpRemember(code); _tmpToast(r, ' (from run)'); }
+            // V452: the auto-publish stays, its TOAST is gone («убери тоасты
+            // загрузок стратегии») — the preset list + console carry the info.
+            if (r) { _tmpRemember(code); try { console.info('[lab] temp layout "' + r.name + '": ' + r.n + ' indicator' + (r.n === 1 ? '' : 's') + ' added (from run)'); } catch (_) {} }
         } catch (_) {}
     }
 
@@ -168966,11 +170699,14 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset, ini
                 // V450 — RUN ON CHART: close the Lab, move the chart to THIS
                 // strategy's coin/TF (the axes the record pins; «any» axes keep
                 // the current chart), land the temp layout + run there.
+                // V452 FIX — «таймфрейм не меняет на тот что там был»: the run
+                // now targets the record's OWN axes (r.sym / r.tf) REGARDLESS
+                // of the scope flags. The scope flags say WHERE THE WATCHER
+                // LIVES (an «any tf» watcher rides every timeframe), but the
+                // card still sits in its asset/TF group and the record still
+                // CARRIES its home axes — the strategy is run on THOSE.
                 try {
-                    runWatcherOnChart(r.code,
-                        r.scopeSym === false ? '' : r.sym,
-                        r.scopeTf === false ? '' : r.tf,
-                        r.name);
+                    runWatcherOnChart(r.code, r.sym, r.tf, r.name);
                 } catch (_e) {
                     try { loadIntoEditor(r.code); } catch (_e2) {}
                 }
@@ -168979,7 +170715,7 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset, ini
         page.querySelectorAll('[data-bg-edit]').forEach((b) => {
             b.onclick = () => {
                 const r = recs.find((x) => x.id === b.getAttribute('data-bg-edit'));
-                if (r) { loadIntoEditor(r.code); toast('loaded into the Editor — normal (visible) mode'); }
+                if (r) { loadIntoEditor(r.code); }   // V452: no toast — the editor IS the feedback
             };
         });
         page.querySelectorAll('[data-bg-toggle]').forEach((b) => {
@@ -170327,7 +172063,11 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset, ini
             let wk = null;
             try { wk = _edEnsureWorker(); } catch (_) { wk = null; }
             if (wk) {
-                outEl.innerHTML = '<div class="ind-dsl-errbox ok">⏳ backtesting ' + runArr.length + ' bars on a worker thread — the chart stays live…</div>';
+                // V452: the GREEN «⏳ backtesting…» engine-loading box is gone
+                // («тоаст загрузки движка зеленый тоже убери») — the output
+                // area keeps whatever it showed before; the result replaces
+                // it the moment the worker answers.
+                try { console.info('[lab] backtesting ' + runArr.length + ' bars on a worker thread — the chart stays live…'); } catch (_) {}
                 const res = await _edRunInWorker(codeEl.value, runArr, runnerOpts).catch(() => null);
                 if (res && res.result) {
                     let result = res.result;
