@@ -1,4 +1,5 @@
 <!DOCTYPE html>
+<!-- V454 — EOM/FORCE/BOP «ПНЛ ДО НУЛЯ» УБИТ НАКОНЕЦ + ЛОВУШКА РЕЗЮМЕ ИНВЕНТА + 10 АКАДЕМИЧЕСКИХ ЛИНИЙ. Запрос юзера: «С eom ничего не изменилось»; «инвент работает всего пару сотен раз, и после этого стоппится, хотя должен 100k»; «Про кривые я имел в виду линии на основном графике типа ема. Но эти тоже оставь. Добавь те что я просил, но теперь 10». ① НАСТОЯЩИЙ КОРЕНЬ БАГА eom/force_index НАЙДЕН: getEomSeries/getBopSeries/getForceIndexSeries кэшировали RAW-массив и возвращали НОВЫЙ сглаженный (SMA/EMA) — первый вызов получал сглаженную серию, ВСЕ ПОСЛЕДУЮЩИЕ — сырую. Классический per-bar dispatch вызывает геттер НА КАЖДОМ БАРЕ → eom(p) с бара 2 вёл себя как сырой eom: 1453 пересечения нуля вместо 196 для eom(31) на BTCUSDT 1d → 1278 сделок и −99.99% (точные цифры со скриншота юзера), а Invent через NS-материализацию вызывал геттер ОДИН РАЗ → честная SMA → 172 сделки и +10304%. Node-репро: fresh runner == lab-рескор == 4 сделки/−100% на одной и той же стратегии — расхождение воспроизведено и убито: кэшируется ФИНАЛЬНАЯ серия. Затронуты eom, bop, force_index (юзер называл ровно эти два: «eom и force index»). ② ЛОВУШКА БЮДЖЕТА РЕЗЮМЕ: чекпоинт держит КУМУЛЯТИВНЫЕ evals сессии; телефон убивает вкладку во время финального пересчёта — счётчик подползает к 100k, и каждый следующий автозапуск резюме имел «пару сотен» оставшихся evals и честно «завершался». Репро в браузере: чекпоинт evals=99,950 → ран закончился на 99,957/99,970 за секунды. Теперь резюме с остатком <10% бюджета (или <200 evals) считается завершённым: чекпоинт помечается done, старт идёт на ПОЛНЫЙ бюджет. ③ 10 АКАДЕМИЧЕСКИХ ЛИНИЙ НА ЦЕНЕ (точные формулы, публикация в description): mama (Ehlers MESA Adaptive + FAMA, Rocket Science for Traders 1998 pp.182-183, гомодинный дискриминатор сверен с ti_mama_ref), itr (Ehlers Instantaneous Trendline + trigger, alpha = 2/(dominant cycle+1)), btr (2-полосный Баттерворт, Butterworth 1930 / Ehlers 2013: c1=(1−b+a²)/4, kernel (1,2,1)), bde (Brown linear smoothing 1963, 2S′−S″), hpt (Hodrick-Prescott 1980/1997 — ТОЧНОЕ решение пентадиагональной системы (I+λKᵀK)τ=y через LDLᵀ, казуальное per-bar решение, λ=129,600 дневной стандарт), tsn (Theil-Sen 1950/1968 — медиана попарных наклонов), sgv (Savitzky-Golay 1964 — точные коэффициенты 3×3 нормальных уравнений), sp15 (Spencer 1904 — центрированные веса −3..74..−3 /320), lvs (LOESS Cleveland 1979 — tricube + 2 бисо-прохода), nw (Nadaraya 1964 + Watson 1964 — гауссово ядро, окно 40h точное из-за underflow). Полная обвязка как у v451-кривых: геттеры (кэш финальной серии — урок п.①), KNOWN_FUNCTION_NAMES, векторный и скалярный dispatch, resolveSeriesValue, кирпичи Overlay (mama/itr с двумя линиями), generic-адаптеры Invent (cross+side × 8 параметрических), param laws, карта описаний. ④ СТОП ИНВЕНТА ЧЕРЕЗ «ПАРУ СОТЕН» — вторая причина, найденная runtime-аудитом каталога: три адаптера v453 (gen_mk_turn, gen_psr_cross, gen_vr_cross1) — СИГНАЛЬНЫЕ шаблоны (gen(p,side)) — лежали в СПИСКЕ ФИЛЬТРОВ LAB_FILTERS. Первый же розыгрыш такого фильтра в freshGenome → genomeToCodeSingleBody кидал «fDef.cond is not a function» → run() отклонялся → все шарды умирали на ~сотне-другой evals, доска оставалась с поисковыми (test-окно) цифрами без финального пересчёта — это и есть «инвент работает всего пару сотен раз» И вторая половина «eom ничего не изменилось» (доска показывала +10304% из бычьего test-окна, а чарт считал честные −100%). Три адаптера перенесены в LAB_SIGNALS. ⑤ СГЛАЖИВАНИЕ SGV: абсцисса привязана к правому краю окна каждого бара, поэтому T0/T1/T2 копятся заново на каждом баре (скользящее drop/add игнорировало сдвиг x у всех выживших точек — фит взрывался). НЕ ТРОНУТО: per-candle POC, зелёная «✓ done» пилюля, vol(x)-семантика v444, все 20 семей v452, 5 оценок v453 (yz/psr/vr/pe/mk), риски/близость v450, темп-лейаут, watcher-механика v448-v450. -->
 <!-- V453 — EOM/FORCE «ПНЛ ДО НУЛЯ» НАЙДЕН И УБИТ + 5 АКАДЕМИЧЕСКИХ ОЦЕНОК + СУХОСТЬ. Запрос юзера: «eom и force index в инвенте показывают отличный пнд, а как я их запустил на том же промежутке на том же асете и тф, то сразу жропнулись до нуля. Такого не может быть — остальные работают ок, только некоторые как-то не то»; «Еще добавь 5 новых кривых. Поищи научные работы с новыми индикаторами, обскурные, но с претензией. Такие работы что не на слуху, но с результатами»; «просмотри код файла и постарайся уменьшить его. Dry. Но смотри, чтобы ничего не сломать». ① КОРЕНЬ БАГА — КЭШ-СИГНАТУРА БЕЗ VOLUME: gsSig (сигнатура датасета для NS/GS кэшей серий движка) хэшировала ТОЛЬКО close+time — два датасета с одинаковыми close, но РАЗНЫМ VOLUME делили ВСЕ записи кэша: серии eom/force_index/vwls/kvo/mfi/obv/vwma/vwap…, построенные на одном объёме, отдавались рунерам на другом. Реальный сценарий: экспорт графика несёт vol=0, пока серия volume не дофетчилась (ватчер Active / boot-кики стартуют раньше), и каждый последующий ран редактора видел eom/force ≡ 0 → кроссы нуля не стреляют → 0 сделок → PnL РОВНО 0; инвент же искал при живом volume — «в инвенте отличный пнд». Price-only семьи (rsi/macd/ema/linreg…) иммунны — «остальные работают ок, только некоторые». Подтверждено тестом на реальном ETH 12h: до фикса прогон «real → zero» отдавал zero-рунеру 1728 сигнала real-данных (отравление кэша), после фикса zero-рунер честно даёт 0 сигналов, а real-рунер после zero НЕ отравлен (bit-в-bit 1728). Фикс: сигнатура покрывает open/high/low/close/volume (страта 96 баров + хвост 3 — V447 tail-fix сохранён). ЧЕСТНАЯ ДИАГНОСТИКА: VOLUME_FNS редактора дополнен eom/kvo/vwls/vwlr/pvt/rvol/nvi/pvi — датасет без volume теперь предупреждает «volume crosses never trigger → 0 trades / PnL 0. Wait for the volume bars to load…» для ВСЕХ объёмных семей, не только mfi/obv/vwap. ② 5 АКАДЕМИЧЕСКИХ ОЦЕНОК (научные работы, вся поверхность как у U28: геттеры с XS-кэшем, resolveSeriesValue, _buildSeriesVec, evaluateCallDispatch, KNOWN_FUNCTION_NAMES, кирпичи-панели в DSL_SPECS, _PICKER_SHORT, tmap темп-лейаута, gen_* шаблоны Invent: 5 фильтров + 3 сигнала): yz(p) — Yang & Zhang 2000 «Drift-independent volatility estimation based on high, low, open and close prices»: σ²_overnight + k·σ²_open-to-close + (1−k)·σ²_Rogers-Satchell, k = 0.34/(1.34+(N+1)/(N−1)), вывод %/бар — переживает гэпы, которые close-оценки пропускают; psr(p, sr*) — Probabilistic Sharpe Ratio Bailey & López de Prado 2012 (The Sharpe Ratio Efficient Frontier, J.Risk): Φ((SR̂−SR*)·√(n−1)/√(1−γ3·SR̂+(γ4−1)/4·SR̂²)), SR̂ пер-барный, γ4 НЕ-избыточный, Φ через erfc — ряд (|x|≤1.5) + DLMF 7.9 S-дробь (модифицированный Ленц) — машинная точность ≤1.1e-16 на 12 эталонах против libm, БЕЗ табличных аппроксимаций (правило точных значений); vr(p,q) — Variance Ratio Lo & MacKinlay 1988 с оверлап-дебиасом m=q(p−q+1)(1−q/p): >1 моментум, <1 mean reversion, ≈1 случайное блуждание; pe(p,m) — Permutation Entropy Bandt & Pompe 2002 (PRL 88(17)): ординальные паттерны m последовательных close (задержка 1), ничьи — по индексу (конвенция ≤ статьи), H/ln(m!)·100, низкая = упорядоченный/трендовый рынок; mk(p) — Mann-Kendall trend-test Z (Mann 1945/Kendall 1975) с tie-поправкой (n(n−1)(2n+5)−Σt(t−1)(2t+5))/18, (S∓1)/√Var, ±2 = 95% значимость, p кап 100 (O(p²)). РЕГРЕСС reg_v453.js 54/54: каждый геттер против НЕЗАВИСИМОЙ эталонной реализации (свежий код в тесте) на синтетике + real ETH 12h (макс. ошибка 6.9e-14; vr/pe/mk — 0.0e+0); каждая семья ТОРГУЕТ на real ETH (yz +34.7%, psr +10.0%, mk −28.5% — конечные); геном юзера и MASS/KVO/MACD-стратегии — v452↔v453 bit-в-bit по сигналам/PnL (смена сигнатуры не трогает значения, только ключи кэша); валидатор принимает 5 новых имён. ③ СУХОСТЬ (юзер: «постарайся уменьшить его. Dry»): 112 старых баннеров версий ≤V444 (359KB = 3.8% файла) сжаты до однострочников; ПОЛНЫЕ тексты заархивированы в scripts/v453/banner_archive.txt; файл −337KB (−3.5%) при нулевых поведенческих изменениях. node --check 15/15 блоков; browser smoke: boot 0 pageerror, 5 геттеров живы на 600 барах в-странице, Lab-модалка открывается, bgWatch version v453. НЕ ТРОНУТО: per-candle POC, зелёная «✓ done» пилюля инвента, vol(x)-семантика v444, все 20 семей v452, риски/близость v450, темп-лейаут, watcher-механика v448-v450.
 <!-- V452 — 20 НЕОБЫЧНЫХ ПОЛУЗАБЫТЫХ ИНДИКАТОРОВ + РАН ИЗ АКТИВНОГО МЕНЯЕТ ТФ + БЕЗ ТОАСТОВ ЗАГРУЗКИ. Запрос юзера: «Еще 20 необычных, полузабытых, с другими принципами нежели текущие индикаторы. Еще когда в активном я запускаю стратегию и меня выкидывает на главную, то таймфрейм не меняет на тот что там был. Еще убери тоасты загрузок стратегии. Тоаст загрузки движка зеленый тоже убери». ① 20 НОВЫХ СЕМЕЙСТВ (принципы, которых в каталоге НЕ БЫЛО — никаких повторов v451: counting/number theory/projection/regression stats/polynomial lag/band-pass/asymmetric stops/pivot grids): inertia (Blau Inertia — RVI от LSMA-конца, p/r/s, −100..100), vhf (Vertical Horizontal Filter 1991 — (размах close)/(Σ|Δclose|), трендовость одним числом), pfe (Polarized Fractal Efficiency Ханнулы — знаковая эффективность пути, EMA5), rwi (Random Walk Index Поулоса — pack {hi,lo}: (h−min)/(avgRange·√p), >1 = ход против случайного блуждания), td_seq (DeMark TD Sequential SETUP-счётчик — pack {up,down}, 9 = истощение), tdrp (Demark Range Projection — pack {hi,lo}, прогноз H/L СЛЕДУЮЩЕГО бара из OHLC ПРЕДЫДУЩЕГО, без lookahead), pno (Prime Number Oscillator — расстояние от high до ближайшего простого сверху минус от low до простого снизу, решето ≤20M, дальше честный NaN), cam (Camarilla Equation 1989 — pack {h4,h3,l3,l4} от предыдущего бара), hilo (Gann High-Low Activator — стоп-и-реверс линия: SMA(high) сверху / SMA(low) снизу), safezone (Elder SafeZone — pack {long,short}: стопы от СРЕДНЕГО проникновения за прошлый low/high с коэф. k, храповик), ckstop (Chande Kroll 1994 — pack {hi,lo}: WMA(highest−m·ATR)/WMA(lowest+m·ATR), p/m/q), asi (Wilder Accumulative Swing Index — накопленное свинг-давление с открытиями, T-константа параметром), r2 (Chande R-Squared — качество OLS-тренда 0..1), gapo (Gopalakrishnan Range Index — SMA(ln(h−l)), лог-диапазон), tii (Trend Intensity Index — ДВУХОКОННАЯ конструкция ma=60/dev=30: доля положительных отклонений close от SMA(60) за 30 баров; наивная однооконная версия ВЫРОЖДАЛАСЬ В КОНСТАНТУ 50 — Σотклонений от собственного среднего всегда 0 — найдено тестом на реальном ETH), vidya (Chande VIDYA — EMA с α·|CMO|), laguerre (фильтр Лагерра Элерса — 4-членный полиномиальный каскад с γ), roof (Roofing filter Элерса — band-pass: 2-полюсный high-pass (l2) → SuperSmoother (l1) = детрендированная циклическая волна), ifish (Inverse Fisher на RSI — 0.1(RSI−50) → WMA(9) → обратное преобразование Фишера, −1..1), ac (Accelerator Oscillator Билла Вильямса — AO − SMA(AO,5), «момент момента»). ВСЯ ПОВЕРХНОСТЬ: геттеры движка (U28-конвенции: Float64Array, NaN-warmup, кэш рунера + XS-кэш кандидатов), resolveSeriesValue, вектор-зеркала _buildSeriesVec, скалярный evaluateCallDispatch, _packPropFast для 6 pack-семейств (rwi/td_seq/tdrp/cam/safezone/ckstop), PACK_CALLS, KNOWN_FUNCTION_NAMES (+20), кирпичи-панели в DSL_SPECS (7 оверлеев + 13 панелей), _PICKER_SHORT, tmap (темп-лейаут из стратегии ставит правильные кирпичи), 17 signal- и 15 filter-шаблонов Invent (gen_*). ② РЕГРЕСС v452: reg_v452.js 64/64 — КАЖДЫЙ геттер против НЕЗАВИСИМОЙ эталонной реализации (свежий код в тесте) на синтетике с вырожденными барами: максимум относительной ошибки 2e-12 (vii — дрейф бегущей суммы SMA; остальное 0/1e-15); tdrp/cam — точность на копейку + проверка «не зависит от будущего среза»; td_seq — точные счётчики; pno — против решета на пробных делениях; валидатор не ругается на 20 имён; каждая семья ТОРГУЕТ на реальном ETH 12h (1017-3981 баров, сигналы+PnL конечные); rwi(14).hi через member access == pack бит-в-бит. Найдены и убиты тестом: off-by-one в скользящей сумме vhf (стирание Δ(i−p) при i=p читало data[−1] → TypeError) и вырождение tii. РЕГРЕСС v451↔v452 41/41 (reg_v451_vs_452.js): три «нет-сигнала» стратегии (MASS 12h/1d, KVO 1d, MACD 1d/12h) — сигналы/сделки/PnL/DD бит-в-бит, risks (pct/flipPx/rank/drift) и proximity точные поля не тронуты, v451-семейства торгуют. node --check всех 15 блоков. ③ РАН ИЗ АКТИВНОГО ТЕПЕРЬ МЕНЯЕТ ТФ («таймфрейм не меняет на тот что там был»): кнопка 📐▶ передавала r.sym/r.tf ТОЛЬКО при scopeSym/scopeTf=true — ватчер «только тикер» (scopeTf=false) давал wantTf='' и ТФ не переключался вовсе. Теперь ран всегда идёт на СОБСТВЕННЫЕ оси записи (r.sym/r.tf — те, что видны в группе/подгруппе карточки): флаги скоупа говорят, ГДЕ ЖИВЁТ ватчер, а не куда его ранить; плюс нормализация ТФ как в диалоге ('1M' остаётся, остальное lower-case) — старые записи с '12H' тоже переключают. ④ ТОАСТЫ ЗАГРУЗКИ СТРАТЕГИИ УДАЛЕНЫ: «running on the chart · SYM tf (switched)» → console.info; «chart switch unavailable — ran on the current chart» и «the chart did not switch … in 15s» → console.warn (честный фолбэк-путь в редактор остался, без плашки); «loaded into the Editor» (✎ карточки) и «Strategy loaded into the editor» (→ Editor на доске) — без тостов, редактор сам и есть ответ; авто-публикация темп-лейаута после рана осталась, её тост «temp layout … (from run)» → console.info. ЗЕЛЁНАЯ ПЛАШКА ЗАГРУЗКИ ДВИЖКА «⏳ backtesting N bars on a worker thread…» (ind-dsl-errbox.ok) удалена — зона вывода не перетирается, результат приходит сам; зелёная пилюля «✓ done» инвента НЕ тронута (её юзер просил оставить в v393). Чип марок, бэйдж Active, «watching: …» (предупреждение об asleep при добавлении ватчера) — на месте.
 <!-- V451 — ФЛИП/БЛИЗОСТЬ СТАНОВЯТСЯ ВЕРОЯТНОСТЯМИ + ПОРЯДОК БОРДА ИНВЕНТА = FINALSCORE + 10 НОВЫХ ИНДИКАТОРОВ + 3 НОВЫЕ КРИВЫЕ. Запрос юзера: «Флипы и близость сигнала все еще неправильны. Теперь 79% пишет флип. Ну смешно. И это на дневке бтс. Еще походу в инвенте сломались очки. Раньше список хоть плюс минус был по пнл топ, немного иначе, но все же напоминал, а щас вообще рандом какой-то. На втором месте вообще -100% с ликвидацией. Еще добавь 10 новых индикаторов в приложение (и дсл с инвентом). Но чтобы были не похожи на текущие. И еще 3 новых кривых. Тоже желательно другие (но не рваные)». ① ЧИП ФЛИПА = ВЕРОЯТНОСТЬ: «flip 79%» читался как вероятность, а был ХОДОМ ЦЕНЫ (дистанция до точной флип-цены) — путаница дистанции и вероятности устранена: чип теперь показывает P(входной кросс умирает за ≤5 закрытых баров) — DRIFT-ПОДПРАВЛЕННЫЙ БУТСТРАП на собственных изменениях пары: остаточная база = 40 реальных по-барных изменений diff пары (точно, на данных движка), каждый путь = drift3 (среднее последних 3 изменений — текущий импульс пары) + центрированный остаток на бар, 600 сидированных путей (mulberry32 от сигнал-времени + бар-времени + стороны — детерминировано: те же данные → то же число). Свежий кросс с импульсом → большинство путей выживает → низкий %; пара, сходящаяся к нулю → высокий %. Точная флип-цена + перцентиль фитилей НЕ пропали — уехали в тултип и остались на лейблах меток (там они и были запрошены юзером). Уровень (high/mid/low) теперь от вероятности (≥65/≥35). Аналогично близость: «sig NN%·5b» = P(вход стреляет за ≤5 баров), «sig now» если кросс уже по нужную сторону нуля. ② ПОРЯДОК ФИНАЛЬНОГО БОРДА ИНВЕНТА (воркер-пул): _labFinalize сливал шардовые доски сортировкой по SEARCH-fitness (min(train,test) окно поиска), при этом пилюли показывали FULL-период PnL → список выглядел случайным относительно своих чисел, а стратегия, ликвидировавшаяся на полной истории, могла сидеть на #2 (поисковый фитнес у неё высокий). Каждый шард УЖЕ финализируется честно (selectFinalBoard + полный рескор + finalScore идут внутри lab.run() воркера) — слияние теперь сортирует по finalScore (full-период PnL − DD-штраф; фолбэк rank/fitness), семейственный кап [2,3,4,5] + бюджет 16 строк против 8-шардового флуда близнецов, seed-строка остаётся внизу. Число в шапке строки = finalScore (тултип объясняет), лайв-борд во время рана остаётся поисковым порядком. ③ 10 НОВЫХ ИНДИКАТОРОВ (DSL + кирпичи-панели + пикер + generic-адаптеры Invent, все из семейств, которых не было): CMO (Chande Momentum — симметричный момент −100..100 без сглаживания внутри окна), Qstick (SMA тел свечей), SMI (Blau Stochastic Momentum — двойное сглаживание позиции close к середине окна, −100..100), KST (Know Sure Thing — 10·SMA(ROC10)+15·SMA(ROC15)+20·SMA(ROC20)+30·SMA(ROC30,15)), PVO (PPO от ОБЪЁМА: line/signal/hist — % темпа объёма), Ulcer Index (RMS просадки от максимального close окна — риск «глубина×длительность»), ConnorsRSI (композит: RSI(close,3) + RSI(streak,2) + PercentRank(ROC(1),100)), Elder Ray (bull/bear power против EMA: high−ema / low−ema), Ehlers COG (центр гравитации окна с EMA-сглаживанием), Chande Forecast Osc (close против МНК-конца окна, % цены). ④ 3 НОВЫЕ КРИВЫЕ (оверлеи, гладкие, из другого класса, чем sma/ema/hma/alma/jma/edsma/kama): McGinley Dynamic (адаптив с (c/md)^4 — прилипает к цене без пилы), Ehlers Super Smoother (2-полюсный фильтр Элерса — самый плоский отклик в классе), Sine-Weighted MA (веса sin(π(k+1)/(n+1)) — колокол без рваных краёв). Все три — и кирпичи (Overlay), и DSL (mcgd/ssf/sinwma), и generic-адаптеры Invent; вектор-путь диспетчера, _rsvPure и evaluateCallDispatch синхронизированы (те же геттеры, те же NaN-фолбэки); tmap знает все 13 имён (временный лэйаут из стратегии ставит правильные кирпичи); PACK_CALLS пополнили pvo/elderray (возврат pack-объекта). РЕГРЕСС: node-тесты (паритет 13 новых геттеров против независимых эталонных реализаций на синтетике; вероятность флипа: свежий кросс с импульсом → ниже, чем у сходящейся пары; детерминизм сидов; KNOWN_FUNCTION_NAMES — валидатор не ругается на новые имена; борт-порядок слияния шардов по finalScore), vm.Script всех блоков, браузерный смоук.
@@ -94382,6 +94383,17 @@ class ChartFactory {
             mcgd: 'McGinley Dynamic — adaptive, no whipsaw',
             ssf: 'Ehlers Super Smoother — flattest filter',
             sinwma: 'Sine Weighted MA — smooth bell weights',
+            // V454 — academic overlays
+            mama: 'Ehlers MESA Adaptive — Hilbert homodyne alpha (Rocket Science for Traders, 1998)',
+            itr: 'Ehlers Instantaneous Trendline — alpha = 2/(dominant cycle+1)',
+            btr: 'Ehlers 2-pole Butterworth — maximally flat low-pass (1930/2013)',
+            bde: 'Brown linear smoothing — double exponential, one alpha (1963)',
+            hpt: 'Hodrick-Prescott trend — exact penalized least squares (1980/1997)',
+            tsn: 'Theil-Sen — median of pairwise slopes (1950/1968)',
+            sgv: 'Savitzky-Golay quadratic least squares (1964)',
+            sp15: 'Spencer 15-point graduation — actuarial classic (1904)',
+            lvs: 'LOESS — Cleveland robust local regression (1979)',
+            nw: 'Nadaraya-Watson Gaussian kernel regression (1964)',
             // V452 — unusual / semi-forgotten families
             inertia: 'Blau Inertia — RVI of the LSMA endpoint',
             vhf: 'Vertical Horizontal Filter — trendiness ratio',
@@ -114570,6 +114582,170 @@ CE.registerModule('chart-engine-app', ['ce-engine', 'chart-engine-adapters', 'ce
             },
         },
 
+        // ─── Overlay · Ehlers MESA Adaptive (V454) ─────────────────────
+        {
+            type: 'mama', label: 'MESA Adaptive (MAMA)', shortLabel: 'MAMA',
+            description: 'Ehlers MESA Adaptive MA + FAMA (Lab: mama(0.5, 0.05)) — Hilbert homodyne cycle measure drives the smoothing alpha. Rocket Science for Traders, 1998, pp. 182-183.',
+            category: 'trend', panelMode: 'overlay', color: '#ff9800',
+            tags: ['ehlers', 'mesa', 'mama', 'fama', 'adaptive', 'hilbert'],
+            params: [P('fast', 'Fast limit', 0.5, 0.05, 1, 0.05, 'Calculation'),
+                     P('slow', 'Slow limit', 0.05, 0.01, 0.5, 0.01, 'Calculation')],
+            inputs: [new _BI({ name: 'source', label: 'Source', default: 'close' })],
+            outputs: [new _BO({ name: 'mama', label: 'MAMA', type: 'line', color: '#ff9800' }),
+                      new _BO({ name: 'fama', label: 'FAMA', type: 'line', color: '#bf6a00' })],
+            compute(params, inputs, count, ohlc) {
+                const pk = DSLB.getter(ohlc, count, 'getMamaSeries',
+                    [_clampF(params.fast, 0.01, 1), _clampF(params.slow, 0.001, 1)]);
+                if (!pk) return null;
+                return { mama: DSLB.mapArr(pk.mama, count), fama: DSLB.mapArr(pk.fama, count) };
+            },
+        },
+
+        // ─── Overlay · Ehlers Instantaneous Trendline (V454) ───────────
+        {
+            type: 'itr', label: 'Instantaneous Trendline', shortLabel: 'IT',
+            description: 'Ehlers Instantaneous Trendline + trigger (Lab: itr()) — alpha = 2/(dominant cycle+1) from the same homodyne period measure. Rocket Science for Traders, 2001.',
+            category: 'trend', panelMode: 'overlay', color: '#8bc34a',
+            tags: ['ehlers', 'instantaneous', 'trendline', 'hilbert'],
+            params: [],
+            inputs: [new _BI({ name: 'source', label: 'Source', default: 'close' })],
+            outputs: [new _BO({ name: 'line', label: 'IT', type: 'line', color: '#8bc34a' }),
+                      new _BO({ name: 'trigger', label: 'Trigger', type: 'line', color: '#558b2f' })],
+            compute(params, inputs, count, ohlc) {
+                const pk = DSLB.getter(ohlc, count, 'getItrSeries', []);
+                if (!pk) return null;
+                return { line: DSLB.mapArr(pk.line, count), trigger: DSLB.mapArr(pk.trigger, count) };
+            },
+        },
+
+        // ─── Overlay · Butterworth 2-pole (V454) ───────────────────────
+        {
+            type: 'btr', label: 'Butterworth 2-Pole', shortLabel: 'BTR',
+            description: 'Ehlers 2-pole Butterworth low-pass (Lab: btr(10)) — maximally flat passband; applied to raw closes. Butterworth 1930; Ehlers, Cycle Analytics for Traders, 2013.',
+            category: 'trend', panelMode: 'overlay', color: '#7e57c2',
+            tags: ['ehlers', 'butterworth', 'dsp', 'filter', 'smooth'],
+            params: [P('length', 'Length', 10, 2, 300, 1, 'Calculation')],
+            inputs: [new _BI({ name: 'source', label: 'Source', default: 'close' })],
+            outputs: [new _BO({ name: 'line', label: 'BTR', type: 'line', color: '#7e57c2' })],
+            compute(params, inputs, count, ohlc) {
+                const a = DSLB.getter(ohlc, count, 'getBtrSeries', [_clampI(params.length, 2, 300)]);
+                if (!a) return null;
+                return { line: DSLB.mapArr(a, count) };
+            },
+        },
+
+        // ─── Overlay · Brown Linear Smoothing (V454) ───────────────────
+        {
+            type: 'bde', label: 'Brown Linear Smoothing', shortLabel: 'BDE',
+            description: 'Brown linear (double) exponential smoothing (Lab: bde(10)) — 2S\u2032−S\u2033 level, one alpha. Brown, Smoothing, Forecasting and Prediction, 1963.',
+            category: 'trend', panelMode: 'overlay', color: '#26a69a',
+            tags: ['brown', 'double exponential', 'forecast', 'smooth'],
+            params: [P('length', 'Length', 10, 2, 300, 1, 'Calculation')],
+            inputs: [new _BI({ name: 'source', label: 'Source', default: 'close' })],
+            outputs: [new _BO({ name: 'line', label: 'BDE', type: 'line', color: '#26a69a' })],
+            compute(params, inputs, count, ohlc) {
+                const a = DSLB.getter(ohlc, count, 'getBdeSeries', [_clampI(params.length, 2, 300)]);
+                if (!a) return null;
+                return { line: DSLB.mapArr(a, count) };
+            },
+        },
+
+        // ─── Overlay · Hodrick-Prescott Trend (V454) ───────────────────
+        {
+            type: 'hpt', label: 'Hodrick-Prescott Trend', shortLabel: 'HP',
+            description: 'Hodrick-Prescott trend (Lab: hpt(129600)) — exact penalized least squares (I+\u03bbK\\u1d40K)\\u03c4=y, causal per-bar solve. Hodrick & Prescott 1980/1997; \u03bb=129,600 is the daily-data standard.',
+            category: 'trend', panelMode: 'overlay', color: '#ec407a',
+            tags: ['hp filter', 'macro', 'trend', 'penalized', 'smooth'],
+            params: [P('lambda', 'Lambda', 129600, 100, 12960000, 100, 'Calculation')],
+            inputs: [new _BI({ name: 'source', label: 'Source', default: 'close' })],
+            outputs: [new _BO({ name: 'line', label: 'HP trend', type: 'line', color: '#ec407a' })],
+            compute(params, inputs, count, ohlc) {
+                const a = DSLB.getter(ohlc, count, 'getHptSeries', [_clampF(params.lambda, 1, 1e9)]);
+                if (!a) return null;
+                return { line: DSLB.mapArr(a, count) };
+            },
+        },
+
+        // ─── Overlay · Theil-Sen Median Slope (V454) ───────────────────
+        {
+            type: 'tsn', label: 'Theil-Sen Trend', shortLabel: 'TSN',
+            description: 'Theil-Sen median-slope regression line (Lab: tsn(50)) — median of all pairwise slopes, median intercept. Theil 1950; Sen 1968 (JASA). Robust to 29% outliers.',
+            category: 'trend', panelMode: 'overlay', color: '#ffa726',
+            tags: ['theil sen', 'robust', 'regression', 'median slope'],
+            params: [P('length', 'Length', 50, 8, 100, 1, 'Calculation')],
+            inputs: [new _BI({ name: 'source', label: 'Source', default: 'close' })],
+            outputs: [new _BO({ name: 'line', label: 'Theil-Sen', type: 'line', color: '#ffa726' })],
+            compute(params, inputs, count, ohlc) {
+                const a = DSLB.getter(ohlc, count, 'getTsnSeries', [_clampI(params.length, 8, 100)]);
+                if (!a) return null;
+                return { line: DSLB.mapArr(a, count) };
+            },
+        },
+
+        // ─── Overlay · Savitzky-Golay Smoother (V454) ──────────────────
+        {
+            type: 'sgv', label: 'Savitzky-Golay Smooth', shortLabel: 'SG',
+            description: 'Savitzky-Golay quadratic least-squares smoother, causal right-edge (Lab: sgv(11)). Savitzky & Golay 1964, Analytical Chemistry 36:1627.',
+            category: 'trend', panelMode: 'overlay', color: '#42a5f5',
+            tags: ['savitzky golay', 'polynomial', 'least squares', 'smooth'],
+            params: [P('length', 'Length', 11, 3, 199, 1, 'Calculation')],
+            inputs: [new _BI({ name: 'source', label: 'Source', default: 'close' })],
+            outputs: [new _BO({ name: 'line', label: 'SG', type: 'line', color: '#42a5f5' })],
+            compute(params, inputs, count, ohlc) {
+                const a = DSLB.getter(ohlc, count, 'getSgvSeries', [_clampI(params.length, 3, 199)]);
+                if (!a) return null;
+                return { line: DSLB.mapArr(a, count) };
+            },
+        },
+
+        // ─── Overlay · Spencer 15-Point Graduation (V454) ──────────────
+        {
+            type: 'sp15', label: 'Spencer 15-Point', shortLabel: 'SP15',
+            description: 'Spencer 15-point graduation formula (actuarial, 1904) — exact weights \u22123..74..\u22123 over 320, passes cubics undistorted. CENTERED: the line ends 7 bars before the edge by definition.',
+            category: 'trend', panelMode: 'overlay', color: '#d4e157',
+            tags: ['spencer', 'graduation', 'actuarial', 'smooth'],
+            params: [],
+            inputs: [new _BI({ name: 'source', label: 'Source', default: 'close' })],
+            outputs: [new _BO({ name: 'line', label: 'SP15', type: 'line', color: '#d4e157' })],
+            compute(params, inputs, count, ohlc) {
+                const a = DSLB.getter(ohlc, count, 'getSp15Series', []);
+                if (!a) return null;
+                return { line: DSLB.mapArr(a, count) };
+            },
+        },
+
+        // ─── Overlay · LOESS Robust Regression (V454) ──────────────────
+        {
+            type: 'lvs', label: 'LOESS Robust', shortLabel: 'LOESS',
+            description: 'LOESS — robust locally-weighted regression, degree 1, tricube weights + 2 bisquare passes, causal (Lab: lvs(51)). Cleveland 1979, JASA 74:829.',
+            category: 'trend', panelMode: 'overlay', color: '#ff7043',
+            tags: ['loess', 'lowess', 'cleveland', 'robust', 'regression'],
+            params: [P('length', 'Length', 51, 8, 200, 1, 'Calculation')],
+            inputs: [new _BI({ name: 'source', label: 'Source', default: 'close' })],
+            outputs: [new _BO({ name: 'line', label: 'LOESS', type: 'line', color: '#ff7043' })],
+            compute(params, inputs, count, ohlc) {
+                const a = DSLB.getter(ohlc, count, 'getLvsSeries', [_clampI(params.length, 8, 200)]);
+                if (!a) return null;
+                return { line: DSLB.mapArr(a, count) };
+            },
+        },
+
+        // ─── Overlay · Nadaraya-Watson Kernel (V454) ───────────────────
+        {
+            type: 'nw', label: 'Nadaraya-Watson Kernel', shortLabel: 'NW',
+            description: 'Nadaraya-Watson Gaussian kernel regression, causal (Lab: nw(10)). Nadaraya 1964; Watson 1964. The 40\u00b7h window is exact — the kernel is identically 0 beyond it in IEEE754.',
+            category: 'trend', panelMode: 'overlay', color: '#26c6da',
+            tags: ['nadaraya watson', 'kernel regression', 'gaussian', 'smooth'],
+            params: [P('bandwidth', 'Bandwidth (bars)', 10, 2, 300, 1, 'Calculation')],
+            inputs: [new _BI({ name: 'source', label: 'Source', default: 'close' })],
+            outputs: [new _BO({ name: 'line', label: 'NW', type: 'line', color: '#26c6da' })],
+            compute(params, inputs, count, ohlc) {
+                const a = DSLB.getter(ohlc, count, 'getNwSeries', [_clampF(params.bandwidth, 2, 300)]);
+                if (!a) return null;
+                return { line: DSLB.mapArr(a, count) };
+            },
+        },
+
         // ─── Panel · Chande Momentum (V451) ─────────────────────────────
         {
             type: 'cmo', label: 'Chande Momentum', shortLabel: 'CMO',
@@ -132711,6 +132887,12 @@ const KNOWN_FUNCTION_NAMES = new Set([
   'safezone','ckstop','asi','r2','gapo','tii','vidya','laguerre',
   'yz','psr','vr','pe','mk',
   'roof','ifish','ac',
+  // V454 — ten ACADEMIC overlay filters (published, exact formulas, lines
+  // on the price chart like ema): Ehlers MESA adaptive pair + Instantaneous
+  // Trendline, 2-pole Butterworth, Brown linear smoothing, Hodrick-Prescott
+  // trend, Theil-Sen median slope, Savitzky-Golay quadratic, Spencer
+  // 15-point graduation, LOESS (Cleveland), Nadaraya-Watson kernel.
+  'mama','itr','btr','bde','hpt','tsn','sgv','sp15','lvs','nw',
 ]);
 
 const KNOWN_MODIFIER_NAMES = new Set([
@@ -135414,16 +135596,18 @@ class StrategyRunner {
 
     const n = this.data.length;
     const raw = new Float64Array(n).fill(NaN);
-    this._u28Series[key] = raw;
-    if (n === 0) return raw;
+    if (n === 0) { this._u28Series[key] = raw; return raw; }
 
     for (let i = 0; i < n; i++) {
       const c = this.data[i];
       const dist = c.high - c.low;
       raw[i] = dist > 0 ? (c.close - c.open) / dist : 0;
     }
-    if (smoothP >= 1) return this.smaOverSeries(raw, smoothP);
-    return raw;
+    // V454 — cache the FINAL series (see getEomSeries; the raw-cache shape
+    // served unscaled bop to every per-bar call after the first).
+    const fin = smoothP >= 1 ? this.smaOverSeries(raw, smoothP) : raw;
+    this._u28Series[key] = fin;
+    return fin;
   }
 
   // Ease of Movement — how little volume moves the price: the midpoint
@@ -135434,8 +135618,7 @@ class StrategyRunner {
 
     const n = this.data.length;
     const raw = new Float64Array(n).fill(NaN);
-    this._u28Series[key] = raw;
-    if (n === 0) return raw;
+    if (n === 0) { this._u28Series[key] = raw; return raw; }
 
     for (let i = 1; i < n; i++) {
       const c = this.data[i];
@@ -135450,8 +135633,19 @@ class StrategyRunner {
         raw[i] = 0;
       }
     }
-    if (period >= 1) return this.smaOverSeries(raw, period);
-    return raw;
+    // V454 — CACHE THE FINAL SERIES. The old code cached the RAW array and
+    // returned a fresh SMA copy: the first call got the smoothed series,
+    // every later call got the RAW one. The classic per-bar dispatch calls
+    // this getter on EVERY bar, so eom(p) evaluated as raw eom from bar 2
+    // on — ~7x more zero-crosses than eom(31) honestly has (1453 vs 196 on
+    // BTCUSDT 1d). That was exactly the «Invent shows +10304% (172 trades),
+    // the chart run drops to zero (1278 trades)» bug: the Lab's NS path
+    // materialized the series once (smoothed, correct) while the editor and
+    // the per-bar path re-called the getter per bar (raw). getBopSeries and
+    // getForceIndexSeries had the same cache-raw shape — fixed together.
+    const fin = period >= 1 ? this.smaOverSeries(raw, period) : raw;
+    this._u28Series[key] = fin;
+    return fin;
   }
 
   // Klinger Volume Oscillator — long-term volume flow vs the trend
@@ -135496,16 +135690,19 @@ class StrategyRunner {
 
     const n = this.data.length;
     const raw = new Float64Array(n).fill(NaN);
-    this._u28Series[key] = raw;
-    if (n === 0) return raw;
+    if (n === 0) { this._u28Series[key] = raw; return raw; }
 
     for (let i = 1; i < n; i++) {
       const c = this.data[i];
       const p = this.data[i - 1];
       raw[i] = (c.close - p.close) * (c.volume || 0);
     }
-    if (period >= 1) return this.emaOverSeries(raw, period);
-    return raw;
+    // V454 — cache the FINAL series (see getEomSeries; force index is
+    // EMA-smoothed, so the raw cache served unsmoothed force to every
+    // per-bar call after the first — the user's «force index тоже сломался»).
+    const fin = period >= 1 ? this.emaOverSeries(raw, period) : raw;
+    this._u28Series[key] = fin;
+    return fin;
   }
 
   // Ichimoku Cloud — tenkan/kijun computed at the CURRENT bar; the
@@ -136120,6 +136317,477 @@ class StrategyRunner {
       series[i] = acc / wsum;
     }
     this._xsPut('sinwma', key, series);
+    return series;
+  }
+
+  // ═══════════════════════════════════════════════════════════════════
+  // V454 — TEN ACADEMIC OVERLAY FILTERS (published, exact formulas,
+  // price-scale lines like ema). Every getter caches the FINAL series
+  // (the v454 cache-raw lesson) and is shared by the chart bricks, the
+  // DSL and the per-bar dispatch — one formula, no drift.
+  // ═══════════════════════════════════════════════════════════════════
+
+  // Shared Ehlers homodyne discriminator state (Rocket Science for
+  // Traders, 1998, pp. 182-183 — the 4-term in-phase/quadrature filter
+  // chain that measures the dominant cycle bar by bar). Replicated from
+  // the published EasyLanguage (verified against the ti_mama_ref C
+  // port): smooth = (4p+3p₁+2p₂+p₃)/10; detrender/Q1 = the .0962/.5769
+  // kernel × (0.075·period + 0.54); jI/jQ the same kernel; I2/Q2, Re/Im
+  // = 0.2/0.8 EMA-smoothed; period = 360/atan(Im/Re) clamped [6,50] and
+  // to [0.67..1.5]×prev; period = 0.2/0.8 smoothed; smoothPeriod =
+  // 0.33/0.67. Zero state before bar 6 — exactly like the reference.
+  // { smoothPeriod, phase } — phase is atan(Q1/I1) (0 where I1 = 0).
+  _getEhlersHomo() {
+    const key = 'ehlers_homo';
+    if (this._u28Series[key]) return this._u28Series[key];
+    { const _xc = this._xsTake('eh_homo', key); if (_xc) { this._u28Series[key] = _xc; return _xc; } }
+
+    const n = this.data.length;
+    const smoothPeriod = new Float64Array(n).fill(NaN);
+    const phase = new Float64Array(n).fill(NaN);
+    const pack = { smoothPeriod, phase };
+    this._u28Series[key] = pack;
+    if (n < 7) return pack;
+
+    const sm = new Float64Array(7), dt = new Float64Array(7),
+          i1r = new Float64Array(7), q1r = new Float64Array(7);
+    let I2prev = 0, Q2prev = 0, Reprev = 0, Imprev = 0;
+    let periodPrev = 0, spPrev = 0, phasePrev = 0;
+    let idx = 0;
+    for (let i = 6; i < n; i++) {
+      const price = this.data[i].close;
+      const sNew = (4 * price + 3 * this.data[i - 1].close +
+                    2 * this.data[i - 2].close + this.data[i - 3].close) / 10;
+      const adj = 0.075 * periodPrev + 0.54;
+      const dNew = (0.0962 * sNew + 0.5769 * sm[(idx - 2 + 7) % 7] -
+                    0.5769 * sm[(idx - 4 + 7) % 7] - 0.0962 * sm[(idx - 6 + 7) % 7]) * adj;
+      const qNew = (0.0962 * dNew + 0.5769 * dt[(idx - 2 + 7) % 7] -
+                    0.5769 * dt[(idx - 4 + 7) % 7] - 0.0962 * dt[(idx - 6 + 7) % 7]) * adj;
+      const iNew = dt[(idx - 3 + 7) % 7];
+      const jI = (0.0962 * iNew + 0.5769 * i1r[(idx - 2 + 7) % 7] -
+                  0.5769 * i1r[(idx - 4 + 7) % 7] - 0.0962 * i1r[(idx - 6 + 7) % 7]) * adj;
+      const jQ = (0.0962 * qNew + 0.5769 * q1r[(idx - 2 + 7) % 7] -
+                  0.5769 * q1r[(idx - 4 + 7) % 7] - 0.0962 * q1r[(idx - 6 + 7) % 7]) * adj;
+      const I2 = 0.2 * (iNew - jQ) + 0.8 * I2prev;
+      const Q2 = 0.2 * (qNew + jI) + 0.8 * Q2prev;
+      const Re = 0.2 * (I2 * I2prev + Q2 * Q2prev) + 0.8 * Reprev;
+      const Im = 0.2 * (I2 * Q2prev - Q2 * I2prev) + 0.8 * Imprev;
+      let per = periodPrev;
+      if (Im !== 0 && Re !== 0) per = 360 / Math.atan(Im / Re);
+      if (per > 1.5 * periodPrev) per = 1.5 * periodPrev;
+      if (per < 0.67 * periodPrev) per = 0.67 * periodPrev;
+      if (per < 6) per = 6;
+      if (per > 50) per = 50;
+      per = 0.2 * per + 0.8 * periodPrev;
+      const sp = 0.33 * per + 0.67 * spPrev;
+      const ph = (iNew !== 0) ? Math.atan(qNew / iNew) : 0;
+      sm[idx] = sNew; dt[idx] = dNew; i1r[idx] = iNew; q1r[idx] = qNew;
+      idx = (idx + 1) % 7;
+      smoothPeriod[i] = sp; phase[i] = ph;
+      I2prev = I2; Q2prev = Q2; Reprev = Re; Imprev = Im;
+      periodPrev = per; spPrev = sp; phasePrev = ph;
+    }
+    this._xsPut('eh_homo', key, pack);
+    return pack;
+  }
+
+  // MESA Adaptive Moving Average + FAMA — Ehlers, Rocket Science for
+  // Traders (1998), pp. 182-183. deltaphase = max(1, phase[t−1] − phase);
+  // alpha = clamp(fastLimit / deltaphase, slowLimit..); mama = α·price +
+  // (1−α)·mama[t−1]; fama = 0.5α·mama + (1−0.5α)·fama[t−1]. Defaults
+  // fast 0.5 / slow 0.05. Warmup: seeded with the price at bar 6 (the
+  // ema/ssf convention — no cold-start jump on the chart).
+  getMamaSeries(fastLimit, slowLimit) {
+    const fl = Number.isFinite(fastLimit) ? Math.min(1, Math.max(0.01, fastLimit)) : 0.5;
+    const sl = Number.isFinite(slowLimit) ? Math.min(fl, Math.max(0.001, slowLimit)) : 0.05;
+    const key = `mama_${fl}_${sl}`;
+    if (this._u28Series[key]) return this._u28Series[key];
+    { const _xc = this._xsTake('mama', key); if (_xc) { this._u28Series[key] = _xc; return _xc; } }
+
+    const n = this.data.length;
+    const mama = new Float64Array(n).fill(NaN);
+    const fama = new Float64Array(n).fill(NaN);
+    const pack = { mama, fama };
+    this._u28Series[key] = pack;
+    if (n < 7) return pack;
+
+    const H = this._getEhlersHomo();
+    let mPrev = NaN, fPrev = NaN, phPrev = NaN;
+    for (let i = 6; i < n; i++) {
+      const price = this.data[i].close;
+      const ph = H.phase[i];
+      if (phPrev !== phPrev) {   // first computed bar — seed with price
+        mama[i] = price; fama[i] = price;
+        mPrev = price; fPrev = price; phPrev = ph;
+        continue;
+      }
+      const deltaphase = Math.max(1, phPrev - ph);
+      const alpha = Math.max(sl, fl / deltaphase);
+      const m = alpha * price + (1 - alpha) * mPrev;
+      const f = 0.5 * alpha * m + (1 - 0.5 * alpha) * fPrev;
+      mama[i] = m; fama[i] = f;
+      mPrev = m; fPrev = f; phPrev = ph;
+    }
+    this._xsPut('mama', key, pack);
+    return pack;
+  }
+
+  // Ehlers Instantaneous Trendline — Rocket Science for Traders (2001).
+  // The dominant cycle is measured with the SAME homodyne machinery as
+  // MAMA; the trendline is an EMA whose alpha follows the measured
+  // period via Ehlers' SMA-lag conversion alpha = 2/(period + 1); the
+  // trigger line is the two-bar lead 2·IT − IT[2]. { line, trigger }
+  getItrSeries() {
+    const key = 'itr';
+    if (this._u28Series[key]) return this._u28Series[key];
+    { const _xc = this._xsTake('itr', key); if (_xc) { this._u28Series[key] = _xc; return _xc; } }
+
+    const n = this.data.length;
+    const line = new Float64Array(n).fill(NaN);
+    const trigger = new Float64Array(n).fill(NaN);
+    const pack = { line, trigger };
+    this._u28Series[key] = pack;
+    if (n < 7) return pack;
+
+    const H = this._getEhlersHomo();
+    let prev = NaN;
+    for (let i = 6; i < n; i++) {
+      const price = this.data[i].close;
+      if (prev !== prev) { line[i] = price; prev = price; continue; }
+      const alpha = 2 / (H.smoothPeriod[i] + 1);
+      const it = alpha * price + (1 - alpha) * prev;
+      line[i] = it;
+      prev = it;
+    }
+    for (let i = 8; i < n; i++) trigger[i] = 2 * line[i] - line[i - 2];
+    this._xsPut('itr', key, pack);
+    return pack;
+  }
+
+  // Two-pole Butterworth low-pass — S. Butterworth (1930); the trading
+  // form is Ehlers' (Cycle Analytics for Traders, 2013). a = e^(−1.414π/n),
+  // b = 2a·cos(1.414π/n), c1 = (1−b+a²)/4, c3 = −a²;
+  // filt = c1·(c + 2c₁ + c₂) + b·filt[t−1] + c3·filt[t−2]. Applied to raw
+  // closes (unlike the Super Smoother's (c+c₁)/2 kernel).
+  getBtrSeries(period) {
+    const p = Math.min(500, Math.max(2, Math.round(Number(period) || 10)));
+    const key = `btr_${p}`;
+    if (this._u28Series[key]) return this._u28Series[key];
+    { const _xc = this._xsTake('btr', key); if (_xc) { this._u28Series[key] = _xc; return _xc; } }
+
+    const n = this.data.length;
+    const series = new Float64Array(n).fill(NaN);
+    this._u28Series[key] = series;
+    if (n === 0) return series;
+
+    const x = (1.414 * Math.PI) / p;
+    const a = Math.exp(-x);
+    const b = 2 * a * Math.cos(x);
+    const c1 = (1 - b + a * a) / 4, c3 = -a * a;
+    series[0] = this.data[0].close;
+    if (n > 1) series[1] = this.data[1].close;
+    for (let i = 2; i < n; i++) {
+      series[i] = c1 * (this.data[i].close + 2 * this.data[i - 1].close +
+                        this.data[i - 2].close) + b * series[i - 1] + c3 * series[i - 2];
+    }
+    this._xsPut('btr', key, series);
+    return series;
+  }
+
+  // Brown's Linear (Double) Exponential Smoothing — R. G. Brown, "Smoothing,
+  // Forecasting and Prediction of the Time Series" (1963). One constant
+  // α = 2/(n+1): S' = α·c + (1−α)·S'[t−1]; S'' = α·S' + (1−α)·S''[t−1];
+  // the plotted level is â = 2S' − S'' (the lag-free linear trend level).
+  getBdeSeries(period) {
+    const p = Math.min(500, Math.max(2, Math.round(Number(period) || 10)));
+    const key = `bde_${p}`;
+    if (this._u28Series[key]) return this._u28Series[key];
+    { const _xc = this._xsTake('bde', key); if (_xc) { this._u28Series[key] = _xc; return _xc; } }
+
+    const n = this.data.length;
+    const series = new Float64Array(n).fill(NaN);
+    this._u28Series[key] = series;
+    if (n === 0) return series;
+
+    const alpha = 2 / (p + 1);
+    let s1 = this.data[0].close, s2 = this.data[0].close;
+    series[0] = this.data[0].close;
+    for (let i = 1; i < n; i++) {
+      const c = this.data[i].close;
+      s1 = alpha * c + (1 - alpha) * s1;
+      s2 = alpha * s1 + (1 - alpha) * s2;
+      series[i] = 2 * s1 - s2;
+    }
+    this._xsPut('bde', key, series);
+    return series;
+  }
+
+  // Hodrick–Prescott trend — Hodrick & Prescott (1980; European Economic
+  // Review 41, 1997). τ = argmin Σ(y−τ)² + λΣ((τ₁−τ)−(τ−τ₋₁))², solved
+  // EXACTLY as the pentadiagonal system (I + λKᵀK)τ = y via banded LDLᵀ.
+  // CAUSAL application: each bar's value is the exact HP solution of the
+  // data-so-far (no lookahead — the same number a live macro series
+  // prints); the window is capped at the freshest 1200 bars (the solve is
+  // O(window) per bar). λ default 129,600 — the standard daily-data value.
+  getHptSeries(lambda) {
+    const lam = Number.isFinite(lambda) ? Math.min(1e9, Math.max(1, lambda)) : 129600;
+    const key = `hpt_${lam}`;
+    if (this._u28Series[key]) return this._u28Series[key];
+    { const _xc = this._xsTake('hpt', key); if (_xc) { this._u28Series[key] = _xc; return _xc; } }
+
+    const n = this.data.length;
+    const series = new Float64Array(n).fill(NaN);
+    this._u28Series[key] = series;
+    if (n === 0) return series;
+
+    const W = Math.min(n, 1200);
+    const d = new Float64Array(W), l1 = new Float64Array(W), l2 = new Float64Array(W);
+    const z = new Float64Array(W), tau = new Float64Array(W);
+    const t0 = 1 + 6 * lam, t1 = 1 + 5 * lam, t2 = 1 + lam;
+    for (let t = 0; t < n; t++) {
+      const m = Math.min(W, t + 1);
+      const off = t - m + 1;
+      if (m < 3) { series[t] = this.data[t].close; continue; }
+      // banded LDLᵀ of (I + λKᵀK): sub-diagonals A[i][i-1], A[i][i-2]
+      for (let i = 0; i < m; i++) {
+        const a11 = (i === 0 || i === m - 1) ? t2 : (i === 1 || i === m - 2) ? t1 : t0;
+        const a10 = (i >= 1) ? ((i === 1 || i === m - 1) ? -2 * lam : -4 * lam) : 0;
+        const a20 = (i >= 2) ? lam : 0;
+        if (i === 0) { d[0] = a11; continue; }
+        let mi = 0, li = 0;
+        if (i >= 2) {
+          mi = a20 / d[i - 2];
+          li = (a10 - mi * l1[i - 1] * d[i - 2]) / d[i - 1];
+        } else {
+          li = a10 / d[i - 1];
+        }
+        l1[i] = li; l2[i] = mi;
+        d[i] = a11 - li * li * d[i - 1] - (i >= 2 ? mi * mi * d[i - 2] : 0);
+      }
+      // forward: L z = y; diagonal; back: Lᵀ τ = w
+      for (let i = 0; i < m; i++) {
+        z[i] = this.data[off + i].close - (i >= 1 ? l1[i] * z[i - 1] : 0) -
+               (i >= 2 ? l2[i] * z[i - 2] : 0);
+      }
+      for (let i = 0; i < m; i++) tau[i] = z[i] / d[i];
+      for (let i = m - 3; i >= 0; i--) {
+        tau[i] -= l1[i + 1] * tau[i + 1] + (i + 2 <= m - 1 ? l2[i + 2] * tau[i + 2] : 0);
+      }
+      series[t] = tau[m - 1];
+    }
+    this._xsPut('hpt', key, series);
+    return series;
+  }
+
+  // Theil–Sen median-slope regression — H. Theil (1950, three-part paper
+  // in Proc. Kon. Ned. Akad. v. Ser. A); J. Sen (1968), JASA 63:1379.
+  // Over the last w bars: slope = MEDIAN of all pairwise slopes
+  // (y_j−y_i)/(j−i), intercept = MEDIAN of (y_i − slope·i); the line is
+  // the fit evaluated at the current bar (local x = w−1). Exact and
+  // robust (breakdown point 29.3%).
+  getTsnSeries(period) {
+    const w = Math.min(100, Math.max(8, Math.round(Number(period) || 50)));
+    const key = `tsn_${w}`;
+    if (this._u28Series[key]) return this._u28Series[key];
+    { const _xc = this._xsTake('tsn', key); if (_xc) { this._u28Series[key] = _xc; return _xc; } }
+
+    const n = this.data.length;
+    const series = new Float64Array(n).fill(NaN);
+    this._u28Series[key] = series;
+    if (n < w) return series;
+
+    const np = (w * (w - 1)) >> 1;
+    const slopes = new Float64Array(np);
+    const resid = new Float64Array(w);
+    for (let t = w - 1; t < n; t++) {
+      const off = t - w + 1;
+      let k = 0;
+      for (let i = 0; i < w; i++) {
+        const yi = this.data[off + i].close;
+        for (let j = i + 1; j < w; j++) {
+          slopes[k++] = (this.data[off + j].close - yi) / (j - i);
+        }
+      }
+      // median of pairwise slopes
+      const sorted = Float64Array.from(slopes).sort();
+      const slope = (np & 1) ? sorted[(np - 1) >> 1]
+        : 0.5 * (sorted[(np >> 1) - 1] + sorted[np >> 1]);
+      for (let i = 0; i < w; i++) resid[i] = this.data[off + i].close - slope * i;
+      const rs = Float64Array.from(resid).sort();
+      const icpt = (w & 1) ? rs[(w - 1) >> 1] : 0.5 * (rs[(w >> 1) - 1] + rs[w >> 1]);
+      series[t] = icpt + slope * (w - 1);
+    }
+    this._xsPut('tsn', key, series);
+    return series;
+  }
+
+  // Savitzky–Golay quadratic smoother — A. Savitzky & M. Golay (1964),
+  // Analytical Chemistry 36:1627. Least-squares quadratic over the last w
+  // bars (even w is bumped to the next odd), evaluated at the RIGHT edge —
+  // the causal real-time form, no lookahead. Coefficients come from the
+  // exact 3×3 normal equations of the fixed abscissa grid, so the filter
+  // is exact by construction for every window.
+  getSgvSeries(period) {
+    const w0 = Math.min(199, Math.max(3, Math.round(Number(period) || 11)));
+    const w = (w0 % 2 === 0) ? w0 + 1 : w0;
+    const key = `sgv_${w}`;
+    if (this._u28Series[key]) return this._u28Series[key];
+    { const _xc = this._xsTake('sgv', key); if (_xc) { this._u28Series[key] = _xc; return _xc; } }
+
+    const n = this.data.length;
+    const series = new Float64Array(n).fill(NaN);
+    this._u28Series[key] = series;
+    if (n < w) return series;
+
+    // fixed abscissa x = i−(w−1) ∈ [−w+1..0]; power sums are constant
+    let S1 = 0, S2 = 0, S3 = 0, S4 = 0;
+    for (let x = -(w - 1); x <= 0; x++) {
+      const x2 = x * x;
+      S1 += x; S2 += x2; S3 += x2 * x; S4 += x2 * x2;
+    }
+    const S0 = w;
+    // M = [[S0,S1,S2],[S1,S2,S3],[S2,S3,S4]]; β = M⁻¹·[T0,T1,T2]; fit at x=0 = β0
+    // solve M·β = rhs each bar via Cramer (3×3, exact arithmetic path)
+    const m00 = S0, m01 = S1, m02 = S2, m11 = S2, m12 = S3, m22 = S4;
+    const det = m00 * (m11 * m22 - m12 * m12) - m01 * (m01 * m22 - m12 * m02) + m02 * (m01 * m12 - m11 * m02);
+    if (det === 0 || !isFinite(det)) return series;
+    const c00 = (m11 * m22 - m12 * m12) / det;
+    const c10 = (m12 * m02 - m01 * m22) / det;
+    const c20 = (m01 * m12 - m11 * m02) / det;
+    // V454-fix — the abscissa is anchored to the RIGHT EDGE of each bar's
+    // own window (x = i − t), so S1..S4 are constant but T0/T1/T2 must be
+    // re-accumulated per bar: a rolling drop/add shortcut would need every
+    // surviving point's x shifted by −1 per slide — ignoring that made the
+    // fit explode (6409 on a 4386 close). O(w) per bar, exact.
+    for (let t = w - 1; t < n; t++) {
+      let T0 = 0, T1 = 0, T2 = 0;
+      const base = t - w + 1;
+      for (let i = 0; i < w; i++) {
+        const x = base + i - t;            // = i − (w−1) ∈ [−w+1..0]
+        const y = this.data[base + i].close;
+        T0 += y; T1 += x * y; T2 += x * x * y;
+      }
+      series[t] = c00 * T0 + c10 * T1 + c20 * T2;
+    }
+    this._xsPut('sgv', key, series);
+    return series;
+  }
+
+  // Spencer's 15-point graduation formula — J. Spencer (1904), the
+  // classic actuarial graduation; passes polynomials up to degree 3
+  // without distortion (see also Kendall, "Time Series"). Symmetric
+  // weights −3, −6, −5, 3, 21, 46, 67, 74, 67, 46, 21, 3, −5, −6, −3
+  // (÷320). CENTERED by definition: the line honestly ends 7 bars
+  // before the right edge (no lookahead into unpublished bars).
+  getSp15Series() {
+    const key = 'sp15';
+    if (this._u28Series[key]) return this._u28Series[key];
+    { const _xc = this._xsTake('sp15', key); if (_xc) { this._u28Series[key] = _xc; return _xc; } }
+
+    const n = this.data.length;
+    const series = new Float64Array(n).fill(NaN);
+    this._u28Series[key] = series;
+    if (n < 15) return series;
+
+    const W = [-3, -6, -5, 3, 21, 46, 67, 74, 67, 46, 21, 3, -5, -6, -3];
+    for (let i = 7; i <= n - 8; i++) {
+      let acc = 0;
+      for (let k = 0; k < 15; k++) acc += W[k] * this.data[i - 7 + k].close;
+      series[i] = acc / 320;
+    }
+    this._xsPut('sp15', key, series);
+    return series;
+  }
+
+  // LOESS — W. S. Cleveland (1979), JASA 74:829, "Robust Locally Weighted
+  // Regression and Smoothing Scatterplots". Degree-1 local fit over the
+  // last w bars, tricube neighborhood weights (1−d³)³, TWO bisquare
+  // robustness passes with ρ = (1−(r/6·median|r|)²)² — the canonical
+  // lowess recipe, evaluated at the current bar (causal).
+  getLvsSeries(period) {
+    const w = Math.min(200, Math.max(8, Math.round(Number(period) || 51)));
+    const key = `lvs_${w}`;
+    if (this._u28Series[key]) return this._u28Series[key];
+    { const _xc = this._xsTake('lvs', key); if (_xc) { this._u28Series[key] = _xc; return _xc; } }
+
+    const n = this.data.length;
+    const series = new Float64Array(n).fill(NaN);
+    this._u28Series[key] = series;
+    if (n < w) return series;
+
+    const xs = new Float64Array(w), ys = new Float64Array(w), ws = new Float64Array(w);
+    const rs = new Float64Array(w), sr = new Float64Array(w);
+    const dmax = w - 1;
+    for (let i = 0; i < w; i++) xs[i] = i;
+    for (let t = w - 1; t < n; t++) {
+      const off = t - w + 1;
+      for (let i = 0; i < w; i++) {
+        ys[i] = this.data[off + i].close;
+        const d = dmax - i;                    // distance from the right edge
+        const u = d / dmax;
+        ws[i] = Math.pow(1 - u * u * u, 3);
+      }
+      let fit = 0, a = 0, b = 0;
+      for (let pass = 0; pass < 3; pass++) {
+        let sw = 0, swx = 0, swy = 0, swxx = 0, swxy = 0;
+        for (let i = 0; i < w; i++) {
+          const wgt = ws[i]; if (wgt <= 0) continue;
+          sw += wgt; swx += wgt * xs[i]; swy += wgt * ys[i];
+          swxx += wgt * xs[i] * xs[i]; swxy += wgt * xs[i] * ys[i];
+        }
+        const det = sw * swxx - swx * swx;
+        if (det === 0 || !isFinite(det)) { a = swy / sw; b = 0; }
+        else {
+          a = (swy * swxx - swx * swxy) / det;
+          b = (sw * swxy - swx * swy) / det;
+        }
+        if (pass === 2) { fit = a + b * dmax; break; }
+        for (let i = 0; i < w; i++) rs[i] = ys[i] - (a + b * xs[i]);
+        const med = (() => { const arr = Float64Array.from(rs, Math.abs).sort();
+          return (w & 1) ? arr[(w - 1) >> 1] : 0.5 * (arr[(w >> 1) - 1] + arr[w >> 1]); })();
+        for (let i = 0; i < w; i++) {
+          if (med <= 0) { ws[i] = ws[i] > 0 ? 1 : 0; continue; }
+          const u = rs[i] / (6 * med);
+          const rho = (u < 1) ? (1 - u * u) * (1 - u * u) : 0;
+          ws[i] = Math.pow(1 - Math.pow((dmax - i) / dmax, 3), 3) * rho;
+        }
+      }
+      series[t] = fit;
+    }
+    this._xsPut('lvs', key, series);
+    return series;
+  }
+
+  // Nadaraya–Watson Gaussian kernel regression — E. A. Nadaraya (1964),
+  // Theory of Probability & its Applications 9:804; G. S. Watson (1964),
+  // Sankhyā A 26:359. value[t] = Σ K((t−i)/h)·y_i / Σ K with K(u) =
+  // e^(−u²/2), CAUSAL (only past bars). IEEE754 makes K identically 0
+  // beyond u ≈ 38.6 (e^(−745) underflows), so the window 40·h is the
+  // EXACT full sum, not a truncation.
+  getNwSeries(period) {
+    const h = Math.min(300, Math.max(2, Number(period) || 10));
+    const key = `nw_${h}`;
+    if (this._u28Series[key]) return this._u28Series[key];
+    { const _xc = this._xsTake('nw', key); if (_xc) { this._u28Series[key] = _xc; return _xc; } }
+
+    const n = this.data.length;
+    const series = new Float64Array(n).fill(NaN);
+    this._u28Series[key] = series;
+    if (n === 0) return series;
+
+    const WIN = Math.min(n, Math.ceil(40 * h) + 1);
+    for (let t = 0; t < n; t++) {
+      const from = Math.max(0, t - WIN + 1);
+      let acc = 0, wsum = 0;
+      for (let i = from; i <= t; i++) {
+        const u = (t - i) / h;
+        const k = Math.exp(-0.5 * u * u);
+        acc += k * this.data[i].close;
+        wsum += k;
+      }
+      series[t] = acc / wsum;
+    }
+    this._xsPut('nw', key, series);
     return series;
   }
 
@@ -139665,6 +140333,51 @@ class StrategyRunner {
         return s[barIndex] ?? NaN;
       }
 
+      // ── V454: academic overlays (scalar resolution — same getters the
+      // dispatch and the chart bricks read; the cross family stays exact) ──
+      if (name === 'mama') {
+        const s = this._rsvPure(exprNode, () => this.getMamaSeries(
+          args[0] ? this.extractNumber(this.evaluateNode(args[0])) : 0.5,
+          args[1] ? this.extractNumber(this.evaluateNode(args[1])) : 0.05).mama);
+        return s[barIndex] ?? NaN;
+      }
+      if (name === 'itr') {
+        const s = this._rsvPure(exprNode, () => this.getItrSeries().line);
+        return s[barIndex] ?? NaN;
+      }
+      if (name === 'btr') {
+        const s = this._rsvPure(exprNode, () => this.getBtrSeries(this.resolvePeriodArg(args[0], 10)));
+        return s[barIndex] ?? NaN;
+      }
+      if (name === 'bde') {
+        const s = this._rsvPure(exprNode, () => this.getBdeSeries(this.resolvePeriodArg(args[0], 10)));
+        return s[barIndex] ?? NaN;
+      }
+      if (name === 'hpt') {
+        const s = this._rsvPure(exprNode, () => this.getHptSeries(args[0] ? this.extractNumber(this.evaluateNode(args[0])) : 129600));
+        return s[barIndex] ?? NaN;
+      }
+      if (name === 'tsn') {
+        const s = this._rsvPure(exprNode, () => this.getTsnSeries(this.resolvePeriodArg(args[0], 50)));
+        return s[barIndex] ?? NaN;
+      }
+      if (name === 'sgv') {
+        const s = this._rsvPure(exprNode, () => this.getSgvSeries(this.resolvePeriodArg(args[0], 11)));
+        return s[barIndex] ?? NaN;
+      }
+      if (name === 'sp15') {
+        const s = this._rsvPure(exprNode, () => this.getSp15Series());
+        return s[barIndex] ?? NaN;
+      }
+      if (name === 'lvs') {
+        const s = this._rsvPure(exprNode, () => this.getLvsSeries(this.resolvePeriodArg(args[0], 51)));
+        return s[barIndex] ?? NaN;
+      }
+      if (name === 'nw') {
+        const s = this._rsvPure(exprNode, () => this.getNwSeries(this.resolvePeriodArg(args[0], 10)));
+        return s[barIndex] ?? NaN;
+      }
+
       // ── V452: unusual / semi-forgotten families (scalar resolution) ──
       if (name === 'inertia') {
         const s = this._rsvPure(exprNode, () => this.getInertiaSeries(
@@ -141288,6 +142001,34 @@ class StrategyRunner {
         for (let i = 0; i < n; i++) { const v = s[i]; out[i] = v !== v ? this.getRawField('c', i) : v; }
         return true;
       }
+      // V454 — academic overlays (price-scale curves, same NaN→close
+      // convention as the ssf group; bit-identical getters everywhere).
+      case 'mama':
+      case 'itr':
+      case 'btr':
+      case 'bde':
+      case 'hpt':
+      case 'tsn':
+      case 'sgv':
+      case 'sp15':
+      case 'lvs':
+      case 'nw': {
+        let _a = null;
+        if (name === 'mama') _a = this.getMamaSeries(
+            args[0] ? this.extractNumber(this.evaluateNode(args[0])) : 0.5,
+            args[1] ? this.extractNumber(this.evaluateNode(args[1])) : 0.05).mama;
+        else if (name === 'itr') _a = this.getItrSeries().line;
+        else if (name === 'btr') _a = this.getBtrSeries(this.resolvePeriodArg(args[0], 10));
+        else if (name === 'bde') _a = this.getBdeSeries(this.resolvePeriodArg(args[0], 10));
+        else if (name === 'hpt') _a = this.getHptSeries(args[0] ? this.extractNumber(this.evaluateNode(args[0])) : 129600);
+        else if (name === 'tsn') _a = this.getTsnSeries(this.resolvePeriodArg(args[0], 50));
+        else if (name === 'sgv') _a = this.getSgvSeries(this.resolvePeriodArg(args[0], 11));
+        else if (name === 'sp15') _a = this.getSp15Series();
+        else if (name === 'lvs') _a = this.getLvsSeries(this.resolvePeriodArg(args[0], 51));
+        else _a = this.getNwSeries(this.resolvePeriodArg(args[0], 10));
+        for (let i = 0; i < n; i++) { const v = _a[i]; out[i] = v !== v ? this.getRawField('c', i) : v; }
+        return true;
+      }
 
       // ── V452: unusual / semi-forgotten families — vector mirrors (same
       // getters, same NaN fallbacks as evaluateCallDispatch) ──
@@ -142792,6 +143533,35 @@ class StrategyRunner {
                 : this.getSinwmaSeries(p);
         const val = s[this.currentBar];
         result = isNaN(val) ? (this.getRawField('c', this.currentBar) || 0) : val;
+        break;
+      }
+      // V454 — academic overlays: same getter, same NaN→close warmup
+      // fallback, so the per-bar path and the materialized path agree.
+      case 'mama':
+      case 'itr':
+      case 'btr':
+      case 'bde':
+      case 'hpt':
+      case 'tsn':
+      case 'sgv':
+      case 'sp15':
+      case 'lvs':
+      case 'nw': {
+        let _s = null;
+        if (name === 'mama') _s = this.getMamaSeries(
+            args[0] ? this.extractNumber(this.evaluateNode(args[0])) : 0.5,
+            args[1] ? this.extractNumber(this.evaluateNode(args[1])) : 0.05).mama;
+        else if (name === 'itr') _s = this.getItrSeries().line;
+        else if (name === 'btr') _s = this.getBtrSeries(this.resolvePeriodArg(args[0], 10));
+        else if (name === 'bde') _s = this.getBdeSeries(this.resolvePeriodArg(args[0], 10));
+        else if (name === 'hpt') _s = this.getHptSeries(args[0] ? this.extractNumber(this.evaluateNode(args[0])) : 129600);
+        else if (name === 'tsn') _s = this.getTsnSeries(this.resolvePeriodArg(args[0], 50));
+        else if (name === 'sgv') _s = this.getSgvSeries(this.resolvePeriodArg(args[0], 11));
+        else if (name === 'sp15') _s = this.getSp15Series();
+        else if (name === 'lvs') _s = this.getLvsSeries(this.resolvePeriodArg(args[0], 51));
+        else _s = this.getNwSeries(this.resolvePeriodArg(args[0], 10));
+        const _val = _s[this.currentBar];
+        result = isNaN(_val) ? (this.getRawField('c', this.currentBar) || 0) : _val;
         break;
       }
 
@@ -152314,6 +153084,32 @@ const LAB_SIGNALS = [
             exit: `rsi(${p.r}) < ${p.lo}` };
     },
   },
+  // ── V454 — the three v453 signal-shaped adapters lived in LAB_FILTERS
+  // (gen() bodies, no cond) — the first freshGenome draw killed the whole
+  // run with «fDef.cond is not a function» («инвент работает всего пару
+  // сотен раз»). They belong to the SIGNAL catalog.
+
+  { id: 'gen_mk_turn', label: 'MK trend turn', family: 'trend', fn: 'mk', generic: true,
+    params: { p: [20, 80, 5] },
+    gen(p, side) {
+      const up = `cross_up(mk(${p.p}), 0)`;
+      const down = `cross_down(mk(${p.p}), 0)`;
+      return side === 'long' ? { entry: up, exit: down } : { entry: down, exit: up };
+    } },
+  { id: 'gen_psr_cross', label: 'PSR confidence cross', family: 'composite', fn: 'psr', generic: true,
+    params: { p: [20, 60, 5], v: [50, 70, 5] },
+    gen(p, side) {
+      const up = `cross_up(psr(${p.p}), ${p.v})`;
+      const down = `cross_down(psr(${p.p}), ${p.v})`;
+      return side === 'long' ? { entry: up, exit: down } : { entry: down, exit: up };
+    } },
+  { id: 'gen_vr_cross1', label: 'VR crosses 1', family: 'composite', fn: 'vr', generic: true,
+    params: { p: [30, 120, 10], q: [2, 5, 1] },
+    gen(p, side) {
+      const up = `cross_up(vr(${p.p}, ${p.q}), 1)`;
+      const down = `cross_down(vr(${p.p}, ${p.q}), 1)`;
+      return side === 'long' ? { entry: up, exit: down } : { entry: down, exit: up };
+    } },
 ];
 
 // GLOBAL family table — stable ids for the region-map points (U17):
@@ -153022,6 +153818,79 @@ const LAB_GENERIC_SIGNALS = [
       return side === 'long' ? { entry: up, exit: down } : { entry: down, exit: up };
     },
   },
+  // ── V454 — academic overlays join the generic adapter pool ──
+  {
+    id: 'gen_mama_cross', label: 'Price × MESA Adaptive', family: 'trend', fn: 'mama', generic: true,
+    params: { f: [0.1, 0.9, 0.05] },
+    gen(p, side) {
+      const up   = `cross_up(c, mama(${p.f}))`;
+      const down = `cross_down(c, mama(${p.f}))`;
+      return side === 'long' ? { entry: up, exit: down } : { entry: down, exit: up };
+    },
+  },
+  {
+    id: 'gen_btr_cross', label: 'Price × Butterworth', family: 'trend', fn: 'btr', generic: true,
+    params: { p: [4, 60, 2] },
+    gen(p, side) {
+      const up   = `cross_up(c, btr(${p.p}))`;
+      const down = `cross_down(c, btr(${p.p}))`;
+      return side === 'long' ? { entry: up, exit: down } : { entry: down, exit: up };
+    },
+  },
+  {
+    id: 'gen_bde_cross', label: 'Price × Brown Smoothing', family: 'trend', fn: 'bde', generic: true,
+    params: { p: [4, 60, 2] },
+    gen(p, side) {
+      const up   = `cross_up(c, bde(${p.p}))`;
+      const down = `cross_down(c, bde(${p.p}))`;
+      return side === 'long' ? { entry: up, exit: down } : { entry: down, exit: up };
+    },
+  },
+  {
+    id: 'gen_hpt_cross', label: 'Price × HP Trend', family: 'trend', fn: 'hpt', generic: true,
+    params: { p: [10000, 5000000, 10000] },
+    gen(p, side) {
+      const up   = `cross_up(c, hpt(${p.p}))`;
+      const down = `cross_down(c, hpt(${p.p}))`;
+      return side === 'long' ? { entry: up, exit: down } : { entry: down, exit: up };
+    },
+  },
+  {
+    id: 'gen_tsn_cross', label: 'Price × Theil-Sen', family: 'trend', fn: 'tsn', generic: true,
+    params: { p: [10, 100, 5] },
+    gen(p, side) {
+      const up   = `cross_up(c, tsn(${p.p}))`;
+      const down = `cross_down(c, tsn(${p.p}))`;
+      return side === 'long' ? { entry: up, exit: down } : { entry: down, exit: up };
+    },
+  },
+  {
+    id: 'gen_sgv_cross', label: 'Price × Savitzky-Golay', family: 'trend', fn: 'sgv', generic: true,
+    params: { p: [5, 99, 2] },
+    gen(p, side) {
+      const up   = `cross_up(c, sgv(${p.p}))`;
+      const down = `cross_down(c, sgv(${p.p}))`;
+      return side === 'long' ? { entry: up, exit: down } : { entry: down, exit: up };
+    },
+  },
+  {
+    id: 'gen_lvs_cross', label: 'Price × LOESS', family: 'trend', fn: 'lvs', generic: true,
+    params: { p: [10, 150, 5] },
+    gen(p, side) {
+      const up   = `cross_up(c, lvs(${p.p}))`;
+      const down = `cross_down(c, lvs(${p.p}))`;
+      return side === 'long' ? { entry: up, exit: down } : { entry: down, exit: up };
+    },
+  },
+  {
+    id: 'gen_nw_cross', label: 'Price × NW Kernel', family: 'trend', fn: 'nw', generic: true,
+    params: { p: [3, 80, 1] },
+    gen(p, side) {
+      const up   = `cross_up(c, nw(${p.p}))`;
+      const down = `cross_down(c, nw(${p.p}))`;
+      return side === 'long' ? { entry: up, exit: down } : { entry: down, exit: up };
+    },
+  },
   {
     id: 'gen_sinwma_cross', label: 'Price × Sine WMA', family: 'trend', fn: 'sinwma', generic: true,
     params: { p: [8, 60, 2] },
@@ -153316,6 +154185,47 @@ const LAB_GENERIC_FILTERS
     cond(p, side) {
       return side === 'long' ? `c > ssf(${p.p})` : `c < ssf(${p.p})`;
     } },
+  // ── V454 — academic overlays, side/filter adapters ──
+  { id: 'gen_mama_side', label: 'MESA Adaptive side', family: 'trend', fn: 'mama', generic: true,
+    params: { f: [0.1, 0.9, 0.05] },
+    cond(p, side) {
+      return side === 'long' ? `c > mama(${p.f})` : `c < mama(${p.f})`;
+    } },
+  { id: 'gen_btr_side', label: 'Butterworth side', family: 'trend', fn: 'btr', generic: true,
+    params: { p: [4, 60, 2] },
+    cond(p, side) {
+      return side === 'long' ? `c > btr(${p.p})` : `c < btr(${p.p})`;
+    } },
+  { id: 'gen_bde_side', label: 'Brown Smoothing side', family: 'trend', fn: 'bde', generic: true,
+    params: { p: [4, 60, 2] },
+    cond(p, side) {
+      return side === 'long' ? `c > bde(${p.p})` : `c < bde(${p.p})`;
+    } },
+  { id: 'gen_hpt_side', label: 'HP Trend side', family: 'trend', fn: 'hpt', generic: true,
+    params: { p: [10000, 5000000, 10000] },
+    cond(p, side) {
+      return side === 'long' ? `c > hpt(${p.p})` : `c < hpt(${p.p})`;
+    } },
+  { id: 'gen_tsn_side', label: 'Theil-Sen side', family: 'trend', fn: 'tsn', generic: true,
+    params: { p: [10, 100, 5] },
+    cond(p, side) {
+      return side === 'long' ? `c > tsn(${p.p})` : `c < tsn(${p.p})`;
+    } },
+  { id: 'gen_sgv_side', label: 'Savitzky-Golay side', family: 'trend', fn: 'sgv', generic: true,
+    params: { p: [5, 99, 2] },
+    cond(p, side) {
+      return side === 'long' ? `c > sgv(${p.p})` : `c < sgv(${p.p})`;
+    } },
+  { id: 'gen_lvs_side', label: 'LOESS side', family: 'trend', fn: 'lvs', generic: true,
+    params: { p: [10, 150, 5] },
+    cond(p, side) {
+      return side === 'long' ? `c > lvs(${p.p})` : `c < lvs(${p.p})`;
+    } },
+  { id: 'gen_nw_side', label: 'NW Kernel side', family: 'trend', fn: 'nw', generic: true,
+    params: { p: [3, 80, 1] },
+    cond(p, side) {
+      return side === 'long' ? `c > nw(${p.p})` : `c < nw(${p.p})`;
+    } },
   { id: 'gen_sinwma_side', label: 'Sine WMA side', family: 'trend', fn: 'sinwma', generic: true,
     params: { p: [8, 60, 2] },
     cond(p, side) {
@@ -153414,27 +154324,6 @@ const LAB_GENERIC_FILTERS
     params: { p: [20, 80, 5], v: [0.5, 2.5, 0.25] },
     cond(p, side) {
       return side === 'long' ? `mk(${p.p}) > ${p.v}` : `mk(${p.p}) < -${p.v}`;
-    } },
-  { id: 'gen_mk_turn', label: 'MK trend turn', family: 'trend', fn: 'mk', generic: true,
-    params: { p: [20, 80, 5] },
-    gen(p, side) {
-      const up = `cross_up(mk(${p.p}), 0)`;
-      const down = `cross_down(mk(${p.p}), 0)`;
-      return side === 'long' ? { entry: up, exit: down } : { entry: down, exit: up };
-    } },
-  { id: 'gen_psr_cross', label: 'PSR confidence cross', family: 'composite', fn: 'psr', generic: true,
-    params: { p: [20, 60, 5], v: [50, 70, 5] },
-    gen(p, side) {
-      const up = `cross_up(psr(${p.p}), ${p.v})`;
-      const down = `cross_down(psr(${p.p}), ${p.v})`;
-      return side === 'long' ? { entry: up, exit: down } : { entry: down, exit: up };
-    } },
-  { id: 'gen_vr_cross1', label: 'VR crosses 1', family: 'composite', fn: 'vr', generic: true,
-    params: { p: [30, 120, 10], q: [2, 5, 1] },
-    gen(p, side) {
-      const up = `cross_up(vr(${p.p}, ${p.q}), 1)`;
-      const down = `cross_down(vr(${p.p}, ${p.q}), 1)`;
-      return side === 'long' ? { entry: up, exit: down } : { entry: down, exit: up };
     } },
   { id: 'gen_vidya_side_f', label: 'VIDYA side', family: 'trend', fn: 'vidya', generic: true,
     params: { p: [9, 30, 1] },
@@ -165037,7 +165926,7 @@ window.__dslMarksV375 = (function () {
 
     // ── public API ──
     window.__dslBgWatchV428 = {
-        version: 'v453',
+        version: 'v454',
         TF_LIST,
         TF_MS,
         list() { return _recs.slice(); },
@@ -167777,6 +168666,29 @@ window.__dslTabsV376 = (function () {
             // («количество свечей может поменяться самовольно») — the resumed
             // search must run on the candles it was interrupted on. A manual
             // start snapshots the CURRENT chart data instead (once per run).
+            // V454 — STALE-RESUME BUDGET TRAP, found and killed: the
+            // checkpoint keeps the CUMULATIVE evals of the interrupted
+            // session. On a phone whose tab is killed during the final
+            // rescore again and again, that cumulative counter creeps to the
+            // configured budget — and every page load then auto-armed a
+            // resume with a couple hundred remaining evals, finished in
+            // seconds and saved 'done'. The user read it as «инвент
+            // работает всего пару сотен раз, и после этого стоппится, хотя
+            // должен 100k». A resume with < 10% of the budget left is
+            // honestly DEAD: drop it here, clear the checkpoint, run FULL.
+            {
+                const _ckStale = (window.__dslLabResumeV399 && window.__dslLabResumeV399.kind === undefined)
+                    ? window.__dslLabResumeV399 : null;
+                if (_ckStale) {
+                    const _budget = Math.max(20, cfg.maxEvals | 0);
+                    const _left = _budget - (_ckStale.evals | 0);
+                    if (_left < Math.max(200, _budget * 0.1)) {
+                        try { console.warn('[Lab] resume dropped — the interrupted session already spent ' + (_ckStale.evals | 0) + ' of ' + _budget + ' evals; running a full-budget search'); } catch (_) {}
+                        try { window.__dslRunCkptV399.clear(); } catch (_) {}
+                        window.__dslLabResumeV399 = null;
+                    }
+                }
+            }
             const RS0 = (window.__dslLabResumeV399 && window.__dslLabResumeV399.kind === undefined)
                 ? window.__dslLabResumeV399 : null;
             let data = null;
@@ -168704,6 +169616,19 @@ window.addEventListener('pagehide', () => {
     const ck = (function () { try { return window.__dslRunCkptV399.load(); } catch (_) { return null; } })();
     if (!ck || ck.kind !== 'invent' || ck.status !== 'running') return;
     if (Date.now() - (ck.savedAt || 0) > 6 * 3600 * 1000) return;   // stale — not worth a silent restart
+    // V454 — budget-trap guard (see the run starter): a checkpoint whose
+    // interrupted session burned >= 90% of ITS OWN configured budget is
+    // marked done right here, so the next reload does not auto-restart a
+    // ~dozen-eval search and read as «инвент больше не работает».
+    {
+        const _budget = Math.max(20, (ck.cfg && (ck.cfg.maxEvals | 0)) || 0);
+        const _left = _budget - (ck.evals | 0);
+        if (_budget > 0 && _left < Math.max(200, _budget * 0.1)) {
+            try { ck.status = 'done'; localStorage.setItem(window.__dslRunCkptV399.KEY, JSON.stringify(ck)); } catch (_) {}
+            try { console.warn('[Lab] auto-resume skipped — the interrupted session spent ' + (ck.evals | 0) + '/' + _budget + ' evals; checkpoint marked done'); } catch (_) {}
+            return;
+        }
+    }
     window.__dslLabResumeV399 = {
         evals: ck.evals | 0, found: ck.found | 0,
         board: Array.isArray(ck.board) ? ck.board : [],
@@ -169948,6 +170873,17 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset, ini
         mcgd:      { type: 'mcgd',      srcArg: 0, args: { 1: ['length', 'p'] }, norm: { length: 14 } },
         ssf:       { type: 'ssf',       srcArg: 0, args: { 1: ['length', 'p'] }, norm: { length: 10 } },
         sinwma:    { type: 'sinwma',    srcArg: 0, args: { 1: ['length', 'p'] }, norm: { length: 20 } },
+        // — V454: academic overlays —
+        mama:      { type: 'mama',      args: { 0: ['fast', 'f'], 1: ['slow', 's'] }, norm: { fast: 0.5, slow: 0.05 } },
+        itr:       { type: 'itr' },
+        btr:       { type: 'btr',       args: { 0: ['length', 'p'] }, norm: { length: 10 } },
+        bde:       { type: 'bde',       args: { 0: ['length', 'p'] }, norm: { length: 10 } },
+        hpt:       { type: 'hpt',       args: { 0: ['lambda', 'p'] }, norm: { lambda: 129600 } },
+        tsn:       { type: 'tsn',       args: { 0: ['length', 'p'] }, norm: { length: 50 } },
+        sgv:       { type: 'sgv',       args: { 0: ['length', 'p'] }, norm: { length: 11 } },
+        sp15:      { type: 'sp15' },
+        lvs:       { type: 'lvs',       args: { 0: ['length', 'p'] }, norm: { length: 51 } },
+        nw:        { type: 'nw',        args: { 0: ['bandwidth', 'p'] }, norm: { bandwidth: 10 } },
         // — V452: unusual / semi-forgotten families —
         inertia:   { type: 'inertia',   args: { 0: ['period', 'p'], 1: ['r', 'p'], 2: ['s', 'p'] }, norm: { period: 40, r: 10, s: 4 } },
         vhf:       { type: 'vhf',       args: { 0: ['period', 'p'] }, norm: { period: 28 } },
