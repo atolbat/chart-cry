@@ -1,6 +1,6 @@
 <!DOCTYPE html>
-<!-- V454 — EOM/FORCE/BOP «ПНЛ ДО НУЛЯ» УБИТ НАКОНЕЦ + ЛОВУШКА РЕЗЮМЕ ИНВЕНТА + 10 АКАДЕМИЧЕСКИХ ЛИНИЙ. Запрос юзера: «С eom ничего не изменилось»; «инвент работает всего пару сотен раз, и после этого стоппится, хотя должен 100k»; «Про кривые я имел в виду линии на основном графике типа ема. Но эти тоже оставь. Добавь те что я просил, но теперь 10». ① НАСТОЯЩИЙ КОРЕНЬ БАГА eom/force_index НАЙДЕН: getEomSeries/getBopSeries/getForceIndexSeries кэшировали RAW-массив и возвращали НОВЫЙ сглаженный (SMA/EMA) — первый вызов получал сглаженную серию, ВСЕ ПОСЛЕДУЮЩИЕ — сырую. Классический per-bar dispatch вызывает геттер НА КАЖДОМ БАРЕ → eom(p) с бара 2 вёл себя как сырой eom: 1453 пересечения нуля вместо 196 для eom(31) на BTCUSDT 1d → 1278 сделок и −99.99% (точные цифры со скриншота юзера), а Invent через NS-материализацию вызывал геттер ОДИН РАЗ → честная SMA → 172 сделки и +10304%. Node-репро: fresh runner == lab-рескор == 4 сделки/−100% на одной и той же стратегии — расхождение воспроизведено и убито: кэшируется ФИНАЛЬНАЯ серия. Затронуты eom, bop, force_index (юзер называл ровно эти два: «eom и force index»). ② ЛОВУШКА БЮДЖЕТА РЕЗЮМЕ: чекпоинт держит КУМУЛЯТИВНЫЕ evals сессии; телефон убивает вкладку во время финального пересчёта — счётчик подползает к 100k, и каждый следующий автозапуск резюме имел «пару сотен» оставшихся evals и честно «завершался». Репро в браузере: чекпоинт evals=99,950 → ран закончился на 99,957/99,970 за секунды. Теперь резюме с остатком <10% бюджета (или <200 evals) считается завершённым: чекпоинт помечается done, старт идёт на ПОЛНЫЙ бюджет. ③ 10 АКАДЕМИЧЕСКИХ ЛИНИЙ НА ЦЕНЕ (точные формулы, публикация в description): mama (Ehlers MESA Adaptive + FAMA, Rocket Science for Traders 1998 pp.182-183, гомодинный дискриминатор сверен с ti_mama_ref), itr (Ehlers Instantaneous Trendline + trigger, alpha = 2/(dominant cycle+1)), btr (2-полосный Баттерворт, Butterworth 1930 / Ehlers 2013: c1=(1−b+a²)/4, kernel (1,2,1)), bde (Brown linear smoothing 1963, 2S′−S″), hpt (Hodrick-Prescott 1980/1997 — ТОЧНОЕ решение пентадиагональной системы (I+λKᵀK)τ=y через LDLᵀ, казуальное per-bar решение, λ=129,600 дневной стандарт), tsn (Theil-Sen 1950/1968 — медиана попарных наклонов), sgv (Savitzky-Golay 1964 — точные коэффициенты 3×3 нормальных уравнений), sp15 (Spencer 1904 — центрированные веса −3..74..−3 /320), lvs (LOESS Cleveland 1979 — tricube + 2 бисо-прохода), nw (Nadaraya 1964 + Watson 1964 — гауссово ядро, окно 40h точное из-за underflow). Полная обвязка как у v451-кривых: геттеры (кэш финальной серии — урок п.①), KNOWN_FUNCTION_NAMES, векторный и скалярный dispatch, resolveSeriesValue, кирпичи Overlay (mama/itr с двумя линиями), generic-адаптеры Invent (cross+side × 8 параметрических), param laws, карта описаний. ④ СТОП ИНВЕНТА ЧЕРЕЗ «ПАРУ СОТЕН» — вторая причина, найденная runtime-аудитом каталога: три адаптера v453 (gen_mk_turn, gen_psr_cross, gen_vr_cross1) — СИГНАЛЬНЫЕ шаблоны (gen(p,side)) — лежали в СПИСКЕ ФИЛЬТРОВ LAB_FILTERS. Первый же розыгрыш такого фильтра в freshGenome → genomeToCodeSingleBody кидал «fDef.cond is not a function» → run() отклонялся → все шарды умирали на ~сотне-другой evals, доска оставалась с поисковыми (test-окно) цифрами без финального пересчёта — это и есть «инвент работает всего пару сотен раз» И вторая половина «eom ничего не изменилось» (доска показывала +10304% из бычьего test-окна, а чарт считал честные −100%). Три адаптера перенесены в LAB_SIGNALS. ⑤ СГЛАЖИВАНИЕ SGV: абсцисса привязана к правому краю окна каждого бара, поэтому T0/T1/T2 копятся заново на каждом баре (скользящее drop/add игнорировало сдвиг x у всех выживших точек — фит взрывался). НЕ ТРОНУТО: per-candle POC, зелёная «✓ done» пилюля, vol(x)-семантика v444, все 20 семей v452, 5 оценок v453 (yz/psr/vr/pe/mk), риски/близость v450, темп-лейаут, watcher-механика v448-v450. -->
-<!-- V453 — EOM/FORCE «ПНЛ ДО НУЛЯ» НАЙДЕН И УБИТ + 5 АКАДЕМИЧЕСКИХ ОЦЕНОК + СУХОСТЬ. Запрос юзера: «eom и force index в инвенте показывают отличный пнд, а как я их запустил на том же промежутке на том же асете и тф, то сразу жропнулись до нуля. Такого не может быть — остальные работают ок, только некоторые как-то не то»; «Еще добавь 5 новых кривых. Поищи научные работы с новыми индикаторами, обскурные, но с претензией. Такие работы что не на слуху, но с результатами»; «просмотри код файла и постарайся уменьшить его. Dry. Но смотри, чтобы ничего не сломать». ① КОРЕНЬ БАГА — КЭШ-СИГНАТУРА БЕЗ VOLUME: gsSig (сигнатура датасета для NS/GS кэшей серий движка) хэшировала ТОЛЬКО close+time — два датасета с одинаковыми close, но РАЗНЫМ VOLUME делили ВСЕ записи кэша: серии eom/force_index/vwls/kvo/mfi/obv/vwma/vwap…, построенные на одном объёме, отдавались рунерам на другом. Реальный сценарий: экспорт графика несёт vol=0, пока серия volume не дофетчилась (ватчер Active / boot-кики стартуют раньше), и каждый последующий ран редактора видел eom/force ≡ 0 → кроссы нуля не стреляют → 0 сделок → PnL РОВНО 0; инвент же искал при живом volume — «в инвенте отличный пнд». Price-only семьи (rsi/macd/ema/linreg…) иммунны — «остальные работают ок, только некоторые». Подтверждено тестом на реальном ETH 12h: до фикса прогон «real → zero» отдавал zero-рунеру 1728 сигнала real-данных (отравление кэша), после фикса zero-рунер честно даёт 0 сигналов, а real-рунер после zero НЕ отравлен (bit-в-bit 1728). Фикс: сигнатура покрывает open/high/low/close/volume (страта 96 баров + хвост 3 — V447 tail-fix сохранён). ЧЕСТНАЯ ДИАГНОСТИКА: VOLUME_FNS редактора дополнен eom/kvo/vwls/vwlr/pvt/rvol/nvi/pvi — датасет без volume теперь предупреждает «volume crosses never trigger → 0 trades / PnL 0. Wait for the volume bars to load…» для ВСЕХ объёмных семей, не только mfi/obv/vwap. ② 5 АКАДЕМИЧЕСКИХ ОЦЕНОК (научные работы, вся поверхность как у U28: геттеры с XS-кэшем, resolveSeriesValue, _buildSeriesVec, evaluateCallDispatch, KNOWN_FUNCTION_NAMES, кирпичи-панели в DSL_SPECS, _PICKER_SHORT, tmap темп-лейаута, gen_* шаблоны Invent: 5 фильтров + 3 сигнала): yz(p) — Yang & Zhang 2000 «Drift-independent volatility estimation based on high, low, open and close prices»: σ²_overnight + k·σ²_open-to-close + (1−k)·σ²_Rogers-Satchell, k = 0.34/(1.34+(N+1)/(N−1)), вывод %/бар — переживает гэпы, которые close-оценки пропускают; psr(p, sr*) — Probabilistic Sharpe Ratio Bailey & López de Prado 2012 (The Sharpe Ratio Efficient Frontier, J.Risk): Φ((SR̂−SR*)·√(n−1)/√(1−γ3·SR̂+(γ4−1)/4·SR̂²)), SR̂ пер-барный, γ4 НЕ-избыточный, Φ через erfc — ряд (|x|≤1.5) + DLMF 7.9 S-дробь (модифицированный Ленц) — машинная точность ≤1.1e-16 на 12 эталонах против libm, БЕЗ табличных аппроксимаций (правило точных значений); vr(p,q) — Variance Ratio Lo & MacKinlay 1988 с оверлап-дебиасом m=q(p−q+1)(1−q/p): >1 моментум, <1 mean reversion, ≈1 случайное блуждание; pe(p,m) — Permutation Entropy Bandt & Pompe 2002 (PRL 88(17)): ординальные паттерны m последовательных close (задержка 1), ничьи — по индексу (конвенция ≤ статьи), H/ln(m!)·100, низкая = упорядоченный/трендовый рынок; mk(p) — Mann-Kendall trend-test Z (Mann 1945/Kendall 1975) с tie-поправкой (n(n−1)(2n+5)−Σt(t−1)(2t+5))/18, (S∓1)/√Var, ±2 = 95% значимость, p кап 100 (O(p²)). РЕГРЕСС reg_v453.js 54/54: каждый геттер против НЕЗАВИСИМОЙ эталонной реализации (свежий код в тесте) на синтетике + real ETH 12h (макс. ошибка 6.9e-14; vr/pe/mk — 0.0e+0); каждая семья ТОРГУЕТ на real ETH (yz +34.7%, psr +10.0%, mk −28.5% — конечные); геном юзера и MASS/KVO/MACD-стратегии — v452↔v453 bit-в-bit по сигналам/PnL (смена сигнатуры не трогает значения, только ключи кэша); валидатор принимает 5 новых имён. ③ СУХОСТЬ (юзер: «постарайся уменьшить его. Dry»): 112 старых баннеров версий ≤V444 (359KB = 3.8% файла) сжаты до однострочников; ПОЛНЫЕ тексты заархивированы в scripts/v453/banner_archive.txt; файл −337KB (−3.5%) при нулевых поведенческих изменениях. node --check 15/15 блоков; browser smoke: boot 0 pageerror, 5 геттеров живы на 600 барах в-странице, Lab-модалка открывается, bgWatch version v453. НЕ ТРОНУТО: per-candle POC, зелёная «✓ done» пилюля инвента, vol(x)-семантика v444, все 20 семей v452, риски/близость v450, темп-лейаут, watcher-механика v448-v450.
+<!-- V456 — ИНВЕНТ ЕЩЁ БЫСТРЕЕ (бит-в-бит) + ГОНКА «ЛИНИИ ТИПА ЕМА НЕ ВИДНЫ» + ОДИН ЦВЕТ НА РАЗНУЮ ЛИНИЮ. Запрос юзера: «Надо еще в 2 раза. И да, косяк когда запускаю стратегию вместе с временным индикаторным Лэй аутом. Линии типа ема на графике могут быть не видны, хотя в списке индикаторов они есть. Не всегда так. Ещё могут быть две разные линии, но назначатся одного цвета, это надо пофиксить тоже». ① СКОРОСТЬ ИНВЕНТА — 16 точных правок движка, вся математика бит-в-бит (парити 39/39 против независимых эталонов + борд поиска ЭКЗАКТНО совпал с v455 на фиксированном бюджете): ①а ДЕВЯТЬ базовых геттеров (ema/sma/atr/rsi/wma/vwma/hma/dema/tema) имели _xsPut ПОСЛЕ return — мёртвый код с самого появления XS-кэша: кросс-кандидатный слой никогда не хранил самые частые серии, каждый сброс instance-кэшей (каждый 40-й rebind × число рунеров пула) пересобирал их с нуля. Store перенесён перед return — XS теперь реально держит эти семьи. ①б MK (Mann-Kendall, 6.4% профиля) — O(p²) на бар → скользящий инкремент S: S — ЦЕЛОЧИСЛЕННАЯ сумма знаков по парам, сдвиг окна снимает ровно пары (oldest, j) и добавляет (newest, a) — целочисленное сложение беспорядкобезопасно, инкремент бит-в-бит равен полному пересчёту (доказано парити на clean/ties-данных, p=5..100); tie-группы ведутся инкрементально в том же Map; окна с NaN помечаются dirty и пересчитываются с нуля как раньше. ①в LVS — медиана |resid| за полный sort O(w·log w) → точный k-й порядок (Hoare quickselect, median-of-3): выбранное значение РАВНО значению из сортировки (та же мультимножество, выбор точен). ①г is_sideways — кэш серии на (period, pctRange): окно max/min через монотонные деки (max/min той же мультимножества — те же ЧИСЛА), окна с NaN — дословный оригинальный перескан (Math.max/min тянут NaN, гейт lowest>0 решает вердикт по-значению — воспроизведено точно). ①д CCI — кэш серии на период, однопроходная сборка сохраняет ТОЧНЫЙ порядок суммирования окна (возрастающий, тот же ряд tp через кольцевой буфер). ①е fmtNum — мемо чистой функции (генератор кода генома зовёт её ~30 раз на кандидата с повторяющимися значениями). ①ж pack-свойства chandelier/fisher/vi/rvi (?? — NaN проходит) и pvo/elderray (isNaN→0) подняты на быстрый путь _packPropFast с XS-кэшем — как скалярные кейсы, бит-в-бит. Замер (одиночный шард, те же семена, 3000 баров): 65.8 → 72.6 weighted-evals/с (×1.10), raw steps 76→82/с; на длинных прогонах эффект ①а больше (каждый 40-й rebind больше не пересобирает базовые серии). ② ГОНКА «ЛИНИИ ЕСТЬ В СПИСКЕ, НО НЕ ВИДНЫ»: ready-check рана из Актива сравнивал ТФ АДАПТЕРА (флипается синхронно в начале свитча) и длину СТАРОГО датасета — при смене только ТФ (та же монета) готовность проходила на первом же опросе 300мс, темп-лейаут ложился на СТАРЫЕ данные, а бэктест гонялся по ним же; Stamp tf у DataStore флипается только когда НОВЫЕ свечи реально легли (loadHistory) — теперь ready требует: штамп датасета = нужной паре sym|tf + стабильность экспорта два опроса подряд (длина + время последнего бара) — середина преpеpend'а истории больше не считается готовностью. Плюс САМОВОССТАНОВЛЕНИЕ: ~5с после наложения лейаута вотчер проверяет видимые кирпичи — у которых кэш пуст (count 0) или MA-хвост весь NaN при живом датасете — сбрасывает per-brick кэши (+derived-серии) и форсит один пересчёт + invalidateCache + перерисовка; честно: пересчёт из тех же данных, ничего не выдумывается, лимит 14 тиков. ③ ЦВЕТА: у РАЗНЫХ типов совпадают META-цвета (ema/hma/atr/dpo/roc = #d29922; sma/dema/edsma/kijun/mfi/chop = #58a6ff; wma/tema/tma/vama/alma = #bc8cff…) — старый проход красил только дубликаты ОДНОГО типа, стратегия ema+hma рисовала две неразличимые линии. Теперь один глобальный проход по cfg темп-лейаута: первый заявленный цвет держится (канонический META остаётся), каждый ПОСЛЕДУЮЩИЙ cfg, чей первый line-выход повторяет занятый цвет, перекрашивается из палитры; ЯВНЫЙ выбор пользователя (outputStyles из сохранённого пресета) уважается и не трогается. Модальный путь: палитра CP_PALETTE очищена от дубликатов, случайный fallback заменён детерминированным поиском неиспользуемого hue. НЕ ТРОНУТО: per-candle POC, vol(x)-семантика v444, все 20 семей v452, 5 оценок v453, 10 линий v454, NS/XS лимиты, зелёная пилюля, риски/близость v450, watcher-механика. Регресс: reg_v456.js 39/39 (mk/lvs/cci/sideways против независимых эталонов на clean+ties+NaN-данных; XS-хиты ema/sma/atr/rsi между рунерами — тот же объект массива; pack-пропсы fast==generic бит-в-бит); парити борда поиска v455↔v456 — EXACT MATCH; node --check. --><!-- -->
+<!-- V455 — ИНВЕНТ УСКОРЕН В НЕСКОЛЬКО РАЗ (бит-в-бит та же математика). Запрос юзера: «Инвент стал очень медленным. 50 в сек где-то. Надо улучшить кратно». Профиль CPU одиночного шарда (411 полных evals + 1372 скрина за 21.8с = ровно те самые ~50/с) показал ДВА корня: ① ~45% времени — свежие сборы серий академических U28-геттеров, добавленных в v451-v454: один промах кэша стоил 100-500мс (tsn 534мс, nw 289мс, lvs 162мс, pe 141мс на прогон), потому что TSN пересортировывала НОВУЮ копию O(w²) массива склонов на КАЖДОМ баре (~120МБ мусора на прогон), PE заводила Map + ~p строк String.fromCharCode на бар, HPT пересобирала LDLᵀ-факторизацию всей pentadiagonal системы на каждом баре (внутренние факторы НЕ зависят от длины окна), NW пересчитывала exp() для каждого сдвига каждого бара (веса зависят только от сдвига), LVS аллоцировала+сортировала новый массив |resid| на бар и пересчитывала константные tricube-степени, YZ пересчитывала 4 логарифма на элемент окна на бар, PSR аллоцировала Float64Array(p) на бар. ВСЁ переписано с точным сохранением арифметики (те же выражения, те же порядки суммирования, те же ветки классификации): TSN — скользящее мультмножество склонов (значение склона живёт при сдвиге окна, т.к. знаменатель относительный; bucket-очередь списывает ровно w−1 слотов за шаг — доказано) + точный k-й порядок (3-way partition, median-of-3) вместо полной сортировки копии на каждом баре; PE — упаковка ординал-паттерна в одно base-6 число + плоские счётчики (порядок первого входа сохранён — сумма H идёт по той же последовательности, что и Map); HPT — внутренняя факторизация считается ОДИН раз на λ, на бар решаются только 2 граничные строки + forward/tau/back; NW — таблица гауссовых весов строится один раз (те же входы exp → те же биты) + константная сумма весов внутреннего окна в том же порядке накопления; LVS — обе tricube-формы (u*u*u и Math.pow — в оригинале РАЗНЫЕ выражения!) предвычислены дословно, медиана в переиспользуемом буфере; YZ — логи считаются один раз на бар + префикс-валидность O(1) на окно; MK/PSR — типированные закрытия и поднятые буферы. Парити-снапшот 105 случаев × 3 датасета (130 795 элементов, точное сравнение экспоненциальных строк) — 0 расхождений; микробенчмарк сборов: tsn(100) 1005→182мс, nw(40) 477→6мс, lvs(200) 519→195мс, pe(100,5) 219→87мс, yz 32→8мс, hpt 56→30мс. ② NS-кэш серий узлов: LRU вместо FIFO + булевы серии (&&, ||, сравнения, RangeCheck, !) исключены из кэша — они пересобираются за один O(n) проход (~0.1мс), но занимали ТОТ ЖЕ слот бюджета, что и дорогой индикаторный лист, и вымывали его: было 35% puts вытеснялось, hit rate 43% → стало 0 вытеснений, дорогие серии живут. Скорость инвента (одиночный шард, те же семена): 3000 баров 50→67-69/с (×1.4), 10 000 баров 18→38/с (×2.1), 20 000 баров 16→39/с (×2.4) — чем больше история, тем больше выигрыш; в браузере выигрыш дополнительно умножается на число шардов воркер-пула. НЕ ТРОНУТО: per-candle POC, vol(x)-семантика v444, все 20 семей v452, 5 оценок v453, 10 линий v454, фикс «пары сотен» v454 (LAB_SIGNALS/бюджет резюме), зелёная пилюля, риски/близость v450, темп-лейаут, watcher-механика, NS/XS лимиты памяти (64МБ/48МБ — расход не вырос). --><!-- V453 — EOM/FORCE «ПНЛ ДО НУЛЯ» НАЙДЕН И УБИТ + 5 АКАДЕМИЧЕСКИХ ОЦЕНОК + СУХОСТЬ. Запрос юзера: «eom и force index в инвенте показывают отличный пнд, а как я их запустил на том же промежутке на том же асете и тф, то сразу жропнулись до нуля. Такого не может быть — остальные работают ок, только некоторые как-то не то»; «Еще добавь 5 новых кривых. Поищи научные работы с новыми индикаторами, обскурные, но с претензией. Такие работы что не на слуху, но с результатами»; «просмотри код файла и постарайся уменьшить его. Dry. Но смотри, чтобы ничего не сломать». ① КОРЕНЬ БАГА — КЭШ-СИГНАТУРА БЕЗ VOLUME: gsSig (сигнатура датасета для NS/GS кэшей серий движка) хэшировала ТОЛЬКО close+time — два датасета с одинаковыми close, но РАЗНЫМ VOLUME делили ВСЕ записи кэша: серии eom/force_index/vwls/kvo/mfi/obv/vwma/vwap…, построенные на одном объёме, отдавались рунерам на другом. Реальный сценарий: экспорт графика несёт vol=0, пока серия volume не дофетчилась (ватчер Active / boot-кики стартуют раньше), и каждый последующий ран редактора видел eom/force ≡ 0 → кроссы нуля не стреляют → 0 сделок → PnL РОВНО 0; инвент же искал при живом volume — «в инвенте отличный пнд». Price-only семьи (rsi/macd/ema/linreg…) иммунны — «остальные работают ок, только некоторые». Подтверждено тестом на реальном ETH 12h: до фикса прогон «real → zero» отдавал zero-рунеру 1728 сигнала real-данных (отравление кэша), после фикса zero-рунер честно даёт 0 сигналов, а real-рунер после zero НЕ отравлен (bit-в-bit 1728). Фикс: сигнатура покрывает open/high/low/close/volume (страта 96 баров + хвост 3 — V447 tail-fix сохранён). ЧЕСТНАЯ ДИАГНОСТИКА: VOLUME_FNS редактора дополнен eom/kvo/vwls/vwlr/pvt/rvol/nvi/pvi — датасет без volume теперь предупреждает «volume crosses never trigger → 0 trades / PnL 0. Wait for the volume bars to load…» для ВСЕХ объёмных семей, не только mfi/obv/vwap. ② 5 АКАДЕМИЧЕСКИХ ОЦЕНОК (научные работы, вся поверхность как у U28: геттеры с XS-кэшем, resolveSeriesValue, _buildSeriesVec, evaluateCallDispatch, KNOWN_FUNCTION_NAMES, кирпичи-панели в DSL_SPECS, _PICKER_SHORT, tmap темп-лейаута, gen_* шаблоны Invent: 5 фильтров + 3 сигнала): yz(p) — Yang & Zhang 2000 «Drift-independent volatility estimation based on high, low, open and close prices»: σ²_overnight + k·σ²_open-to-close + (1−k)·σ²_Rogers-Satchell, k = 0.34/(1.34+(N+1)/(N−1)), вывод %/бар — переживает гэпы, которые close-оценки пропускают; psr(p, sr*) — Probabilistic Sharpe Ratio Bailey & López de Prado 2012 (The Sharpe Ratio Efficient Frontier, J.Risk): Φ((SR̂−SR*)·√(n−1)/√(1−γ3·SR̂+(γ4−1)/4·SR̂²)), SR̂ пер-барный, γ4 НЕ-избыточный, Φ через erfc — ряд (|x|≤1.5) + DLMF 7.9 S-дробь (модифицированный Ленц) — машинная точность ≤1.1e-16 на 12 эталонах против libm, БЕЗ табличных аппроксимаций (правило точных значений); vr(p,q) — Variance Ratio Lo & MacKinlay 1988 с оверлап-дебиасом m=q(p−q+1)(1−q/p): >1 моментум, <1 mean reversion, ≈1 случайное блуждание; pe(p,m) — Permutation Entropy Bandt & Pompe 2002 (PRL 88(17)): ординальные паттерны m последовательных close (задержка 1), ничьи — по индексу (конвенция ≤ статьи), H/ln(m!)·100, низкая = упорядоченный/трендовый рынок; mk(p) — Mann-Kendall trend-test Z (Mann 1945/Kendall 1975) с tie-поправкой (n(n−1)(2n+5)−Σt(t−1)(2t+5))/18, (S∓1)/√Var, ±2 = 95% значимость, p кап 100 (O(p²)). РЕГРЕСС reg_v453.js 54/54: каждый геттер против НЕЗАВИСИМОЙ эталонной реализации (свежий код в тесте) на синтетике + real ETH 12h (макс. ошибка 6.9e-14; vr/pe/mk — 0.0e+0); каждая семья ТОРГУЕТ на real ETH (yz +34.7%, psr +10.0%, mk −28.5% — конечные); геном юзера и MASS/KVO/MACD-стратегии — v452↔v453 bit-в-bit по сигналам/PnL (смена сигнатуры не трогает значения, только ключи кэша); валидатор принимает 5 новых имён. ③ СУХОСТЬ (юзер: «постарайся уменьшить его. Dry»): 112 старых баннеров версий ≤V444 (359KB = 3.8% файла) сжаты до однострочников; ПОЛНЫЕ тексты заархивированы в scripts/v453/banner_archive.txt; файл −337KB (−3.5%) при нулевых поведенческих изменениях. node --check 15/15 блоков; browser smoke: boot 0 pageerror, 5 геттеров живы на 600 барах в-странице, Lab-модалка открывается, bgWatch version v453. НЕ ТРОНУТО: per-candle POC, зелёная «✓ done» пилюля инвента, vol(x)-семантика v444, все 20 семей v452, риски/близость v450, темп-лейаут, watcher-механика v448-v450.
 <!-- V452 — 20 НЕОБЫЧНЫХ ПОЛУЗАБЫТЫХ ИНДИКАТОРОВ + РАН ИЗ АКТИВНОГО МЕНЯЕТ ТФ + БЕЗ ТОАСТОВ ЗАГРУЗКИ. Запрос юзера: «Еще 20 необычных, полузабытых, с другими принципами нежели текущие индикаторы. Еще когда в активном я запускаю стратегию и меня выкидывает на главную, то таймфрейм не меняет на тот что там был. Еще убери тоасты загрузок стратегии. Тоаст загрузки движка зеленый тоже убери». ① 20 НОВЫХ СЕМЕЙСТВ (принципы, которых в каталоге НЕ БЫЛО — никаких повторов v451: counting/number theory/projection/regression stats/polynomial lag/band-pass/asymmetric stops/pivot grids): inertia (Blau Inertia — RVI от LSMA-конца, p/r/s, −100..100), vhf (Vertical Horizontal Filter 1991 — (размах close)/(Σ|Δclose|), трендовость одним числом), pfe (Polarized Fractal Efficiency Ханнулы — знаковая эффективность пути, EMA5), rwi (Random Walk Index Поулоса — pack {hi,lo}: (h−min)/(avgRange·√p), >1 = ход против случайного блуждания), td_seq (DeMark TD Sequential SETUP-счётчик — pack {up,down}, 9 = истощение), tdrp (Demark Range Projection — pack {hi,lo}, прогноз H/L СЛЕДУЮЩЕГО бара из OHLC ПРЕДЫДУЩЕГО, без lookahead), pno (Prime Number Oscillator — расстояние от high до ближайшего простого сверху минус от low до простого снизу, решето ≤20M, дальше честный NaN), cam (Camarilla Equation 1989 — pack {h4,h3,l3,l4} от предыдущего бара), hilo (Gann High-Low Activator — стоп-и-реверс линия: SMA(high) сверху / SMA(low) снизу), safezone (Elder SafeZone — pack {long,short}: стопы от СРЕДНЕГО проникновения за прошлый low/high с коэф. k, храповик), ckstop (Chande Kroll 1994 — pack {hi,lo}: WMA(highest−m·ATR)/WMA(lowest+m·ATR), p/m/q), asi (Wilder Accumulative Swing Index — накопленное свинг-давление с открытиями, T-константа параметром), r2 (Chande R-Squared — качество OLS-тренда 0..1), gapo (Gopalakrishnan Range Index — SMA(ln(h−l)), лог-диапазон), tii (Trend Intensity Index — ДВУХОКОННАЯ конструкция ma=60/dev=30: доля положительных отклонений close от SMA(60) за 30 баров; наивная однооконная версия ВЫРОЖДАЛАСЬ В КОНСТАНТУ 50 — Σотклонений от собственного среднего всегда 0 — найдено тестом на реальном ETH), vidya (Chande VIDYA — EMA с α·|CMO|), laguerre (фильтр Лагерра Элерса — 4-членный полиномиальный каскад с γ), roof (Roofing filter Элерса — band-pass: 2-полюсный high-pass (l2) → SuperSmoother (l1) = детрендированная циклическая волна), ifish (Inverse Fisher на RSI — 0.1(RSI−50) → WMA(9) → обратное преобразование Фишера, −1..1), ac (Accelerator Oscillator Билла Вильямса — AO − SMA(AO,5), «момент момента»). ВСЯ ПОВЕРХНОСТЬ: геттеры движка (U28-конвенции: Float64Array, NaN-warmup, кэш рунера + XS-кэш кандидатов), resolveSeriesValue, вектор-зеркала _buildSeriesVec, скалярный evaluateCallDispatch, _packPropFast для 6 pack-семейств (rwi/td_seq/tdrp/cam/safezone/ckstop), PACK_CALLS, KNOWN_FUNCTION_NAMES (+20), кирпичи-панели в DSL_SPECS (7 оверлеев + 13 панелей), _PICKER_SHORT, tmap (темп-лейаут из стратегии ставит правильные кирпичи), 17 signal- и 15 filter-шаблонов Invent (gen_*). ② РЕГРЕСС v452: reg_v452.js 64/64 — КАЖДЫЙ геттер против НЕЗАВИСИМОЙ эталонной реализации (свежий код в тесте) на синтетике с вырожденными барами: максимум относительной ошибки 2e-12 (vii — дрейф бегущей суммы SMA; остальное 0/1e-15); tdrp/cam — точность на копейку + проверка «не зависит от будущего среза»; td_seq — точные счётчики; pno — против решета на пробных делениях; валидатор не ругается на 20 имён; каждая семья ТОРГУЕТ на реальном ETH 12h (1017-3981 баров, сигналы+PnL конечные); rwi(14).hi через member access == pack бит-в-бит. Найдены и убиты тестом: off-by-one в скользящей сумме vhf (стирание Δ(i−p) при i=p читало data[−1] → TypeError) и вырождение tii. РЕГРЕСС v451↔v452 41/41 (reg_v451_vs_452.js): три «нет-сигнала» стратегии (MASS 12h/1d, KVO 1d, MACD 1d/12h) — сигналы/сделки/PnL/DD бит-в-бит, risks (pct/flipPx/rank/drift) и proximity точные поля не тронуты, v451-семейства торгуют. node --check всех 15 блоков. ③ РАН ИЗ АКТИВНОГО ТЕПЕРЬ МЕНЯЕТ ТФ («таймфрейм не меняет на тот что там был»): кнопка 📐▶ передавала r.sym/r.tf ТОЛЬКО при scopeSym/scopeTf=true — ватчер «только тикер» (scopeTf=false) давал wantTf='' и ТФ не переключался вовсе. Теперь ран всегда идёт на СОБСТВЕННЫЕ оси записи (r.sym/r.tf — те, что видны в группе/подгруппе карточки): флаги скоупа говорят, ГДЕ ЖИВЁТ ватчер, а не куда его ранить; плюс нормализация ТФ как в диалоге ('1M' остаётся, остальное lower-case) — старые записи с '12H' тоже переключают. ④ ТОАСТЫ ЗАГРУЗКИ СТРАТЕГИИ УДАЛЕНЫ: «running on the chart · SYM tf (switched)» → console.info; «chart switch unavailable — ran on the current chart» и «the chart did not switch … in 15s» → console.warn (честный фолбэк-путь в редактор остался, без плашки); «loaded into the Editor» (✎ карточки) и «Strategy loaded into the editor» (→ Editor на доске) — без тостов, редактор сам и есть ответ; авто-публикация темп-лейаута после рана осталась, её тост «temp layout … (from run)» → console.info. ЗЕЛЁНАЯ ПЛАШКА ЗАГРУЗКИ ДВИЖКА «⏳ backtesting N bars on a worker thread…» (ind-dsl-errbox.ok) удалена — зона вывода не перетирается, результат приходит сам; зелёная пилюля «✓ done» инвента НЕ тронута (её юзер просил оставить в v393). Чип марок, бэйдж Active, «watching: …» (предупреждение об asleep при добавлении ватчера) — на месте.
 <!-- V451 — ФЛИП/БЛИЗОСТЬ СТАНОВЯТСЯ ВЕРОЯТНОСТЯМИ + ПОРЯДОК БОРДА ИНВЕНТА = FINALSCORE + 10 НОВЫХ ИНДИКАТОРОВ + 3 НОВЫЕ КРИВЫЕ. Запрос юзера: «Флипы и близость сигнала все еще неправильны. Теперь 79% пишет флип. Ну смешно. И это на дневке бтс. Еще походу в инвенте сломались очки. Раньше список хоть плюс минус был по пнл топ, немного иначе, но все же напоминал, а щас вообще рандом какой-то. На втором месте вообще -100% с ликвидацией. Еще добавь 10 новых индикаторов в приложение (и дсл с инвентом). Но чтобы были не похожи на текущие. И еще 3 новых кривых. Тоже желательно другие (но не рваные)». ① ЧИП ФЛИПА = ВЕРОЯТНОСТЬ: «flip 79%» читался как вероятность, а был ХОДОМ ЦЕНЫ (дистанция до точной флип-цены) — путаница дистанции и вероятности устранена: чип теперь показывает P(входной кросс умирает за ≤5 закрытых баров) — DRIFT-ПОДПРАВЛЕННЫЙ БУТСТРАП на собственных изменениях пары: остаточная база = 40 реальных по-барных изменений diff пары (точно, на данных движка), каждый путь = drift3 (среднее последних 3 изменений — текущий импульс пары) + центрированный остаток на бар, 600 сидированных путей (mulberry32 от сигнал-времени + бар-времени + стороны — детерминировано: те же данные → то же число). Свежий кросс с импульсом → большинство путей выживает → низкий %; пара, сходящаяся к нулю → высокий %. Точная флип-цена + перцентиль фитилей НЕ пропали — уехали в тултип и остались на лейблах меток (там они и были запрошены юзером). Уровень (high/mid/low) теперь от вероятности (≥65/≥35). Аналогично близость: «sig NN%·5b» = P(вход стреляет за ≤5 баров), «sig now» если кросс уже по нужную сторону нуля. ② ПОРЯДОК ФИНАЛЬНОГО БОРДА ИНВЕНТА (воркер-пул): _labFinalize сливал шардовые доски сортировкой по SEARCH-fitness (min(train,test) окно поиска), при этом пилюли показывали FULL-период PnL → список выглядел случайным относительно своих чисел, а стратегия, ликвидировавшаяся на полной истории, могла сидеть на #2 (поисковый фитнес у неё высокий). Каждый шард УЖЕ финализируется честно (selectFinalBoard + полный рескор + finalScore идут внутри lab.run() воркера) — слияние теперь сортирует по finalScore (full-период PnL − DD-штраф; фолбэк rank/fitness), семейственный кап [2,3,4,5] + бюджет 16 строк против 8-шардового флуда близнецов, seed-строка остаётся внизу. Число в шапке строки = finalScore (тултип объясняет), лайв-борд во время рана остаётся поисковым порядком. ③ 10 НОВЫХ ИНДИКАТОРОВ (DSL + кирпичи-панели + пикер + generic-адаптеры Invent, все из семейств, которых не было): CMO (Chande Momentum — симметричный момент −100..100 без сглаживания внутри окна), Qstick (SMA тел свечей), SMI (Blau Stochastic Momentum — двойное сглаживание позиции close к середине окна, −100..100), KST (Know Sure Thing — 10·SMA(ROC10)+15·SMA(ROC15)+20·SMA(ROC20)+30·SMA(ROC30,15)), PVO (PPO от ОБЪЁМА: line/signal/hist — % темпа объёма), Ulcer Index (RMS просадки от максимального close окна — риск «глубина×длительность»), ConnorsRSI (композит: RSI(close,3) + RSI(streak,2) + PercentRank(ROC(1),100)), Elder Ray (bull/bear power против EMA: high−ema / low−ema), Ehlers COG (центр гравитации окна с EMA-сглаживанием), Chande Forecast Osc (close против МНК-конца окна, % цены). ④ 3 НОВЫЕ КРИВЫЕ (оверлеи, гладкие, из другого класса, чем sma/ema/hma/alma/jma/edsma/kama): McGinley Dynamic (адаптив с (c/md)^4 — прилипает к цене без пилы), Ehlers Super Smoother (2-полюсный фильтр Элерса — самый плоский отклик в классе), Sine-Weighted MA (веса sin(π(k+1)/(n+1)) — колокол без рваных краёв). Все три — и кирпичи (Overlay), и DSL (mcgd/ssf/sinwma), и generic-адаптеры Invent; вектор-путь диспетчера, _rsvPure и evaluateCallDispatch синхронизированы (те же геттеры, те же NaN-фолбэки); tmap знает все 13 имён (временный лэйаут из стратегии ставит правильные кирпичи); PACK_CALLS пополнили pvo/elderray (возврат pack-объекта). РЕГРЕСС: node-тесты (паритет 13 новых геттеров против независимых эталонных реализаций на синтетике; вероятность флипа: свежий кросс с импульсом → ниже, чем у сходящейся пары; детерминизм сидов; KNOWN_FUNCTION_NAMES — валидатор не ругается на новые имена; борт-порядок слияния шардов по finalScore), vm.Script всех блоков, браузерный смоук.
 -->
@@ -96761,10 +96761,11 @@ class ChartFactory {
                         // default color is already used by another indicator.
                         // If the default color is unique, keep it (don't override
                         // EMA's orange with a palette color).
+                        // V456 — deduplicated (the old list repeated 5 colors,
+                        // wasting scan slots) — same visual order otherwise.
                         const CP_PALETTE = [
-                            '#58a6ff','#d29922','#3fb950','#bc8cff','#bc8cff',
-                            '#58a6ff','#d29922','#3fb950','#bc8cff','#bc8cff',
-                            '#f85149','#58a6ff','#3fb950','#8d6e63','#78909c',
+                            '#58a6ff','#d29922','#3fb950','#bc8cff','#f85149',
+                            '#8d6e63','#78909c',
                         ];
                         const firstOut = meta.outputs?.[0];
                         // FIX V51-color-override: use the ACTUAL color the user
@@ -96784,7 +96785,13 @@ class ChartFactory {
                                 if (!usedColors.has(c.toLowerCase())) { pickedColor = c; break; }
                             }
                             if (!pickedColor) {
-                                pickedColor = `hsl(${Math.floor(Math.random() * 360)}, 65%, 55%)`;
+                                // V456 — deterministic unused-hue scan instead of
+                                // a random pick that could repeat a used color
+                                for (let h = 0; h < 360 && !pickedColor; h += 24) {
+                                    const c = `hsl(${h}, 65%, 55%)`;
+                                    if (!usedColors.has(c.toLowerCase())) pickedColor = c;
+                                }
+                                if (!pickedColor) pickedColor = `hsl(${Math.floor(Math.random() * 360)}, 65%, 55%)`;
                             }
                             styleConfig[firstOut.name].color = pickedColor;
                         }
@@ -133331,20 +133338,35 @@ function _xsBytesOf(v) {
 // series value space includes false/0/NaN, so a plain null won't do).
 const NS_MISS = Symbol('ns-miss');
 
+// V455 — LRU instead of FIFO: the search's hot set is the CURRENT chain's
+// subtree neighborhood (mutants reuse the parent's unchanged subtrees and
+// the seg-profile backtests reuse the full-slice builds) — refreshing on
+// hit keeps that set resident instead of evicting it by arrival order.
+// Measured on the v454 engine: 35% of puts evicted, 43% hit rate — the
+// expensive indicator leaves kept getting flushed by cheap boolean series.
+// Same limits, same accounting (NS_BMAP holds per-key bytes; the Map's own
+// insertion order is the eviction queue).
+const NS_BMAP = new Map();
+const NS_BOOL_OPS = new Set(['&&', '||', '<', '<=', '>', '>=', '==', '!=']);
 function nsPut(key, val, bars) {
   const bytes = bars * 8 + 96;
+  const prev = NS_BMAP.get(key);
+  if (prev !== undefined) { NS_BYTES_TOTAL -= prev; NS_BMAP.delete(key); NS_CACHE.delete(key); }
   if (NS_BYTES_TOTAL + bytes > NS_BYTE_LIMIT || NS_CACHE.size >= NS_COUNT_LIMIT) {
     const target = NS_BYTE_LIMIT * 0.85;
     let drops = 0;
     while (NS_BYTES_TOTAL > target || NS_CACHE.size >= NS_COUNT_LIMIT) {
-      const head = NS_BYTES.shift();
-      if (!head) break;
-      if (NS_CACHE.delete(head[0])) { NS_BYTES_TOTAL -= head[1]; NS_STATS.evicted++; drops++; }
+      const head = NS_CACHE.keys().next().value;
+      if (head === undefined) break;
+      NS_CACHE.delete(head);
+      NS_BYTES_TOTAL -= NS_BMAP.get(head) || 0;
+      NS_BMAP.delete(head);
+      NS_STATS.evicted++; drops++;
       if (drops > 2000) break;
     }
   }
   NS_CACHE.set(key, val);
-  NS_BYTES.push([key, bytes]);
+  NS_BMAP.set(key, bytes);
   NS_BYTES_TOTAL += bytes;
   NS_STATS.puts++;
 }
@@ -133499,6 +133521,62 @@ function _civilFromUTCSec(tSec) {
   const w   = (((days % 7) + 7) % 7 + 4) % 7;                    // 1970-01-01 = Thu(4)
   void y;
   return { d, mo: m, h, mi, w };
+}
+
+// V455 — shared scratch for the heavy U28 getters (single-threaded per
+// tab/worker; every user resets exactly the slots it touched).
+const PE_POW6 = [1, 6, 36, 216, 1296, 7776];
+const PE_COUNTERS = new Int32Array(46656);
+const MK_TIES = new Map();
+
+// V456 — exact k-th order statistic (Hoare quickselect, median-of-3 pivot,
+// tail recursion on the smaller side). Returns the same NUMBER a full
+// numeric sort would place at index k; the buffer is left reordered (callers
+// never reuse it afterwards).
+function _qsKth(a, lo, hi, k) {
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    const x = a[lo], y = a[mid], z = a[hi];
+    let pivot = y;
+    if ((x <= y && y <= z) || (z <= y && y <= x)) pivot = y;
+    else if ((y <= x && x <= z) || (z <= x && x <= y)) pivot = x;
+    else pivot = z;
+    let i = lo, j = hi;
+    while (i <= j) {
+      while (a[i] < pivot) i++;
+      while (a[j] > pivot) j--;
+      if (i <= j) { const t = a[i]; a[i] = a[j]; a[j] = t; i++; j--; }
+    }
+    if (k <= j) hi = j;
+    else if (k >= i) lo = i;
+    else return a[k];
+  }
+  return a[k];
+}
+// V455 — exact k-th smallest selection (3-way partition, median-of-3
+// pivots): returns the element a full numeric sort would place at index
+// k. Selection is exact by definition — the same value sorted[k] holds —
+// no approximation anywhere.
+function _kthSmallest(a, k, len) {
+  let lo = 0, hi = len - 1;
+  for (;;) {
+    if (lo === hi) return a[lo];
+    const mid = lo + ((hi - lo) >> 1);
+    if (a[hi] < a[lo]) { const t = a[lo]; a[lo] = a[hi]; a[hi] = t; }
+    if (a[mid] < a[lo]) { const t = a[lo]; a[lo] = a[mid]; a[mid] = t; }
+    if (a[hi] < a[mid]) { const t = a[mid]; a[mid] = a[hi]; a[hi] = t; }
+    const pivot = a[mid];
+    let lt = lo, gt = hi, i = lo;
+    while (i <= gt) {
+      const v = a[i];
+      if (v < pivot) { const t = a[lt]; a[lt] = a[i]; a[i] = t; lt++; i++; }
+      else if (v > pivot) { const t = a[gt]; a[gt] = a[i]; a[i] = t; gt--; }
+      else i++;
+    }
+    if (k < lt) hi = lt - 1;
+    else if (k > gt) lo = gt + 1;
+    else return pivot;
+  }
 }
 
 class StrategyRunner {
@@ -134481,7 +134559,6 @@ class StrategyRunner {
     }
 
     this._emaSeries[key] = series;
-    return series;
     this._xsPut('ema', key, series);
     return series;
   }
@@ -134509,7 +134586,6 @@ class StrategyRunner {
     }
 
     this._smaSeries[key] = series;
-    return series;
     this._xsPut('sma', key, series);
     return series;
   }
@@ -134552,7 +134628,6 @@ class StrategyRunner {
     }
 
     this._atrSeries[key] = series;
-    return series;
     this._xsPut('atr', key, series);
     return series;
   }
@@ -134745,7 +134820,6 @@ class StrategyRunner {
     }
 
     this._rsiSeries[key] = series;
-    return series;
     this._xsPut('rsi', key, series);
     return series;
   }
@@ -134770,7 +134844,6 @@ class StrategyRunner {
     }
 
     this._wmaSeries[key] = series;
-    return series;
     this._xsPut('wma', key, series);
     return series;
   }
@@ -134806,7 +134879,6 @@ class StrategyRunner {
     }
 
     this._vwmaSeries[key] = series;
-    return series;
     this._xsPut('vwma', key, series);
     return series;
   }
@@ -134901,7 +134973,6 @@ class StrategyRunner {
 
     const series = this.wmaOverSeries(diff, sq);
     this._hmaSeries[key] = series;
-    return series;
     this._xsPut('hma', key, series);
     return series;
   }
@@ -134922,7 +134993,6 @@ class StrategyRunner {
     }
 
     this._demaSeries[key] = series;
-    return series;
     this._xsPut('dema', key, series);
     return series;
   }
@@ -134946,7 +135016,6 @@ class StrategyRunner {
     }
 
     this._temaSeries[key] = series;
-    return series;
     this._xsPut('tema', key, series);
     return series;
   }
@@ -136540,40 +136609,89 @@ class StrategyRunner {
     this._u28Series[key] = series;
     if (n === 0) return series;
 
+    // V455 — the banded LDLᵀ factors of (I + λKᵀK) are INDEPENDENT of the
+    // window length for every row that is not in the last two positions
+    // (the boundary classes t1/t2/−2λ only touch i = m−2 and i = m−1), so
+    // the interior factorization runs ONCE per λ and each bar only solves
+    // the two boundary rows plus the forward/tau/back substitution — the
+    // same expressions in the same order, bit-identical output.
     const W = Math.min(n, 1200);
-    const d = new Float64Array(W), l1 = new Float64Array(W), l2 = new Float64Array(W);
-    const z = new Float64Array(W), tau = new Float64Array(W);
+    const cn = new Float64Array(n);
+    for (let i = 0; i < n; i++) cn[i] = this.data[i].close;
+    const dI = new Float64Array(W), l1I = new Float64Array(W), l2I = new Float64Array(W);
     const t0 = 1 + 6 * lam, t1 = 1 + 5 * lam, t2 = 1 + lam;
+    for (let i = 0; i < W; i++) {
+      const a11 = (i === 0) ? t2 : (i === 1) ? t1 : t0;
+      const a10 = (i >= 1) ? ((i === 1) ? -2 * lam : -4 * lam) : 0;
+      const a20 = (i >= 2) ? lam : 0;
+      if (i === 0) { dI[0] = a11; continue; }
+      let mi = 0, li = 0;
+      if (i >= 2) {
+        mi = a20 / dI[i - 2];
+        li = (a10 - mi * l1I[i - 1] * dI[i - 2]) / dI[i - 1];
+      } else {
+        li = a10 / dI[i - 1];
+      }
+      l1I[i] = li; l2I[i] = mi;
+      dI[i] = a11 - li * li * dI[i - 1] - (i >= 2 ? mi * mi * dI[i - 2] : 0);
+    }
+    const z = new Float64Array(W), tau = new Float64Array(W);
     for (let t = 0; t < n; t++) {
       const m = Math.min(W, t + 1);
       const off = t - m + 1;
-      if (m < 3) { series[t] = this.data[t].close; continue; }
-      // banded LDLᵀ of (I + λKᵀK): sub-diagonals A[i][i-1], A[i][i-2]
-      for (let i = 0; i < m; i++) {
-        const a11 = (i === 0 || i === m - 1) ? t2 : (i === 1 || i === m - 2) ? t1 : t0;
-        const a10 = (i >= 1) ? ((i === 1 || i === m - 1) ? -2 * lam : -4 * lam) : 0;
+      if (m < 3) { series[t] = cn[t]; continue; }
+      const m2 = m - 2, m1 = m - 1;
+      // boundary row m−2 — the classic classification at i = m−2 (the
+      // recurrence only reads interior rows ≤ m−3, all precomputed)
+      let D2, L1a, L2a;
+      {
+        const i = m2;
+        const a11 = (i === 0 || i === m1) ? t2 : (i === 1 || i === m2) ? t1 : t0;
+        const a10 = (i >= 1) ? ((i === 1 || i === m1) ? -2 * lam : -4 * lam) : 0;
         const a20 = (i >= 2) ? lam : 0;
-        if (i === 0) { d[0] = a11; continue; }
         let mi = 0, li = 0;
         if (i >= 2) {
-          mi = a20 / d[i - 2];
-          li = (a10 - mi * l1[i - 1] * d[i - 2]) / d[i - 1];
+          mi = a20 / dI[i - 2];
+          li = (a10 - mi * l1I[i - 1] * dI[i - 2]) / dI[i - 1];
         } else {
-          li = a10 / d[i - 1];
+          li = a10 / dI[i - 1];
         }
-        l1[i] = li; l2[i] = mi;
-        d[i] = a11 - li * li * d[i - 1] - (i >= 2 ? mi * mi * d[i - 2] : 0);
+        L1a = li; L2a = mi;
+        D2 = a11 - li * li * dI[i - 1] - (i >= 2 ? mi * mi * dI[i - 2] : 0);
       }
-      // forward: L z = y; diagonal; back: Lᵀ τ = w
-      for (let i = 0; i < m; i++) {
-        z[i] = this.data[off + i].close - (i >= 1 ? l1[i] * z[i - 1] : 0) -
-               (i >= 2 ? l2[i] * z[i - 2] : 0);
+      // boundary row m−1 — its recurrence reads the m−2 scalars above
+      let D1, L1b, L2b;
+      {
+        const i = m1;
+        const a11 = (i === 0 || i === m1) ? t2 : (i === 1 || i === m2) ? t1 : t0;
+        const a10 = (i >= 1) ? ((i === 1 || i === m1) ? -2 * lam : -4 * lam) : 0;
+        const a20 = (i >= 2) ? lam : 0;
+        let mi = 0, li = 0;
+        if (i >= 2) {
+          mi = a20 / dI[i - 2];
+          li = (a10 - mi * L1a * dI[i - 2]) / D2;
+        } else {
+          li = a10 / dI[i - 1];
+        }
+        L1b = li; L2b = mi;
+        D1 = a11 - li * li * D2 - (i >= 2 ? mi * mi * dI[i - 2] : 0);
       }
-      for (let i = 0; i < m; i++) tau[i] = z[i] / d[i];
-      for (let i = m - 3; i >= 0; i--) {
-        tau[i] -= l1[i + 1] * tau[i + 1] + (i + 2 <= m - 1 ? l2[i + 2] * tau[i + 2] : 0);
+      // forward: L z = y — interior rows read the precomputed factors
+      for (let i = 0; i < m2; i++) {
+        z[i] = cn[off + i] - (i >= 1 ? l1I[i] * z[i - 1] : 0) - (i >= 2 ? l2I[i] * z[i - 2] : 0);
       }
-      series[t] = tau[m - 1];
+      z[m2] = cn[off + m2] - (m2 >= 1 ? L1a * z[m2 - 1] : 0) - (m2 >= 2 ? L2a * z[m2 - 2] : 0);
+      z[m1] = cn[off + m1] - L1b * z[m1 - 1] - (m1 >= 2 ? L2b * z[m1 - 2] : 0);
+      for (let i = 0; i < m2; i++) tau[i] = z[i] / dI[i];
+      tau[m2] = z[m2] / D2;
+      tau[m1] = z[m1] / D1;
+      // back: Lᵀ τ = w — the i+2 <= m−1 branch is always true for i ≤ m−3
+      for (let i = m1 - 2; i >= 0; i--) {
+        const A1 = (i + 1 === m2) ? L1a : l1I[i + 1];
+        const A2 = (i + 2 === m1) ? L2b : (i + 2 === m2) ? L2a : l2I[i + 2];
+        tau[i] -= A1 * tau[i + 1] + A2 * tau[i + 2];
+      }
+      series[t] = tau[m1];
     }
     this._xsPut('hpt', key, series);
     return series;
@@ -136596,25 +136714,71 @@ class StrategyRunner {
     this._u28Series[key] = series;
     if (n < w) return series;
 
+    // V455 — sliding pairwise-slope MULTISET. A slope (i,j) uses the
+    // RELATIVE denominator (j−i), so its VALUE survives the slide; each
+    // step only kills the w−1 pairs of the leaving bar and adds the w−1
+    // pairs with the entering bar. A pair's slot dies when its OLDER bar
+    // leaves the window (step older+w): a bucket queue retires exactly
+    // w−1 slots per step (init buckets hold 2w−1−t entries and every
+    // entry pushes one slot into w−1 future buckets — the two streams
+    // always total w−1), so the multiset stays EXACTLY the current
+    // window's pair slopes with zero re-sorting. The median is one exact
+    // k-th selection on a scratch copy instead of a fresh O(np·log np)
+    // sort of a fresh copy every bar — bit-identical output, ~15× less
+    // work and no per-bar garbage.
     const np = (w * (w - 1)) >> 1;
-    const slopes = new Float64Array(np);
-    const resid = new Float64Array(w);
-    for (let t = w - 1; t < n; t++) {
-      const off = t - w + 1;
+    const cn = new Float64Array(n);
+    for (let i = 0; i < n; i++) cn[i] = this.data[i].close;
+    const slotVal = new Float64Array(np);
+    const buckets = new Array(n + w);
+    // initial window [0..w−1]: the same nested fill order and formula as
+    // the classic pass; pair (i,j) retires when bar i leaves (step i+w)
+    {
       let k = 0;
       for (let i = 0; i < w; i++) {
-        const yi = this.data[off + i].close;
+        const yi = cn[i];
         for (let j = i + 1; j < w; j++) {
-          slopes[k++] = (this.data[off + j].close - yi) / (j - i);
+          slotVal[k] = (cn[j] - yi) / (j - i);
+          const e = i + w;
+          if (buckets[e] === undefined) buckets[e] = [k]; else buckets[e].push(k);
+          k++;
         }
       }
-      // median of pairwise slopes
-      const sorted = Float64Array.from(slopes).sort();
-      const slope = (np & 1) ? sorted[(np - 1) >> 1]
-        : 0.5 * (sorted[(np >> 1) - 1] + sorted[np >> 1]);
-      for (let i = 0; i < w; i++) resid[i] = this.data[off + i].close - slope * i;
-      const rs = Float64Array.from(resid).sort();
-      const icpt = (w & 1) ? rs[(w - 1) >> 1] : 0.5 * (rs[(w >> 1) - 1] + rs[w >> 1]);
+    }
+    const medWork = new Float64Array(np);
+    const resid = new Float64Array(w);
+    for (let t = w - 1; t < n; t++) {
+      if (t >= w) {
+        // slide: overwrite the w−1 retired slots with the entering bar's
+        // pairs (a, t); pair (a,t) dies when bar a leaves (step a+w)
+        const nb = cn[t];
+        const free = buckets[t];
+        let f = 0;
+        for (let a = t - w + 1; a < t; a++) {
+          const sl = free[f++];
+          slotVal[sl] = (nb - cn[a]) / (t - a);
+          const e = a + w;
+          if (buckets[e] === undefined) buckets[e] = [sl]; else buckets[e].push(sl);
+        }
+      }
+      medWork.set(slotVal);
+      let slope;
+      if (np & 1) {
+        slope = _kthSmallest(medWork, (np - 1) >> 1, np);
+      } else {
+        // even np: one selection at k2 orders the prefix [0..k2) into the
+        // k2 smallest values, so a[k1] = max of that prefix (exact) —
+        // one selection instead of two.
+        const k2 = np >> 1;
+        const hi = _kthSmallest(medWork, k2, np);
+        let lo = medWork[0];
+        for (let q = 1; q < k2; q++) if (medWork[q] > lo) lo = medWork[q];
+        slope = 0.5 * (lo + hi);
+      }
+      const off = t - w + 1;
+      for (let i = 0; i < w; i++) resid[i] = cn[off + i] - slope * i;
+      resid.sort();
+      const icpt = (w & 1) ? resid[(w - 1) >> 1] : 0.5 * (resid[(w >> 1) - 1] + resid[w >> 1]);
       series[t] = icpt + slope * (w - 1);
     }
     this._xsPut('tsn', key, series);
@@ -136716,17 +136880,26 @@ class StrategyRunner {
     if (n < w) return series;
 
     const xs = new Float64Array(w), ys = new Float64Array(w), ws = new Float64Array(w);
-    const rs = new Float64Array(w), sr = new Float64Array(w);
+    const rs = new Float64Array(w);
+    const medBuf = new Float64Array(w);
     const dmax = w - 1;
     for (let i = 0; i < w; i++) xs[i] = i;
+    // V455 — both tricube forms depend only on the slot i. The original
+    // uses TWO different expressions for them (initial fill: u*u*u;
+    // robustness passes: Math.pow((dmax−i)/dmax, 3)) — both are
+    // precomputed verbatim so every weight stays bit-identical.
+    const cn = new Float64Array(n);
+    for (let i = 0; i < n; i++) cn[i] = this.data[i].close;
+    const ws0 = new Float64Array(w), wsP = new Float64Array(w);
+    for (let i = 0; i < w; i++) {
+      const d = dmax - i;
+      const u = d / dmax;
+      ws0[i] = Math.pow(1 - u * u * u, 3);
+      wsP[i] = Math.pow(1 - Math.pow(d / dmax, 3), 3);
+    }
     for (let t = w - 1; t < n; t++) {
       const off = t - w + 1;
-      for (let i = 0; i < w; i++) {
-        ys[i] = this.data[off + i].close;
-        const d = dmax - i;                    // distance from the right edge
-        const u = d / dmax;
-        ws[i] = Math.pow(1 - u * u * u, 3);
-      }
+      for (let i = 0; i < w; i++) { ys[i] = cn[off + i]; ws[i] = ws0[i]; }
       let fit = 0, a = 0, b = 0;
       for (let pass = 0; pass < 3; pass++) {
         let sw = 0, swx = 0, swy = 0, swxx = 0, swxy = 0;
@@ -136743,13 +136916,20 @@ class StrategyRunner {
         }
         if (pass === 2) { fit = a + b * dmax; break; }
         for (let i = 0; i < w; i++) rs[i] = ys[i] - (a + b * xs[i]);
-        const med = (() => { const arr = Float64Array.from(rs, Math.abs).sort();
-          return (w & 1) ? arr[(w - 1) >> 1] : 0.5 * (arr[(w >> 1) - 1] + arr[w >> 1]); })();
+        // V455 — the median runs in place on a preallocated buffer (the
+        // original allocated + sorted a fresh Float64Array every bar)
+        // V456 — exact k-th order statistic (quickselect) instead of a full
+        // O(w·log w) sort; the selected value IS the sorted median (same
+        // multiset, selection is exact), so med is bit-identical.
+        for (let i = 0; i < w; i++) medBuf[i] = Math.abs(rs[i]);
+        const med = (w & 1)
+          ? _qsKth(medBuf, 0, w - 1, (w - 1) >> 1)
+          : 0.5 * (_qsKth(medBuf, 0, w - 1, (w >> 1) - 1) + _qsKth(medBuf, 0, w - 1, w >> 1));
         for (let i = 0; i < w; i++) {
           if (med <= 0) { ws[i] = ws[i] > 0 ? 1 : 0; continue; }
           const u = rs[i] / (6 * med);
           const rho = (u < 1) ? (1 - u * u) * (1 - u * u) : 0;
-          ws[i] = Math.pow(1 - Math.pow((dmax - i) / dmax, 3), 3) * rho;
+          ws[i] = wsP[i] * rho;
         }
       }
       series[t] = fit;
@@ -136776,16 +136956,31 @@ class StrategyRunner {
     if (n === 0) return series;
 
     const WIN = Math.min(n, Math.ceil(40 * h) + 1);
+    // V455 — the kernel weight K depends only on the offset (t−i)/h, so
+    // the gaussian table is built ONCE (identical exp inputs → identical
+    // bits) and each bar reduces to a dot product in the SAME summation
+    // order (i ascending = offsets descending). Interior bars share the
+    // constant full-window weight sum, accumulated in the same order the
+    // per-bar loop used — identical bits.
+    const K = new Float64Array(WIN);
+    for (let off = 0; off < WIN; off++) {
+      const u = off / h;
+      K[off] = Math.exp(-0.5 * u * u);
+    }
+    const cn = new Float64Array(n);
+    for (let i = 0; i < n; i++) cn[i] = this.data[i].close;
+    let wsumFull = 0;
+    for (let off = WIN - 1; off >= 0; off--) wsumFull += K[off];
     for (let t = 0; t < n; t++) {
-      const from = Math.max(0, t - WIN + 1);
-      let acc = 0, wsum = 0;
-      for (let i = from; i <= t; i++) {
-        const u = (t - i) / h;
-        const k = Math.exp(-0.5 * u * u);
-        acc += k * this.data[i].close;
-        wsum += k;
+      if (t < WIN - 1) {
+        let acc = 0, wsum = 0;
+        for (let i = 0; i <= t; i++) { const k = K[t - i]; acc += k * cn[i]; wsum += k; }
+        series[t] = acc / wsum;
+      } else {
+        let acc = 0;
+        for (let i = t - WIN + 1; i <= t; i++) acc += K[t - i] * cn[i];
+        series[t] = acc / wsumFull;
       }
-      series[t] = acc / wsum;
     }
     this._xsPut('nw', key, series);
     return series;
@@ -137322,24 +137517,40 @@ class StrategyRunner {
     this._u28Series[key] = series;
     if (n === 0) return series;
 
+    // V455 — each window element's four logs depend only on the BAR
+    // (open/prev-close, close/open, high/open, low/open), never on the
+    // window, so they are computed once per bar and the window loop
+    // becomes typed-array reads in the SAME accumulation order. The
+    // per-element validity test folds into a prefix invalid count —
+    // same boolean outcome, O(1) per window.
     const k = 0.34 / (1.34 + (p + 1) / (p - 1));
+    const d = this.data;
+    const co = new Float64Array(n), ch = new Float64Array(n), cl = new Float64Array(n), cc = new Float64Array(n);
+    const oR = new Float64Array(n), cR = new Float64Array(n), uH = new Float64Array(n), dL = new Float64Array(n);
+    const bad = new Int32Array(n);
+    for (let j = 0; j < n; j++) {
+      const b = d[j];
+      co[j] = b.open; ch[j] = b.high; cl[j] = b.low; cc[j] = b.close;
+      const vok = (b.open > 0) && (b.high > 0) && (b.low > 0) && (b.close > 0);
+      bad[j] = (j ? bad[j - 1] : 0) + (vok ? 0 : 1);
+      if (j > 0) {
+        oR[j] = Math.log(b.open / cc[j - 1]);
+        cR[j] = Math.log(b.close / b.open);
+        uH[j] = Math.log(b.high / b.open);
+        dL[j] = Math.log(b.low / b.open);
+      }
+    }
     for (let i = p; i < n; i++) {
+      const prevC = cc[i - p];
+      if (!(isFinite(prevC) && prevC > 0)) continue;
+      if (bad[i] - bad[i - p] !== 0) continue;
       let so = 0, so2 = 0, sc = 0, sc2 = 0, srs = 0;
-      let prevC = this.data[i - p].close;
-      let ok = isFinite(prevC) && prevC > 0;
-      for (let j = i - p + 1; ok && j <= i; j++) {
-        const b = this.data[j];
-        if (!(b.open > 0) || !(b.high > 0) || !(b.low > 0) || !(b.close > 0)) { ok = false; break; }
-        const oRet = Math.log(b.open / prevC);
-        const cRet = Math.log(b.close / b.open);
-        const u = Math.log(b.high / b.open);
-        const d = Math.log(b.low / b.open);
+      for (let j = i - p + 1; j <= i; j++) {
+        const oRet = oR[j], cRet = cR[j], u = uH[j], dd = dL[j];
         so += oRet; so2 += oRet * oRet;
         sc += cRet; sc2 += cRet * cRet;
-        srs += u * (u - cRet) + d * (d - cRet);
-        prevC = b.close;
+        srs += u * (u - cRet) + dd * (dd - cRet);
       }
-      if (!ok) continue;
       const vo = (so2 - so * so / p) / (p - 1);
       const vc = (sc2 - sc * sc / p) / (p - 1);
       const vrs = srs / p;
@@ -137370,12 +137581,17 @@ class StrategyRunner {
     this._u28Series[key] = series;
     if (n === 0) return series;
 
+    // V455 — the returns buffer is hoisted out of the bar loop (it is
+    // fully refilled before any read on every bar that reads it; a bar
+    // that bails out early never reads it) + typed closes.
+    const cnP = new Float64Array(n);
+    for (let i = 0; i < n; i++) cnP[i] = this.data[i].close;
+    const r = new Float64Array(p);
     for (let i = p; i < n; i++) {
       let s = 0, s2 = 0, ok = true;
-      const r = new Float64Array(p);
-      let prevC = this.data[i - p].close;
+      let prevC = cnP[i - p];
       for (let j = i - p + 1; j <= i; j++) {
-        const c = this.data[j].close;
+        const c = cnP[j];
         if (!(prevC > 0) || !(c > 0)) { ok = false; break; }
         r[j - (i - p + 1)] = c / prevC - 1;
         s += r[j - (i - p + 1)];
@@ -137475,30 +137691,42 @@ class StrategyRunner {
     const mFact = (() => { let f = 1; for (let t = 2; t <= m; t++) f *= t; return f; })();
     const lnM = Math.log(mFact);
     const idx = new Int32Array(m);
+    // V455 — the per-bar Map + String.fromCharCode(...idx) keys made PE
+    // the #2 hotspot (every bar allocated a Map, ~p strings and spread
+    // arrays). The ordinal pattern is packed into ONE base-6 integer
+    // (argsort ranks are < 6, so the packing is injective) counted in a
+    // flat scratch table; first-encounter order is kept in a small list,
+    // so the entropy sum iterates the SAME sequence the Map did —
+    // bit-identical output.
+    const cn = new Float64Array(n);
+    for (let i = 0; i < n; i++) cn[i] = this.data[i].close;
+    const cnt = p - m + 1;
+    const order = new Int32Array(cnt > 0 ? cnt : 1);
     for (let i = p - 1; i < n; i++) {
       const base = i - p + 1;
       let ok = true;
-      for (let t = 0; t < p; t++) if (isNaN(this.data[base + t].close)) { ok = false; break; }
+      for (let t = 0; t < p; t++) if (isNaN(cn[base + t])) { ok = false; break; }
       if (!ok) continue;
-      const hist = new Map();
-      const cnt = p - m + 1;
+      let nPat = 0;
       for (let s = 0; s < cnt; s++) {
         // stable ordinal rank: equal values keep index order (paper's ≤)
         for (let t = 0; t < m; t++) idx[t] = t;
         for (let a = 1; a < m; a++) {
-          const va = this.data[base + s + a].close;
+          const va = cn[base + s + a];
           let b = a - 1;
-          while (b >= 0 && this.data[base + s + idx[b]].close > va) { idx[b + 1] = idx[b]; b--; }
+          while (b >= 0 && cn[base + s + idx[b]] > va) { idx[b + 1] = idx[b]; b--; }
           idx[b + 1] = a;
         }
-        let kstr = String.fromCharCode(...idx);
-        hist.set(kstr, (hist.get(kstr) || 0) + 1);
+        let code = 0;
+        for (let t = 0; t < m; t++) code += idx[t] * PE_POW6[t];
+        if (PE_COUNTERS[code]++ === 0) order[nPat++] = code;
       }
       let H = 0;
-      for (const c of hist.values()) {
-        const pr = c / cnt;
+      for (let q = 0; q < nPat; q++) {
+        const pr = PE_COUNTERS[order[q]] / cnt;
         H -= pr * Math.log(pr);
       }
+      for (let q = 0; q < nPat; q++) PE_COUNTERS[order[q]] = 0;
       series[i] = (H / lnM) * 100;
     }
     this._xsPut('pe', key, series);
@@ -137522,27 +137750,67 @@ class StrategyRunner {
     this._u28Series[key] = series;
     if (n === 0) return series;
 
-    for (let i = p - 1; i < n; i++) {
-      const base = i - p + 1;
-      let ok = true;
-      for (let t = 0; t < p; t++) if (isNaN(this.data[base + t].close)) { ok = false; break; }
-      if (!ok) continue;
-      let S = 0;
-      const ties = new Map();
-      for (let a = 0; a < p; a++) {
-        const xa = this.data[base + a].close;
-        ties.set(xa, (ties.get(xa) || 0) + 1);
-        for (let b = a + 1; b < p; b++) {
-          const xb = this.data[base + b].close;
-          S += xb > xa ? 1 : (xb < xa ? -1 : 0);
+    // V455 — typed closes + one reused ties map. S and tieTerm are
+    // INTEGER arithmetic — accumulation order cannot change the bits.
+    const cn = new Float64Array(n);
+    for (let i = 0; i < n; i++) cn[i] = this.data[i].close;
+    // V456 — S is the integer sum of sign(x_b − x_a) over the window's pairs.
+    // Sliding the window removes exactly the (oldest, j) pairs and adds the
+    // (i_newest, a) pairs; integer addition is exact and order-free, so the
+    // incremental S is BIT-IDENTICAL to the O(p²) rescan (parity-harness
+    // verified). Windows that ever contain a NaN set the dirty flag and are
+    // recomputed from scratch exactly like the original loop; tie groups are
+    // maintained incrementally in the same Map (counts are integers, and the
+    // tieTerm sum is integer → order-free). NaN values never enter MK_TIES.
+    let mkS = 0, mkNan = 0, mkDirty = true;
+    MK_TIES.clear();
+    for (let i = 0; i < n; i++) {
+      if (i >= p) {
+        const xo = cn[i - p];
+        if (isNaN(xo)) { mkNan--; mkDirty = true; }
+        else {
+          const c0 = MK_TIES.get(xo) || 0;
+          if (c0 <= 1) MK_TIES.delete(xo); else MK_TIES.set(xo, c0 - 1);
+          if (!mkDirty && mkNan === 0) {
+            for (let j = i - p + 1; j < i; j++) {
+              const xj = cn[j];
+              mkS -= xj > xo ? 1 : (xj < xo ? -1 : 0);
+            }
+          } else mkDirty = true;
         }
       }
-      let tieTerm = 0;
-      for (const t of ties.values()) if (t > 1) tieTerm += t * (t - 1) * (2 * t + 5);
-      const varS = (p * (p - 1) * (2 * p + 5) - tieTerm) / 18;
-      if (!(varS > 0)) continue;
-      const sd = Math.sqrt(varS);
-      series[i] = S > 0 ? (S - 1) / sd : (S < 0 ? (S + 1) / sd : 0);
+      const xv = cn[i];
+      if (isNaN(xv)) { mkNan++; mkDirty = true; }
+      else {
+        MK_TIES.set(xv, (MK_TIES.get(xv) || 0) + 1);
+        if (!mkDirty && mkNan === 0 && i >= p) {
+          for (let j = i - p + 1; j < i; j++) {
+            const xa = cn[j];
+            mkS += xv > xa ? 1 : (xv < xa ? -1 : 0);
+          }
+        } else if (i >= p) mkDirty = true;
+      }
+      if (i >= p - 1 && mkNan === 0) {
+        if (mkDirty) {
+          mkS = 0;
+          const base = i - p + 1;
+          for (let a = 0; a < p; a++) {
+            const xa = cn[base + a];
+            for (let b = a + 1; b < p; b++) {
+              const xb = cn[base + b];
+              mkS += xb > xa ? 1 : (xb < xa ? -1 : 0);
+            }
+          }
+          mkDirty = false;
+        }
+        let tieTerm = 0;
+        for (const t of MK_TIES.values()) if (t > 1) tieTerm += t * (t - 1) * (2 * t + 5);
+        const varS = (p * (p - 1) * (2 * p + 5) - tieTerm) / 18;
+        if (varS > 0) {
+          const sd = Math.sqrt(varS);
+          series[i] = mkS > 0 ? (mkS - 1) / sd : (mkS < 0 ? (mkS + 1) / sd : 0);
+        }
+      }
     }
     this._xsPut('mk', key, series);
     return series;
@@ -141265,14 +141533,31 @@ class StrategyRunner {
   // unchanged subtrees land here on every chain step.
   globalSeriesLookup(node) {
     if (!this.data.length) return null;
-    const s = NS_CACHE.get(this._nsGKey(node));
-    if (s !== undefined) { NS_STATS.hits++; return s; }
+    const k = this._nsGKey(node);
+    const s = NS_CACHE.get(k);
+    if (s !== undefined) {
+      NS_STATS.hits++;
+      // V455 — LRU touch: re-insert moves the entry to the back of the
+      // Map's insertion order = the eviction queue.
+      NS_CACHE.delete(k);
+      NS_CACHE.set(k, s);
+      return s;
+    }
     NS_STATS.misses++;
     return null;
   }
 
   globalSeriesStore(node, s) {
     if (!this.data.length) return;
+    // V455 — boolean logic/comparison series are one O(n) pass to rebuild
+    // (~0.1 ms) yet occupy the SAME budget entry as an expensive indicator
+    // leaf; caching them floods the cache and evicts the leaves (measured:
+    // 35% of puts evicted, 43% hit rate). Boolean producers skip the cache
+    // — the per-candidate node slots (__nsR/__nsS) still memo them within
+    // one candidate, and the rebuild is bit-identical.
+    if ((node.type === 'BinaryOp' && NS_BOOL_OPS.has(node.operator)) ||
+        node.type === 'RangeCheck' ||
+        (node.type === 'UnaryOp' && node.operator === '!')) return;
     nsPut(this._nsGKey(node), s, this.data.length);
   }
 
@@ -143075,6 +143360,81 @@ class StrategyRunner {
           const v = src[i];
           out[i] = isNaN(v) ? (data[i][fb] || 0) : v;
         }
+        this._xsPut('pack', _pk, out);
+        return out;
+      }
+      if (name === 'chandelier') {
+        if (prop !== 'long' && prop !== 'short') return null;
+        const period = this.resolvePeriodArg(args[0], 22);
+        const mult = args[1] ? this.extractNumber(this.evaluateNode(args[1])) : 3;
+        const _pk = 'chand|' + prop + '|' + period + '|' + mult;
+        { const _xc = this._xsTake('pack', _pk); if (_xc) return _xc; }
+        const pack = this.getChandelierSeries(period, mult);
+        const src = prop === 'long' ? pack.long : pack.short;
+        const out = new Float64Array(n);
+        for (let i = 0; i < n; i++) out[i] = src[i] ?? 0;   // scalar fn: ?? (NaN stays NaN)
+        this._xsPut('pack', _pk, out);
+        return out;
+      }
+      if (name === 'fisher') {
+        if (prop !== 'fisher' && prop !== 'trigger') return null;
+        const period = this.resolvePeriodArg(args[0], 9);
+        const _pk = 'fisher|' + prop + '|' + period;
+        { const _xc = this._xsTake('pack', _pk); if (_xc) return _xc; }
+        const pack = this.getFisherSeries(period);
+        const src = prop === 'fisher' ? pack.fisher : pack.trigger;
+        const out = new Float64Array(n);
+        for (let i = 0; i < n; i++) out[i] = src[i] ?? 0;   // scalar fn: ?? (NaN stays NaN)
+        this._xsPut('pack', _pk, out);
+        return out;
+      }
+      if (name === 'vi') {
+        if (prop !== 'plus' && prop !== 'minus') return null;
+        const period = this.resolvePeriodArg(args[0], 14);
+        const _pk = 'vi|' + prop + '|' + period;
+        { const _xc = this._xsTake('pack', _pk); if (_xc) return _xc; }
+        const pack = this.getViSeries(period);
+        const src = prop === 'plus' ? pack.plus : pack.minus;
+        const out = new Float64Array(n);
+        for (let i = 0; i < n; i++) out[i] = src[i] ?? 0;   // scalar fn: ?? (NaN stays NaN)
+        this._xsPut('pack', _pk, out);
+        return out;
+      }
+      if (name === 'rvi') {
+        if (prop !== 'rvi' && prop !== 'signal') return null;
+        const period = this.resolvePeriodArg(args[0], 10);
+        const _pk = 'rvi|' + prop + '|' + period;
+        { const _xc = this._xsTake('pack', _pk); if (_xc) return _xc; }
+        const pack = this.getRviSeries(period);
+        const src = prop === 'rvi' ? pack.rvi : pack.signal;
+        const out = new Float64Array(n);
+        for (let i = 0; i < n; i++) out[i] = src[i] ?? 0;   // scalar fn: ?? (NaN stays NaN)
+        this._xsPut('pack', _pk, out);
+        return out;
+      }
+      if (name === 'pvo') {
+        if (prop !== 'line' && prop !== 'signal' && prop !== 'hist') return null;
+        const fast = this.resolvePeriodArg(args[0], 12);
+        const slow = this.resolvePeriodArg(args[1], 26);
+        const signal = this.resolvePeriodArg(args[2], 9);
+        const _pk = 'pvo|' + prop + '|' + fast + '|' + slow + '|' + signal;
+        { const _xc = this._xsTake('pack', _pk); if (_xc) return _xc; }
+        const pack = this.getPvoSeries(fast, slow, signal);
+        const src = prop === 'line' ? pack.line : (prop === 'signal' ? pack.signal : pack.hist);
+        const out = new Float64Array(n);
+        for (let i = 0; i < n; i++) { const v = src[i]; out[i] = isNaN(v) ? 0 : v; }   // scalar fn: NaN → 0
+        this._xsPut('pack', _pk, out);
+        return out;
+      }
+      if (name === 'elderray') {
+        if (prop !== 'bull' && prop !== 'bear') return null;
+        const period = this.resolvePeriodArg(args[0], 13);
+        const _pk = 'elderray|' + prop + '|' + period;
+        { const _xc = this._xsTake('pack', _pk); if (_xc) return _xc; }
+        const pack = this.getElderRaySeries(period);
+        const src = prop === 'bull' ? pack.bull : pack.bear;
+        const out = new Float64Array(n);
+        for (let i = 0; i < n; i++) { const v = src[i]; out[i] = isNaN(v) ? 0 : v; }   // scalar fn: NaN → 0
         this._xsPut('pack', _pk, out);
         return out;
       }
@@ -144965,24 +145325,37 @@ class StrategyRunner {
   }
 
   calculateCCI(period) {
+    // V456 — cached one-pass build; the per-bar window sums keep the exact
+    // original accumulation order (ascending window, same tp sequence via a
+    // ring buffer), so values are bit-identical to the per-bar rescan.
     const bar = this.currentBar;
-    if (bar < period - 1) return 0;
-
-    let sum = 0;
-    const tps = [];
-    for (let i = bar - period + 1; i <= bar; i++) {
-      const tp = (this.data[i].high + this.data[i].low + this.data[i].close) / 3;
-      tps.push(tp);
-      sum += tp;
+    const key = 'cci_' + period;
+    let s = this._oscExtSeries[key];
+    if (!s) {
+      const n = this.data.length;
+      s = new Float64Array(n);
+      this._oscExtSeries[key] = s;
+      const data = this.data;
+      const tps = new Float64Array(period);
+      for (let t = 0; t < n; t++) {
+        if (t < period - 1) { s[t] = 0; continue; }
+        let sum = 0;
+        const start = t - period + 1;
+        for (let i = start; i <= t; i++) {
+          const tp = (data[i].high + data[i].low + data[i].close) / 3;
+          tps[i - start] = tp;
+          sum += tp;
+        }
+        const smaTp  = sum / period;
+        let meanDev  = 0;
+        for (let k = 0; k < period; k++) meanDev += Math.abs(tps[k] - smaTp);
+        meanDev /= period;
+        s[t] = meanDev > 0
+          ? (tps[period - 1] - smaTp) / (0.015 * meanDev)
+          : 0;
+      }
     }
-    const smaTp  = sum / period;
-    let meanDev  = 0;
-    for (const tp of tps) meanDev += Math.abs(tp - smaTp);
-    meanDev /= period;
-
-    return meanDev > 0
-      ? (tps[tps.length - 1] - smaTp) / (0.015 * meanDev)
-      : 0;
+    return s[bar];
   }
 
   calculateMFI(period) {
@@ -145475,16 +145848,60 @@ class StrategyRunner {
   }
 
   isSideways(period, pctRange) {
+    // V456 — cached series (monotonic-deque window max/min + NaN fallback).
+    // Same verdicts bit-for-bit; repeated calls become one array read.
     const bar = this.currentBar;
-    if (bar < period - 1) return false;
-    let highest = -Infinity;
-    let lowest  =  Infinity;
-    for (let i = bar - period + 1; i <= bar; i++) {
-      highest = Math.max(highest, this.data[i].high);
-      lowest  = Math.min(lowest,  this.data[i].low);
+    const key = 'sw_' + period + '_' + pctRange;
+    let s = this._oscExtSeries[key];
+    if (!s) {
+      const n = this.data.length;
+      s = new Uint8Array(n);
+      this._oscExtSeries[key] = s;
+      const data = this.data;
+      const p = period;
+      const hiQ = new Int32Array(n), loQ = new Int32Array(n);
+      let hiH = 0, hiT = 0, loH = 0, loT = 0;   // deque head/tail
+      let nanCnt = 0;
+      for (let t = 0; t < n; t++) {
+        const h = data[t].high, l = data[t].low;
+        const hNan = isNaN(h), lNan = isNaN(l);
+        if (hNan) nanCnt++;
+        if (lNan) nanCnt++;
+        if (t >= p && (isNaN(data[t - p].high))) nanCnt--;
+        if (t >= p && (isNaN(data[t - p].low))) nanCnt--;
+        if (!hNan) {
+          while (hiT > hiH && data[hiQ[hiT - 1]].high <= h) hiT--;
+          hiQ[hiT++] = t;
+        }
+        if (!lNan) {
+          while (loT > loH && data[loQ[loT - 1]].low >= l) loT--;
+          loQ[loT++] = t;
+        }
+        if (t >= p - 1) {
+          const start = t - p + 1;
+          while (hiT > hiH && hiQ[hiH] < start) hiH++;
+          while (loT > loH && loQ[loH] < start) loH++;
+          if (nanCnt > 0) {
+            // original rescan verbatim — Math.max/min NaN propagation and
+            // the lowest>0 gate decide the verdict value-dependently
+            let highest = -Infinity;
+            let lowest  =  Infinity;
+            for (let i = start; i <= t; i++) {
+              highest = Math.max(highest, data[i].high);
+              lowest  = Math.min(lowest,  data[i].low);
+            }
+            const range = lowest > 0 ? ((highest - lowest) / lowest) * 100 : 0;
+            s[t] = range <= pctRange ? 1 : 0;
+          } else {
+            const highest = data[hiQ[hiH]].high;
+            const lowest  = data[loQ[loH]].low;
+            const range = lowest > 0 ? ((highest - lowest) / lowest) * 100 : 0;
+            s[t] = range <= pctRange ? 1 : 0;
+          }
+        }
+      }
     }
-    const range = lowest > 0 ? ((highest - lowest) / lowest) * 100 : 0;
-    return range <= pctRange;
+    return !!s[bar];
   }
 
   isHigherHigh() {
@@ -156027,9 +156444,17 @@ function substituteMarkers(str) {
   return String(str || '').replace(MARK_RE, (_m, name) => name);
 }
 
+const _FMTNUM_CACHE = new Map();   // v → formatted string (pure fn memo)
+const _FMTNUM_CAP = 8192;
 function fmtNum(v) {
-  if (Number.isInteger(v)) return String(v);
-  return String(Number(Number(v).toFixed(6)));
+  const hit = _FMTNUM_CACHE.get(v);
+  if (hit !== undefined) return hit;
+  let out;
+  if (Number.isInteger(v)) out = String(v);
+  else out = String(Number(Number(v).toFixed(6)));
+  if (_FMTNUM_CACHE.size >= _FMTNUM_CAP) _FMTNUM_CACHE.clear();
+  _FMTNUM_CACHE.set(v, out);
+  return out;
 }
 
 function roundStep(v, step) {
@@ -165926,7 +166351,7 @@ window.__dslMarksV375 = (function () {
 
     // ── public API ──
     window.__dslBgWatchV428 = {
-        version: 'v454',
+        version: 'v456',
         TF_LIST,
         TF_MS,
         list() { return _recs.slice(); },
@@ -170375,6 +170800,74 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset, ini
                     if (m === 'off' || m === 'plain') { M.setMode('labels'); }
                 }
             } catch (_) {}
+            // V456 — SELF-HEAL: a layout landing on a mid-swap dataset (or
+            // during a history prepend) can leave listed bricks with an EMPTY
+            // cached compute — the lines are in the indicator list but
+            // invisible. For ~5s after the load, any listed + visible brick
+            // whose compute is empty (count 0) or whose MA-shaped line has an
+            // all-NaN tail while the dataset has bars gets its per-brick
+            // caches dropped (including derived sequences) and one forced
+            // recompute + shared-cache invalidation + repaint. Honest: the
+            // recompute runs the SAME math on the SAME data — nothing is
+            // invented; bounded at 14 ticks of 350ms.
+            try {
+                const _apiH = window._chart && window._chart.api;
+                if (_apiH) {
+                    let _tick = 0;
+                    const _healTick = () => {
+                        _tick++;
+                        let sick = 0;
+                        try {
+                            const engH = (_apiH._ctx && _apiH._ctx.engine) || window._chart.engine;
+                            const imH = engH && engH.indicatorManager;
+                            const dsH = engH && engH.dataContext && engH.dataContext.dataStore;
+                            if (imH && dsH && dsH.size >= 30) {
+                                for (const ind of imH.getAll()) {
+                                    if (!ind || ind.visible === false) continue;
+                                    const comp = ind._computed;
+                                    let bad = !comp || comp.count === 0;
+                                    if (!bad && comp.count > 0) {
+                                        const arr = comp.line || null;   // MA-family shape
+                                        if (arr && arr.length) {
+                                            let fin = false;
+                                            const k0 = Math.max(0, arr.length - 64);
+                                            for (let k = arr.length - 1; k >= k0; k--) {
+                                                if (isFinite(arr[k])) { fin = true; break; }
+                                            }
+                                            bad = !fin;
+                                        }
+                                    }
+                                    if (bad) {
+                                        sick++;
+                                        ind._computed = null;
+                                        ind._computeVersion = -1;
+                                        ind._computeMutation = null;
+                                        ind._computeAnchorVer = null;
+                                        if (ind._derivedSeq) {
+                                            if (ind._derivedSeq.dispose) { try { ind._derivedSeq.dispose(); } catch (_) {} }
+                                            ind._derivedSeq = null; ind._derivedKey = null; ind._derivedDataVersion = -1;
+                                        }
+                                        if (ind._zDerived) {
+                                            if (ind._zDerived.dispose) { try { ind._zDerived.dispose(); } catch (_) {} }
+                                            ind._zDerived = null; ind._zDataVersion = -1;
+                                        }
+                                    }
+                                }
+                            }
+                        } catch (_) {}
+                        if (sick > 0) {
+                            try {
+                                const engH2 = (_apiH._ctx && _apiH._ctx.engine) || window._chart.engine;
+                                if (engH2 && engH2.indicatorManager && engH2.indicatorManager.invalidateCache) engH2.indicatorManager.invalidateCache();
+                            } catch (_) {}
+                            try { _apiH.markAllDirtyAndRender(); } catch (_) {}
+                            try { console.info('[lab] temp layout self-heal: recomputed ' + sick + ' empty line brick(s) after the dataset swap'); } catch (_) {}
+                        }
+                        if (_tick < 14 && (_tick < 3 || sick > 0)) setTimeout(_healTick, 350);
+                    };
+                    setTimeout(_healTick, 600);
+                }
+            } catch (_) {}
             // run on the chart data — marks + labels + risks attributed HERE
             try { runEditorBacktest(); } catch (_) {}
             // scroll to the freshest entry mark so it is actually on screen
@@ -170405,6 +170898,7 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset, ini
             return;
         }
         const _t0 = Date.now();
+        let _lastFp = '';
         const _wait = () => {
             let ready = false;
             try {
@@ -170418,9 +170912,28 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset, ini
                 const et = exp ? String((exp.tf || '')) : '';
                 const etN = et === '1M' ? et : et.toLowerCase();
                 const wtN = wantTf === '1M' ? wantTf : wantTf.toLowerCase();
-                ready = (!wantSym || (bs === wantSym && (!es || es === wantSym)))
+                // V456 — the DATASET's own stamps decide, not the adapter's:
+                // the adapter flips sym/tf synchronously at switch start,
+                // while the store's stamps flip only when the NEW candles
+                // land (loadHistory). The old check compared the adapter tf
+                // + the OLD dataset's candles, so a TF-only switch (same
+                // symbol) passed readiness on the FIRST poll and the temp
+                // layout + backtest landed on the old TF's data — the «EMA
+                // lines are in the list but invisible» race. Plus a settle
+                // requirement: the export must be identical on two
+                // consecutive polls (length + last bar time), so a mid-
+                // prepend / preload moment never counts as ready.
+                const stampsOk = (!wantSym || (!es || es === wantSym))
+                    && (!wantTf || etN === wtN);
+                const cs = exp && exp.candles;
+                const fp = cs && cs.length ? (cs.length + '|' + (cs[cs.length - 1] ? cs[cs.length - 1]._x : '')) : '';
+                const settled = fp !== '' && fp === _lastFp;
+                _lastFp = fp;
+                ready = (!wantSym || bs === wantSym)
                     && (!wantTf || bt === wtN)
-                    && exp && exp.candles && exp.candles.length >= 30;
+                    && stampsOk
+                    && settled
+                    && cs && cs.length >= 30;
             } catch (_) {}
             if (!ready && (Date.now() - _t0) < 15000) { setTimeout(_wait, 300); return; }
             if (!ready) {
@@ -171083,29 +171596,47 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset, ini
         // the canonical color; the palette rotation avoids both the META
         // color and the colors already given to earlier duplicates.
         try {
-            const _byType = new Map();
-            for (const cfg of cfgs) {
-                if (!_byType.has(cfg.type)) _byType.set(cfg.type, []);
-                _byType.get(cfg.type).push(cfg);
-            }
+            // V456 — GLOBAL distinct colors («две разные линии одного цвета»):
+            // the old pass recolored only SAME-TYPE duplicates, but different
+            // types share META colors too (ema/hma/atr/dpo/roc are all
+            // #d29922, sma/dema/edsma/kijun/mfi/chop are all #58a6ff, wma/
+            // tema/tma/vama/alma are all #bc8cff …) — a strategy mapping e.g.
+            // ema + hma drew two indistinguishable lines. One pass over the
+            // deduped cfgs: the FIRST cfg claiming a color keeps it (the
+            // canonical META color stays), every LATER cfg whose FIRST line
+            // output would repeat that color is recolored from the palette —
+            // UNLESS the color came from an explicit outputStyles choice (a
+            // saved preset's deliberate pick is respected; temp cfgs have
+            // none). Same-type duplicates keep their V435 behavior naturally
+            // (instance 0 keeps the canonical color).
             const _DUP_PAL = ['#f778ba', '#3fb950', '#58a6ff', '#bc8cff', '#ff7b72', '#79c0ff', '#e3b341', '#56d364', '#ffa657', '#d2a8ff', '#39c5cf', '#f85149'];
-            for (const [_t, group] of _byType) {
-                if (group.length < 2) continue;
-                const _meta = (window.brickRegistry && typeof window.brickRegistry.get === 'function')
-                    ? (() => { try { return window.brickRegistry.get(_t); } catch (_) { return null; } })() : null;
-                const _out0 = (_meta && _meta.META && Array.isArray(_meta.META.outputs) && _meta.META.outputs[0]) || null;
-                if (!_out0 || _out0.type !== 'line') continue;
-                const _taken = new Set([String(_out0.color || (_meta.META && _meta.META.color) || '').toLowerCase()]);
-                for (let k = 1; k < group.length; k++) {
-                    let col = null;
-                    for (const cand of _DUP_PAL) { if (!_taken.has(cand)) { col = cand; break; } }
-                    if (!col) col = _DUP_PAL[(k - 1) % _DUP_PAL.length];
-                    _taken.add(col);
-                    const cfgK = group[k];
-                    if (!cfgK.outputStyles) cfgK.outputStyles = {};
-                    if (!cfgK.outputStyles[_out0.name]) cfgK.outputStyles[_out0.name] = {};
-                    cfgK.outputStyles[_out0.name].color = col;
-                }
+            const _takenG = new Set();
+            const _metaOuts = (t) => {
+                try {
+                    const m = (window.brickRegistry && typeof window.brickRegistry.get === 'function')
+                        ? window.brickRegistry.get(t) : null;
+                    return (m && m.META && Array.isArray(m.META.outputs)) ? m.META.outputs : null;
+                } catch (_) { return null; }
+            };
+            for (let ci = 0; ci < cfgs.length; ci++) {
+                const cfg = cfgs[ci];
+                const outs = _metaOuts(cfg.type);
+                const out0 = (outs && outs[0] && outs[0].type === 'line') ? outs[0] : null;
+                if (!out0) continue;
+                const st = cfg.outputStyles && cfg.outputStyles[out0.name];
+                const explicit = !!(st && st.color);
+                const eff = explicit ? String(st.color) : String(out0.color || '');
+                if (!eff) continue;
+                const low = eff.toLowerCase();
+                if (!_takenG.has(low)) { _takenG.add(low); continue; }
+                if (explicit) continue;   // deliberate user pick — keep it
+                let col = null;
+                for (const cand of _DUP_PAL) { if (!_takenG.has(cand.toLowerCase())) { col = cand; break; } }
+                if (!col) col = _DUP_PAL[ci % _DUP_PAL.length];
+                _takenG.add(col.toLowerCase());
+                if (!cfg.outputStyles) cfg.outputStyles = {};
+                if (!cfg.outputStyles[out0.name]) cfg.outputStyles[out0.name] = {};
+                cfg.outputStyles[out0.name].color = col;
             }
         } catch (_) {}
         // V408: OSCILLATOR THRESHOLD LEVELS — «если осцилляторы должны быть
