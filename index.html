@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- V449 — ФРИЗ НАЙДЕН И УБИТ: root cause of «вешается намертво без инвента». computeSignalRisks (v447 flip-risk) on mass_index-family strategies ran the probe factory through the GENERIC per-bar dispatch loop: each of ~340 bisection probes rebuilt the operand series via n × evaluateCallDispatch — 37-148 SECONDS per solve on real histories (measured: MASS short, 2k bars = 47s, 8k bars = 148s). The 30s eval-worker timeout then flipped _wkFailed PERMANENTLY and the SAME heavy solve ran on the MAIN THREAD every poll — the UI died on entry and after a while in any session (Activity rows stuck in «queued…» behind the frozen pass looked like «no signals»). Fixes: ① vector builder gains the U28 scalar family (mass_index/eom/bop/force_index/atr_pct — bit-identical dispatch mirrors), probe builds drop ~50×; ② computeSignalRisks carries budgetMs (default 2500) + a probe cap + bisect 45→22 steps + honest «unverified» skip (no approximation ever shown — an unsolved condition is omitted, not guessed); ③ bgwatch worker timeout is TRANSIENT — a 3-timeout streak restarts the worker (≤2/session) instead of the permanent main-thread fallback; crashes restart too; main-thread fallback risks budgetMs 260, worker risks budgetMs 2000, marks 15s refresher budgetMs 300, editor run budgetMs 2500. UI: ⑥ the Lab opens on the LAST opened tab (Active stays the default; the double-tap still forces Active); ⑦ the Active-card 📐 button is now 📐▶ — temp indicator layout ON the chart + the strategy RUNS in the Editor in one tap; ⑧ TF-subgroup fold arrows work on non-current TFs too (the toggle now flips the default-aware effective state — before, a first click on a folded non-current TF wrote «folded=true» again and the arrow looked dead). МЕТРИКИ ВСЕГДА ТОЧНЫЕ — unsolved risks are omitted honestly, never approximated.
+<!-- V450 — ВАТЧЕР СКАЗЫВАЕТ ПРАВДУ + РАН НА ГРАФИКЕ + КАРТОЧКИ. ① «НЕТ СИГНАЛОВ В АКТИВНОМ» — корень: редактор гоняет стратегию НА ДАННЫХ ГРАФИКА (стартовый REST = 1000 баров на Binance/Bybit), а вотчер самофетчил ФИКСИРОВАННЫЕ 4000. На реальном ETH KVO-dual (fast 99/slow 104/sig 63) на 1000 барах даёт свежий buy 5 баров до конца (long), на 2000+ граничные кроссы перестраиваются и конец flat без свежих событий — «вотчер молчит, редактор показывает сигнал». Фикс: вотчер пинит глубину, ВИДЕННУЮ НА ГРАФИКЕ (rec.depth, обновляется при каждом визите графика на его sym|tf), и самофетчит ровно столько баров (дефолт 1000; хвостовые рефреши подрезаются до пина). ② «ФЛИП 98% НЕВОЗМОЖЕН»: свежий кросс MACD на реальном ETH 1d показывал «flip 4.4%↑ ·p95 → LOW». Одно-баровая флип-цена математически ТОЧНА (сверено с независимой pure-JS EMA реализацией — корень +4.3766% в обоих) но отвечает НЕ на тот вопрос: пара стоит у нуля, где ОДИН ОБЫЧНЫЙ БАР собственного шума индикатора перекrosses её без всякого хода цены. Движок теперь меряет по-барные изменения diff пары НА РЕАЛЬНЫХ барах (медиана |Δ| последних 8 + среднее последних 3 = drift): gap ≤ шум одного бара → HIGH («noise-level gap»), drift доходит до нуля за ≤2 бара → HIGH («recross ~N bars»), иначе — точная флип-цена + перцентиль фитилей как раньше. Абсурд mass_index «flip >±32%» становится честным «recross ~N bars». ③ БЛИЗОСТЬ К СИГНАЛУ (юзер: «на том месте, где раньше было сколько баров назад, напиши насколько близко мы к сигналу. Вычисляй близость сигнала математически»): новый экспорт computeSignalProximity — для каждого ПРАВИЛА ВХОДА с кроссом: точный ход цены (%), зануляющий пару на следующем баре, направление (↑/↓), стреляет ли кросс нулем ВХОДОМ этой стороны, перцентиль фитилей и drift/шум-вердикт (сигнал может прийти БЕЗ хода цены — по drift). Карточка показывает «sig 1.2%↑» / «sig in ~2 bars» / «sig: noise-level» для ближайшей стороны, которую текущая позиция не блокирует. ④ КАРТОЧКИ: «сколько баров назад» переехало ПОД чип лонг/шорт (левая колонка, ellipsis — «если надпись вылезает, то режь»); в строке тела — флип-риск + близость + вход/событие + мета без старого текста баров. ⑤ 📐▶ РАН ПРЯМО НА ГРАФИКЕ (без захода в редактор): закрывает Лабу, переводит ГРАФИК на монету/ТФ стратегии (bus source:param), ждёт датасет, надевает темп-лейаут индикаторов УЖЕ на новые данные, ставит режим марок labels (off/plain → labels — стратегию запускают чтобы ВИДЕТЬ), гоняет бэктест на этом датасете (марки + лэйблы + риски атрибуцированы ПРАВИЛЬНОЙ монете — досвитч-ран атрибуцировал марки старому графику и symTfMatch их прятал: «запускаю из активного — Маркова нет») и скроллит вьюпорт к самой свежей входной марке. Фолбэк в редактор через 15с таймаута свитча (честный тост). ✎ сохраняет путь через редактор. ⑥ ГЛИФ ИЗ КНОПКИ: мобильная сетка фиксировала все tiny-кнопки в 19px — второй глиф ▶ у «📐▶» вываливался («доп символ вываливается из кнопки»). 25px + центр + десктоп-паддинг ужат. ⑦ МАРКИ ПО УМОЛЧАНИЮ LABELS: свежие инсталлы получают режим 'labels' (старый дефолт 'plain' = треугольники без текста — причина «Маркова нет даже после перезагрузки» у тех, кто не находил сегмент режимов). МЕТРИКИ ВСЕГДА ТОЧНЫЕ — drift/шум это точные измерения собственных серий движка; нерешённые условия честно пропускаются, никогда не аппроксимируются. Прежняя заметка V449: ФРИЗ НАЙДЕН И УБИТ: root cause of «вешается намертво без инвента». computeSignalRisks (v447 flip-risk) on mass_index-family strategies ran the probe factory through the GENERIC per-bar dispatch loop: each of ~340 bisection probes rebuilt the operand series via n × evaluateCallDispatch — 37-148 SECONDS per solve on real histories (measured: MASS short, 2k bars = 47s, 8k bars = 148s). The 30s eval-worker timeout then flipped _wkFailed PERMANENTLY and the SAME heavy solve ran on the MAIN THREAD every poll — the UI died on entry and after a while in any session (Activity rows stuck in «queued…» behind the frozen pass looked like «no signals»). Fixes: ① vector builder gains the U28 scalar family (mass_index/eom/bop/force_index/atr_pct — bit-identical dispatch mirrors), probe builds drop ~50×; ② computeSignalRisks carries budgetMs (default 2500) + a probe cap + bisect 45→22 steps + honest «unverified» skip (no approximation ever shown — an unsolved condition is omitted, not guessed); ③ bgwatch worker timeout is TRANSIENT — a 3-timeout streak restarts the worker (≤2/session) instead of the permanent main-thread fallback; crashes restart too; main-thread fallback risks budgetMs 260, worker risks budgetMs 2000, marks 15s refresher budgetMs 300, editor run budgetMs 2500. UI: ⑥ the Lab opens on the LAST opened tab (Active stays the default; the double-tap still forces Active); ⑦ the Active-card 📐 button is now 📐▶ — temp indicator layout ON the chart + the strategy RUNS in the Editor in one tap; ⑧ TF-subgroup fold arrows work on non-current TFs too (the toggle now flips the default-aware effective state — before, a first click on a folded non-current TF wrote «folded=true» again and the arrow looked dead). МЕТРИКИ ВСЕГДА ТОЧНЫЕ — unsolved risks are omitted honestly, never approximated.
  V448 — АКТИВНЫЙ ТАБ: КОМПАКТНЫЕ КАРТОЧКИ ×2, ТЕКУЩИЙ АССЕТ+ТФ ПЕРВЫМИ, ПАРАЛЛЕЛЬНАЯ ЗАГРУЗКА, ФОЛДЫ + TF-ФИЛЬТР, 📐-КНОПКА ЛЭЙАУТА, ДАБЛ-ТАП НА ТАЧЕ, СКРОЛЛ ТУЛЗ-БАРА, ГЛУБИНА ВАТЧЕРОВ 4000. Запрос юзера: «Карточки в активных стратегиях все еще большие, будто даже больше чем были. Нужно минимум в 2 раза меньше в высоту. Первым делом в них должны быть карточки текущего ассета и тф. Когда открываю активные, то пишут что нет сигналов а потом медленно заполняются — нужно убыстрить, первым делом те, что на текущем графике. Часть стратегий активных все равно пишет что нет сигналов, хотя они есть (пример — KVO на дневном эфире). Чтобы можно было сворачивать ассеты, и кнопки фолд все / анфолд все / фолд кроме текущего. Таймфреймы не текущие тоже группировать в ассете с фолдом. Фильтр-линия с кнопками таймфреймов, чтобы полностью скрыть. Все должно запоминаться. Карточки мобильные — бэйджи переносятся и рушат лэйаут, флип на отдельной строке хотя справа него нет ничего. Кнопка сразу применить временный индикатор лэйаут к графику от текущего. Дабл тап не работает — по первому тапу открывает индикаторы. Когда скроллю тулзы пальцем быстро, мув попадает на панель под этой панелью; и если палец остаётся над кнопкой тулза — вылезает подменю с фаворитес». МЕТРИКИ ВСЕГДА ТОЧНЫЕ — без аппроксимаций.
 ① КОМПАКТНАЯ КАРТОЧКА ×2 (мобайл ≈70px → ≈34px): строка была плоским списком чипов — на телефоне risk-чип автофлоуился в ПУСТУЮ отдельную строку («флип на отдельной строке, хотя справа него нет ничего»), бэйджи имени переносились (`flex-wrap: wrap`) и рушили лэйаут. Теперь карточка = 4 ячейки: state-чип · строка имени (имя · tf · ×lev · scope — ОДНА строка, nowrap, эллипсис) · ОДНА body-строка (risk-чип + вход/последнее событие + мета «checked … · N bars · REST» инлайн, эллипсис, никогда не переносится) · иконки-действия 📐 ✎ ⏸ 🗑. Десктоп: 4 колонки вместо 5 (мета переехала в body). Кнопка «→ Editor» стала иконкой ✎ — все действия одного размера на телефоне и десктопе.
 ② ТЕКУЩИЙ АССЕТ И ТФ ПЕРВЫМИ: сортировка групп — группа ТЕКУЩЕГО СИМВОЛА графика всегда первая, затем группы с открытыми позициями, затем по алфавиту; внутри группы ТФ-сортировка: ТФ текущего графика первым, затем порядок TF_LIST.
@@ -1266,7 +1266,7 @@
         .ind-dsl-bg-age { color: #6e7681; }
         .ind-dsl-bg-err { color: #f0883e; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
         .ind-dsl-bg-btns { display: flex; align-items: center; gap: 4px; justify-content: flex-end; flex-wrap: nowrap; }
-        .ind-dsl-bg-btns .ind-dsl-btn.tiny { flex-shrink: 0; }
+        .ind-dsl-bg-btns .ind-dsl-btn.tiny { flex-shrink: 0; padding-left: 5px; padding-right: 5px; text-align: center; }
         /* V431 — phone-width Active table: the desktop 6-column grid
            (≈780px minimum with the 168px actions column) does NOT fit a
            phone, and a horizontal scroll of a data table was rejected by
@@ -1321,6 +1321,12 @@
         .bgs2-chip.tf { color: #39c2cf; background: rgba(57,194,207,.13); border: 1px solid rgba(57,194,207,.4); }
         .bgs2-chip.lev { color: #d29922; background: rgba(210,153,34,.13); border: 1px solid rgba(210,153,34,.4); }
         .bgs2-chip.dim { color: #6e7681; background: rgba(110,118,129,.12); border: 1px solid rgba(110,118,129,.3); font-weight: 400; }
+        /* V450 — the state cell: chip + bars-ago under it (truncated) */
+        .bgs2-statewrap { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-width: 0; }
+        .bgs2-age { font-size: 8px; line-height: 10px; color: #6e7681; width: 62px; max-width: 62px; text-align: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: ui-monospace, Menlo, monospace; }
+        /* V450 — proximity chip: how far the next signal is */
+        .bgs2-chip.prox { color: #58a6ff; background: rgba(88,166,255,.12); border: 1px solid rgba(88,166,255,.4); font-weight: 400; }
+        .bgs2-chip.prox.hot { color: #ffa657; background: rgba(255,166,87,.13); border: 1px solid rgba(255,166,87,.5); }
         /* V447 — flip-risk chips: high (a routine wick flips it) / mid / low */
         .bgs2-chip.risk { min-width: 0; }
         .bgs2-chip.risk.rk-high { color: #f85149; background: rgba(248,81,73,.14); border: 1px solid rgba(248,81,73,.45); }
@@ -1354,7 +1360,9 @@
             .ind-dsl-bgrow2 .bgs2-sig { font-size: 9px; line-height: 13px; }
             .ind-dsl-bgrow2 .bgs2-meta { margin-left: auto; flex-shrink: 2; font-size: 8px; line-height: 13px; }
             .ind-dsl-bgrow2 .ind-dsl-bg-btns { gap: 1px; }
-            .ind-dsl-bgrow2 .ind-dsl-bg-btns .ind-dsl-btn.tiny { min-width: 19px; width: 19px; height: 16px; padding: 0; font-size: 9.5px; line-height: 16px; }
+            /* V450 — 19px clipped the second glyph of 📐▶ out of the button
+               («доп символ вываливается из кнопки»): 25px + centered */
+            .ind-dsl-bgrow2 .ind-dsl-bg-btns .ind-dsl-btn.tiny { min-width: 25px; width: 25px; height: 16px; padding: 0; font-size: 9.5px; line-height: 16px; text-align: center; overflow: hidden; }
         }
         /* V448 — the view line: TF filter chips + fold controls, hideable (◫) */
         .ind-dsl-bgview { display: flex; align-items: center; gap: 6px; margin: 2px 0 4px; min-width: 0; }
@@ -158736,6 +158744,42 @@ function _riskSolveBisect(diffAt, base, dl) {
     return { kind: 'exact', flipPx: (lo + hi) / 2 };
 }
 
+// V450 — DRIFT/NOISE of a cross pair on REAL bars. One base-runner probe
+// serves the whole real series (resolveSeriesValue per bar; the appended
+// hypothetical bar only affects index n, causal series are untouched), so
+// the measurement is exact and cheap. gap = |diff| at the last bar; drift =
+// mean per-bar change over the last K=3 changes (signed); noise = median
+// |Δ| over the last 8 changes. These drive the fresh-cross verdict: a pair
+// sitting at the zero line is fragile by its OWN noise, not by the price.
+function _riskDriftStats(pf, aNode, bNode, base, idxLast) {
+    try {
+        const M = 9;
+        const n0 = idxLast - M + 1;
+        if (n0 < 1) return null;
+        const d = [];
+        for (let i = n0; i <= idxLast; i++) {
+            const v = pf.diffAt(aNode, bNode, base, i);
+            if (!isFinite(v)) return null;
+            d.push(v);
+        }
+        const dd = [];
+        for (let i = 1; i < d.length; i++) dd.push(d[i] - d[i - 1]);
+        if (!dd.length) return null;
+        const gap = Math.abs(d[d.length - 1]);
+        const K = Math.min(3, dd.length);
+        let ds2 = 0;
+        for (let i = dd.length - K; i < dd.length; i++) ds2 += dd[i];
+        const drift = ds2 / K;
+        const ads = dd.map((x) => Math.abs(x)).sort((a, b) => a - b);
+        const noise = ads[Math.floor((ads.length - 1) / 2)];
+        const dirNow = (d[d.length - 1] > 0) ? 1 : (d[d.length - 1] < 0 ? -1 : 0);
+        const toward = (dirNow > 0 && drift < 0) || (dirNow < 0 && drift > 0);
+        const bars = (toward && Math.abs(drift) > 1e-12) ? gap / Math.abs(drift) : null;
+        const units = (noise > 1e-12) ? gap / noise : null;
+        return { gap, drift, noise, dirNow, toward, bars, units, dd: ads };
+    } catch (_) { return null; }
+}
+
 function _riskRank(pct, wick) {
     if (!wick || !wick.arr || !wick.arr.length || pct == null || !isFinite(pct)) return null;
     const m = Math.abs(pct);
@@ -158808,9 +158852,12 @@ function computeSignalRisks(ast, ohlcv, opts) {
             _riskWalkCrosses(rule.condition, crosses, 0);
             if (!crosses.length) continue;
             const pf = _riskProbeFactory(ast, ohlcv, opts, stepS);
+            const _freshCross = (sd.sigTime != null && Number(last.time) === Number(sd.sigTime));   // V450 — the signal bar IS the last closed bar
             const condsOut = [];
             let best = null;
             let anyFlippedTightest = false;
+            let _bestNodes = null;      // V450 — the binding pair for the drift verdict
+            let _firstNodes = null;     // V450 — the first pair (the drift path when the price solve never produced a root)
             // V449 — dedupe identical cross PAIRS inside one rule (the same
             // pair can appear in the entry and the mirrored exit branch of
             // the same condition text); one exact solve serves both.
@@ -158864,10 +158911,20 @@ function computeSignalRisks(ast, ohlcv, opts) {
                     } else if (sol.kind === 'beyond') {
                         cond.pct = null;
                         cond.beyond = sol.bound;
+                    } else if (sol.kind === 'never') {
+                        // V450 — a pair whose diff does not depend on the probe
+                        // close at all (B == 0 — the kvo family: the next bar's
+                        // value is a two-step function of the trend bit, the
+                        // price does not enter): the flip by a single-bar close
+                        // is IMPOSSIBLE. Report honestly as a bound; the drift
+                        // verdict below is the meaningful number for it.
+                        cond.pct = null;
+                        cond.beyond = true;
+                        cond.never = true;
                     } else {
-                        // V449 — nan / never / UNVERIFIED (budget ran out
-                        // mid-solve): nothing is reported — an unsolved
-                        // condition is omitted honestly, never approximated.
+                        // V449 — nan / UNVERIFIED (budget ran out mid-solve):
+                        // nothing is reported — an unsolved condition is
+                        // omitted honestly, never approximated.
                         continue;
                     }
                     // V447 — DIRECTION GUARD: the required move must SHRINK the
@@ -158884,21 +158941,64 @@ function computeSignalRisks(ast, ohlcv, opts) {
                         } catch (_) { /* guard evaluation failed — keep the exact root */ }
                     }
                     condsOut.push(cond);
+                    if (!_firstNodes) _firstNodes = { a: aNode, b: bNode };   // V450 — the drift needs the pair even when the price solve skipped it
                     if (pf.probes() > 220) { _budgetOut = true; break; }   // V449 — hard probe cap
                     if (cond.pct != null && (best == null || Math.abs(cond.pct) < Math.abs(best))) {
                         best = cond.pct;
                         anyFlippedTightest = flipped;
+                        _bestNodes = { a: aNode, b: bNode };
                     } else if (cond.pct == null && best == null && !condsOut.some((c) => c.pct != null)) {
                         best = null;
                         anyFlippedTightest = flipped;
+                        if (!_bestNodes) _bestNodes = { a: aNode, b: bNode };
                     }
                 } catch (_) { /* condition skipped honestly */ }
             }
+            // V450 — DRIFT/NOISE VERDICT for the binding condition: the exact
+            // flip PRICE stays as one verdict path, but the pair's own per-bar
+            // changes are the other (a fresh cross sits at the zero line where
+            // ONE ORDINARY indicator bar re-crosses it without any adverse
+            // price move — the mass_index family showed absurd «flip 98%↑»).
+            // driftRank = the share of the pair's measured |Δdiff| that stays
+            // below the gap — the SAME bucket convention as the wick rank
+            // (≤40 a routine bar re-crosses → high, <75 mid, else low). The
+            // risk is the EASIER of the two paths (price wick OR drift bar).
+            let driftVerdict = null;
+            const _driftNodes = _bestNodes || _firstNodes;
+            if (_driftNodes) {
+                const ds = _riskDriftStats(pf, _driftNodes.a, _driftNodes.b, cT, idxLast);
+                if (ds && ds.noise <= 0 && ds.gap > 0) {
+                    // degenerate sample — the pair's diff did not move over the
+                    // window; the measurement cannot characterize the pair:
+                    // honest omission instead of a rank built on zeros
+                } else if (ds && ds.dd && ds.dd.length) {
+                    const dRank = Math.round(100 * ds.dd.filter((x) => x <= ds.gap).length / ds.dd.length);
+                    const barsOk = (ds.toward && ds.bars != null && ds.bars <= 2);
+                    const noiseOk = (ds.units != null && ds.units <= 1.25);
+                    driftVerdict = {
+                        gap: ds.gap, perBar: ds.drift,
+                        bars: barsOk ? ds.bars : (ds.toward ? ds.bars : null),
+                        noise: ds.noise, units: ds.units, rank: dRank,
+                        fresh: _freshCross,
+                        high: !!(barsOk || noiseOk || dRank <= (_freshCross ? 50 : 40)),
+                        how: barsOk ? 'drift' : (noiseOk ? 'noise' : (dRank <= (_freshCross ? 50 : 40) ? 'routine-bar' : null)),
+                    };
+                }
+            }
             pf.release();
-            if (!condsOut.length) continue;
+            if (!condsOut.length && !(driftVerdict && driftVerdict.rank != null)) continue;
             const finite = condsOut.filter((c) => c.pct != null);
             const rank = finite.length ? _riskRank(best, wick) : null;
-            const level = (rank == null) ? null : (rank <= 40 ? 'high' : (rank < 75 ? 'mid' : 'low'));
+            const _ord = { high: 0, mid: 1, low: 2 };
+            const priceLevel = (rank == null) ? null : (rank <= 40 ? 'high' : (rank < 75 ? 'mid' : 'low'));
+            const dRank = driftVerdict ? driftVerdict.rank : null;
+            const driftLevel = (driftVerdict && driftVerdict.high) ? 'high'
+                : (dRank == null) ? null : (dRank <= 40 ? 'high' : (dRank < 75 ? 'mid' : 'low'));
+            let level = null;
+            if (priceLevel != null && driftLevel != null) level = (_ord[priceLevel] <= _ord[driftLevel]) ? priceLevel : driftLevel;
+            else if (priceLevel != null) level = priceLevel;
+            else if (driftLevel != null) level = driftLevel;
+            else if (!finite.length) level = 'low';   // «flip >±32%» = a routine wick never flips it (and no drift sample)
             const flippedOut = finite.length ? anyFlippedTightest : condsOut.some((c) => c.flipped);
             out[sd.side] = {
                 side: sd.side,
@@ -158910,6 +159010,7 @@ function computeSignalRisks(ast, ohlcv, opts) {
                 flipPx: (finite.length && condsOut.find((c) => c.pct === best && c.flipPx != null)) ? condsOut.find((c) => c.pct === best).flipPx : null,
                 rank, level,
                 wick: wick ? { n: wick.n, avg: wick.avg, p50: wick.p50, p90: wick.p90 } : null,
+                drift: driftVerdict,
                 barT: Number(last.time),
                 at: Date.now(),
                 conditions: condsOut.slice(0, 6),
@@ -158921,6 +159022,141 @@ function computeSignalRisks(ast, ohlcv, opts) {
     return out;
 }
 __ENGINE_V376.computeSignalRisks = computeSignalRisks;
+
+// ═══════════════════════════════════════════════════════════════════════
+// V450 — SIGNAL PROXIMITY («насколько близко мы к сигналу»): for every
+// ENTRY rule with a cross condition — the exact price move (%) that zeroes
+// the pair at the NEXT bar (same probe factory as the flip risk), the
+// direction the price must travel (pct>0 = up), whether crossing zero
+// actually FIRES this side's entry (cross_up needs diff<0 now; cross_down
+// needs diff>0), the wick percentile and the drift/noise verdict — a signal
+// can arrive with NO price move at all (the pair drifts across zero).
+// Exact engine math on the engine's own evaluator; unsolved pairs are
+// omitted honestly.
+// ═══════════════════════════════════════════════════════════════════════
+function computeSignalProximity(ast, ohlcv, opts) {
+    const out = { long: null, short: null };
+    const BUDGET_MS = (opts && isFinite(Number(opts.budgetMs)) && Number(opts.budgetMs) > 0) ? Number(opts.budgetMs) : 1200;
+    const _t0 = Date.now();
+    try {
+        if (!ast || !Array.isArray(ast.rules) || !Array.isArray(ohlcv) || ohlcv.length < 30) return out;
+        const n = ohlcv.length;
+        const last = ohlcv[n - 1];
+        const cT = Number(last.close);
+        if (!(cT > 0)) return out;
+        let stepS = 0;
+        for (let i = n - 1; i >= 1 && !stepS; i--) {
+            const d = Number(ohlcv[i].time) - Number(ohlcv[i - 1].time);
+            if (d > 0) stepS = d;
+        }
+        const wick = _riskWickStats(ohlcv);
+        const pf = _riskProbeFactory(ast, ohlcv, opts, stepS);
+        const sides = [['long', 'buy'], ['short', 'short']];
+        for (const _sd of sides) {
+            const side = _sd[0], act = _sd[1];
+            if ((Date.now() - _t0) > BUDGET_MS) break;
+            const seen = new Set();
+            let bestC = null;
+            for (const rule of ast.rules) {
+                if (!rule || _riskActionSide(rule.action) !== act || !rule.condition) continue;
+                const crosses = [];
+                _riskWalkCrosses(rule.condition, crosses, 0);
+                for (const cd of crosses) {
+                    if ((Date.now() - _t0) > BUDGET_MS) break;
+                    const args = (cd.node && Array.isArray(cd.node.args)) ? cd.node.args : [];
+                    const aNode = args[0], bNode = args[1];
+                    if (!aNode || !bNode) continue;
+                    const txt = _riskExprText(aNode) + '×' + _riskExprText(bNode);
+                    if (seen.has(txt)) continue;
+                    seen.add(txt);
+                    const dNow = pf.diffAt(aNode, bNode, cT, n - 1);
+                    if (!isFinite(dNow)) continue;
+                    const firesNow = (cd.dir === 'up') ? (dNow < 0)
+                        : (cd.dir === 'down') ? (dNow > 0)
+                        : (dNow !== 0);
+                    let sol = _riskSolveLinear((px) => pf.diffAt(aNode, bNode, px, n), pf.base);
+                    if (sol.kind === 'nonlinear') {
+                        sol = _riskSolveBisect((px) => pf.diffAt(aNode, bNode, px, n), pf.base, { t0: _t0, ms: BUDGET_MS });
+                    }
+                    let pct = null, flipPx = null, beyond = false;
+                    if (sol.kind === 'exact' && isFinite(sol.flipPx) && sol.flipPx > 0) {
+                        flipPx = sol.flipPx;
+                        pct = (sol.flipPx / cT - 1) * 100;
+                    } else if (sol.kind === 'beyond') {
+                        beyond = true;
+                    } else {
+                        continue;   // nan / never / unverified — honest omission
+                    }
+                    const ds = _riskDriftStats(pf, aNode, bNode, cT, n - 1);
+                    const cand = {
+                        text: txt, dir: cd.dir, fires: firesNow,
+                        pct: beyond ? null : pct, flipPx, beyond,
+                        drift: ds ? { gap: ds.gap, perBar: ds.drift, bars: (ds.toward && ds.bars != null && ds.bars <= 5) ? ds.bars : null, noise: ds.noise, units: ds.units } : null,
+                        soonByDrift: !!(ds && ((ds.toward && ds.bars != null && ds.bars <= 2) || (ds.units != null && ds.units <= 1))),
+                    };
+                    if (!bestC || (cand.fires && !bestC.fires)
+                        || (cand.fires === bestC.fires && (cand.pct != null) && (bestC.pct == null || Math.abs(cand.pct) < Math.abs(bestC.pct)))
+                        || (cand.fires === bestC.fires && cand.pct == null && bestC.pct == null && cand.soonByDrift && !bestC.soonByDrift)) bestC = cand;
+                    if (pf.probes() > 120) break;
+                }
+                if (bestC && bestC.fires && (Date.now() - _t0) > BUDGET_MS * 0.7) break;
+            }
+            if (bestC) {
+                out[side] = {
+                    side, ok: true,
+                    pct: bestC.beyond ? null : bestC.pct,
+                    beyond: !!bestC.beyond,
+                    flipPx: bestC.flipPx || null,
+                    fires: !!bestC.fires,
+                    text: bestC.text,
+                    rank: (!bestC.beyond && bestC.pct != null && wick) ? _riskRank(bestC.pct, wick) : null,
+                    drift: bestC.drift || null,
+                    soonByDrift: !!bestC.soonByDrift,
+                    barT: Number(last.time),
+                    at: Date.now(),
+                };
+            }
+        }
+        pf.release();
+    } catch (_) { /* proximity stays null — the UI omits the chip honestly */ }
+    return out;
+}
+__ENGINE_V376.computeSignalProximity = computeSignalProximity;
+
+// V450 — the shared chip/label text for a flip-risk record: the drift/noise
+// verdicts speak first (a fresh cross dies by its own noise or a routine
+// indicator bar, not by price), the exact flip price rides as the fallback.
+function riskChipText(rk) {
+    try {
+        if (!rk) return '';
+        if (rk.flipped) return 'flip done';
+        const dr = rk.drift;
+        if (dr && dr.high && dr.how === 'drift' && dr.bars != null) return 'recross ~' + (Math.max(0.5, Math.round(dr.bars * 10) / 10)) + ' bars';
+        if (dr && dr.high && dr.how === 'noise') return 'noise-level gap';
+        // the drift path binds (riskier than the price path) but is not the
+        // dramatic noise/drift case: report its own measured percentile
+        if (dr && dr.rank != null && dr.rank <= 74 && (rk.rank == null || dr.rank < rk.rank)) return 'recross p' + dr.rank;
+        if (rk.pct == null) return 'flip >±32%';
+        const mag = Math.abs(rk.pct);
+        const num = mag >= 10 ? String(Math.round(mag * 10) / 10) : String(Math.round(mag * 100) / 100);
+        return 'flip ' + num + '%' + (rk.pct > 0 ? '↑' : '↓') + (rk.rank != null ? (' ·p' + rk.rank) : '');
+    } catch (_) { return ''; }
+}
+__ENGINE_V376.riskChipText = riskChipText;
+
+// V450 — the shared proximity chip text: how close the NEXT signal is.
+function proxChipText(p) {
+    try {
+        if (!p) return '';
+        if (p.drift && p.drift.bars != null && p.drift.bars <= 5) return 'sig in ~' + (Math.max(0.5, Math.round(p.drift.bars * 10) / 10)) + ' bars';
+        if (p.soonByDrift || (p.drift && p.drift.units != null && p.drift.units <= 1)) return 'sig: noise-level';
+        if (p.beyond || p.pct == null) return 'sig >±32%';
+        const mag = Math.abs(p.pct);
+        const num = mag >= 10 ? String(Math.round(mag * 10) / 10) : String(Math.round(mag * 100) / 100);
+        return 'sig ' + num + '%' + (p.pct > 0 ? '↑' : '↓');
+    } catch (_) { return ''; }
+}
+__ENGINE_V376.proxChipText = proxChipText;
 
 window.__DSLEngineV376 = __ENGINE_V376;
 window.__DSLEngineV375 = __ENGINE_V376;   // backward-compat alias
@@ -159020,7 +159256,11 @@ window.__dslMarksV375 = (function () {
         }
         return c;
     }
-    const state = { mode: 'plain', active: null, hydrated: false, chipRect: null, cfg: _loadCfg(null) };
+    // V450 — the default marks mode is 'labels': the old 'plain' (bare
+    // triangles, no text) is why «Маркова нет даже после перезагрузки» for
+    // users who never found the mode segment in the run results. Existing
+    // users keep their persisted choice.
+    const state = { mode: 'labels', active: null, hydrated: false, chipRect: null, cfg: _loadCfg(null) };
     try {
         const s = JSON.parse(localStorage.getItem(LS_KEY) || 'null');
         if (s && typeof s.mode === 'string' && MODES.indexOf(s.mode) !== -1) state.mode = s.mode;
@@ -159361,6 +159601,16 @@ window.__dslMarksV375 = (function () {
             const rk = a.risks[key];
             if (!rk || rk.sigTime == null) return null;
             if (Math.round(m.tMs / 1000) !== Number(rk.sigTime)) return null;   // only the newest entry per side
+            // V450 — the engine's shared verdict builder: the chart label speaks
+            // the SAME drift/noise language as the Active cards
+            // («recross ~N bars» / «noise-level gap» / «recross pN» / flip price)
+            try {
+                const E = window.__DSLEngineV376;
+                if (E && typeof E.riskChipText === 'function') {
+                    const t = E.riskChipText(rk);
+                    if (t) return t;
+                }
+            } catch (_) {}
             if (rk.flipped) return 'flip done';
             if (rk.pct == null) return 'flip >±32%';
             const mag = Math.abs(rk.pct);
@@ -160382,7 +160632,12 @@ window.__dslMarksV375 = (function () {
             st.lastEvt ? (st.lastEvt.side + '@' + st.lastEvt.time) : '', st.dataSrc || '',
             // V447 — the flip-risk headline moves the chip → part of the signature
             st.risks ? ((st.risks.long ? (st.risks.long.flipped ? 'F' : (st.risks.long.pct == null ? 'B' : Math.round(st.risks.long.pct * 100))) : '-') +
-                '/' + (st.risks.short ? (st.risks.short.flipped ? 'F' : (st.risks.short.pct == null ? 'B' : Math.round(st.risks.short.pct * 100))) : '-')) : ''].join('|');
+                '/' + (st.risks.short ? (st.risks.short.flipped ? 'F' : (st.risks.short.pct == null ? 'B' : Math.round(st.risks.short.pct * 100))) : '-')) : '',
+            // V450 — the drift verdict + proximity chips are part of the signature
+            st.risks && st.risks.long && st.risks.long.drift ? (st.risks.long.drift.high ? 'H' : 'h') : '',
+            st.risks && st.risks.short && st.risks.short.drift ? (st.risks.short.drift.high ? 'H' : 'h') : '',
+            st.prox ? ((st.prox.long ? (st.prox.long.pct == null ? 'B' : Math.round(st.prox.long.pct * 100)) : '-') +
+                '/' + (st.prox.short ? (st.prox.short.pct == null ? 'B' : Math.round(st.prox.short.pct * 100)) : '-')) : ''].join('|');
     }
 
     // ── engine access ──
@@ -160644,7 +160899,10 @@ window.__dslMarksV375 = (function () {
         const tfMs = _tfMsOf(tf);
         if (!tfMs) return Promise.resolve(ent.bars);
         const deep = !ent.bars;
-        const barsWanted = deep ? FETCH_BARS : FETCH_TAIL_BARS;
+        // V450 — the PINNED depth (the editor's dataset length seen on the
+        // chart) replaces the fixed 4000: watcher eval ≡ editor replay.
+        const pinned = Math.max(200, Math.min(FETCH_BARS, Math.round(Number(ent.depth) || Number(r.depth) || 1000)));
+        const barsWanted = deep ? pinned : FETCH_TAIL_BARS;
         const endMs = Math.floor(now / tfMs) * tfMs + tfMs;   // the forming bar's open + tf (exclusive end)
         // V446 — the exchange caps one page at 1000 bars: the deep load is
         // the tail page (base probe) + ALL head pages on the SAME base IN
@@ -160696,7 +160954,7 @@ window.__dslMarksV375 = (function () {
                 const dd = [];
                 for (const b of rows) { if (!seen.has(b.time)) { seen.add(b.time); dd.push(b); } }
                 rows = dd;
-                if (rows.length > FETCH_BARS + 1000) rows = rows.slice(-FETCH_BARS);
+                if (rows.length > pinned) rows = rows.slice(-pinned);   // V450 — keep the pinned tail depth
                 ent.bars = rows;
                 ent.at = Date.now();
                 ent.err = null;
@@ -160789,7 +161047,15 @@ window.__dslMarksV375 = (function () {
                 '  try {',
                 '    var n = m.n|0, i, ohlcv = new Array(n);',
                 '    for (i = 0; i < n; i++) {',
-                '      ohlcv[i] = { time: m.t[i], open: m.o[i], high: m.h[i], low: m.l[i], close: m.c[i], vol: m.v[i] };',
+                // V450 — THE «NO SIGNAL» ROOT CAUSE for volume strategies:
+                // the worker rebuilt the candles with the field named «vol»
+                // while the engine reads «volume» — every volume-based
+                // indicator (kvo / eom / mfi / obv / vwap / vwma /
+                // force_index / strat_vol…) saw ZERO volume inside the eval
+                // worker: no crosses → «no signal», while the SAME strategy
+                // in the editor (main thread) fired normally. The field name
+                // now matches the engine's candle contract bit-for-bit.
+                '      ohlcv[i] = { time: m.t[i], open: m.o[i], high: m.h[i], low: m.l[i], close: m.c[i], volume: m.v[i] };',
                 '    }',
                 '    var ast = __eng.parseStrategy(m.code);',
                 '    if (!ast) { self.postMessage({ type: "bg_eval_res", seq: m.seq, err: "parse" }); return; }',
@@ -160814,7 +161080,9 @@ window.__dslMarksV375 = (function () {
                 '      size: res.position.size, entries: res.position.entries, lev: res.position.lev } : null;',
                 '    var risks = null;',
                 '    try { risks = (typeof __eng.computeSignalRisks === "function") ? __eng.computeSignalRisks(ast, ohlcv, { signals: sigs, position: pos, budgetMs: 2000 }) : null; } catch (_re) { risks = null; }',
-                '    self.postMessage({ type: "bg_eval_res", seq: m.seq, sigs: out, evts: evts, pos: pos, risks: risks, n: n }, []);',
+                '    var prox = null;',
+                '    try { prox = (typeof __eng.computeSignalProximity === "function") ? __eng.computeSignalProximity(ast, ohlcv, { budgetMs: 1200 }) : null; } catch (_pe) { prox = null; }',
+                '    self.postMessage({ type: "bg_eval_res", seq: m.seq, sigs: out, evts: evts, pos: pos, risks: risks, prox: prox, n: n }, []);',
                 '  } catch (e) {',
                 '    self.postMessage({ type: "bg_eval_res", seq: m.seq, err: String((e && e.message) || e).slice(0, 140) });',
                 '  }',
@@ -160831,7 +161099,7 @@ window.__dslMarksV375 = (function () {
                     _wkPending.delete(m.seq);
                     // V446 — the response now carries the last events of ANY
                     // side + res.position (the end-of-replay state)
-                    p(m.err ? { err: m.err } : { sigs: m.sigs || [], evts: m.evts || [], pos: m.pos || null, risks: m.risks || null });
+                    p(m.err ? { err: m.err } : { sigs: m.sigs || [], evts: m.evts || [], pos: m.pos || null, risks: m.risks || null, prox: m.prox || null });
                 }
             };
             w.onerror = () => {
@@ -160907,6 +161175,23 @@ window.__dslMarksV375 = (function () {
         let ohlcv = null;
         let dataSrc = 'chart';
         if (onChart) { try { ohlcv = _chartCandles(); } catch (_) { ohlcv = null; } }
+        // V450 — DEPTH PIN: the editor replay runs on the CHART's dataset
+        // (initial REST load ≈ 1000 bars; grows only on lazy-scroll). The
+        // watcher self-fetch must match THAT depth, not a fixed 4000 — on
+        // real data the KVO dual strategy (slow 104/sig 63) fires a fresh
+        // buy at 1000 bars and goes flat/silent at 2000+ (warmup edge
+        // reorders borderline crosses) — «вотчер молчит, редактор
+        // показывает сигнал». Whenever the chart serves this watcher's
+        // sym|tf, the seen length becomes the pin; self-fetches below read
+        // it. A deeper lazy-loaded chart re-pins on the next visit.
+        if (onChart && ohlcv && ohlcv.length) {
+            try {
+                r.depth = ohlcv.length;
+                const fek = String(r.sym || '').toUpperCase() + '|' + r.tf;
+                const fe0 = _fetchCache.get(fek);
+                if (fe0) fe0.depth = ohlcv.length;
+            } catch (_) {}
+        }
         if (!ohlcv || ohlcv.length < 30) {
             ohlcv = null;
             if (selfFetchable(r)) {
@@ -160943,7 +161228,7 @@ window.__dslMarksV375 = (function () {
             st0.checkedAt = Date.now();        // freshness refresh — no re-run
             return false;
         }
-        let sigs = null, runErr = null, evts = null, pos = null, risks = null;   // V447 — flip risk
+        let sigs = null, runErr = null, evts = null, pos = null, risks = null, prox = null;   // V447 risks + V450 proximity
         // V441 — the runner prefers the EVAL WORKER: the main thread never
         // blocks on a full-history backtest anymore. Fallback (worker boot
         // failed / crashed / timed out): the proven synchronous path below.
@@ -160955,7 +161240,7 @@ window.__dslMarksV375 = (function () {
         if (!_wkFailed) {
             try {
                 const wr = await _evalInWorker(ohlcv, r.code, Number(r.lev) || 1);
-                if (wr && !wr.err) { sigs = wr.sigs; evts = wr.evts || null; pos = wr.pos || null; risks = wr.risks || null; _wkToStreak = 0; }
+                if (wr && !wr.err) { sigs = wr.sigs; evts = wr.evts || null; pos = wr.pos || null; risks = wr.risks || null; prox = wr.prox || null; _wkToStreak = 0; }
                 else if (wr && wr.err === 'parse') { return _setErr(r, st0, 'parse error — fix the strategy code'); }
                 else if (wr && wr.err === 'worker timeout') {
                     // V449 — TRANSIENT: the worker is alive, just busy (a
@@ -161007,6 +161292,7 @@ window.__dslMarksV375 = (function () {
                 size: res.position.size, entries: res.position.entries, lev: res.position.lev } : null;
             // V447 — flip risk on the same dataset (exact, engine math)
             try { risks = (typeof eng.computeSignalRisks === 'function') ? eng.computeSignalRisks(ast, ohlcv, { signals: sigs, position: res && res.position, budgetMs: 260 }) : null; } catch (_re2) { risks = null; }
+            try { prox = (typeof eng.computeSignalProximity === 'function') ? eng.computeSignalProximity(ast, ohlcv, { signals: sigs, position: res && res.position, budgetMs: 260 }) : null; } catch (_pe2) { prox = null; }
         }
         let longS = null, shortS = null;
         for (const s of sigs) {
@@ -161044,6 +161330,7 @@ window.__dslMarksV375 = (function () {
             lastEvt: stE.last ? { time: stE.last.time, side: stE.last.side, price: stE.last.price, rule: String(stE.last.rule || '').slice(0, 120) } : null,
             dataSrc: dataSrc,
             risks: risks || null,            // V447 — flip risk (long/short), recomputed per eval
+            prox: prox || null,              // V450 — signal proximity (long/short)
             barT: barT,
             nBars: ohlcv.length,
             checkedAt: Date.now(),
@@ -161411,7 +161698,7 @@ window.__dslMarksV375 = (function () {
 
     // ── public API ──
     window.__dslBgWatchV428 = {
-        version: 'v448',
+        version: 'v450',
         TF_LIST,
         TF_MS,
         list() { return _recs.slice(); },
@@ -165733,6 +166020,116 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset, ini
         switchTab('editor');
         setTimeout(() => q('#dsl-run').click(), 60);
     }
+    // ═══ V450 — RUN ON CHART ═══
+    // The Active-card 📐▶ no longer detours through the Editor tab (the user:
+    // «вместо того чтобы кидать на эдитор, закрывай модалку и сразу в график.
+    // Причем на ту монету в том таймфрейме кидай»). Sequence: the editor draft
+    // carries the code (the Editor tab still shows it later) → the Lab closes →
+    // the CHART moves to the strategy's sym/tf → the dataset settle is awaited
+    // → the temp indicator layout lands on the NEW data → the marks mode is
+    // forced to labels (off/plain → labels: the strategy is run to be SEEN —
+    // and the old default left fresh users with bare triangles: «Маркова нет
+    // даже после перезагрузки») → the backtest runs on that dataset (marks +
+    // labels + risks attributed to the RIGHT sym/tf; the pre-switch run used to
+    // attribute them to the OLD chart and symTfMatch hid them forever) → the
+    // viewport scrolls to the freshest entry mark. A 15 s switch timeout falls
+    // back to the editor path with an honest toast.
+    function runWatcherOnChart(code, sym, tf, name) {
+        const wantSym = String(sym || '').trim().toUpperCase();
+        const wantTf = String(tf || '').trim();
+        try {
+            codeEl.value = String(code || '');
+            _persistDraft(codeEl.value);
+            renderHighlight();
+        } catch (_) {}
+        // close the Lab (the same path as the ✕ button: cleanup + back to manager)
+        try {
+            const xb = document.querySelector('.ind-modal.ind-dsl-lab .ind-modal-close');
+            if (xb) xb.click();
+        } catch (_) {}
+        let switched = false;
+        try {
+            const bus = window._chart && window._chart.bus;
+            if (bus && (wantSym || wantTf)) {
+                if (wantSym) bus.emit('source:param', { param: 'symbol', value: wantSym }, 'LabActive');
+                if (wantTf) bus.emit('source:param', { param: 'timeframe', value: wantTf }, 'LabActive');
+                switched = true;
+            }
+        } catch (_) {}
+        const _finishOnChart = () => {
+            // temp layout AFTER the switch — indicators bind to the new dataset
+            try {
+                let mgr = null;
+                try { mgr = window._chart && window._chart.api && window._chart.api.getPresetManager ? window._chart.api.getPresetManager() : null; } catch (_) {}
+                const built = _publishTempLayout(code, false);
+                if (built && mgr && typeof mgr.loadById === 'function' && built.presetId) {
+                    try { mgr.loadById(built.presetId); } catch (_) {}
+                }
+            } catch (_) {}
+            // marks visible: off/plain → labels
+            try {
+                const M = window.__dslMarksV375;
+                if (M && typeof M.getMode === 'function' && typeof M.setMode === 'function') {
+                    const m = M.getMode();
+                    if (m === 'off' || m === 'plain') { M.setMode('labels'); }
+                }
+            } catch (_) {}
+            // run on the chart data — marks + labels + risks attributed HERE
+            try { runEditorBacktest(); } catch (_) {}
+            // scroll to the freshest entry mark so it is actually on screen
+            setTimeout(() => {
+                try {
+                    const M = window.__dslMarksV375;
+                    const rec = M && typeof M.getActive === 'function' ? M.getActive() : null;
+                    const mk = rec && rec.marks ? rec.marks.filter((m) => m.side === 'buy' || m.side === 'short') : null;
+                    if (mk && mk.length) {
+                        const lastM = mk[mk.length - 1];
+                        const a = window._chart && window._chart.api;
+                        if (a && typeof a.getXRange === 'function' && typeof a.setXRange === 'function') {
+                            const rg = a.getXRange();
+                            const span = Math.max(1, rg.max - rg.min);
+                            a.setXRange(lastM.tMs - span / 2, lastM.tMs + span / 2);
+                        }
+                    }
+                } catch (_) {}
+            }, 800);
+            toast((name ? name + ' — ' : '') + 'running on the chart' + (wantSym ? (' · ' + wantSym) : '') + (wantTf ? (' ' + wantTf) : '') + (switched ? ' (switched)' : ''));
+        };
+        if (!switched) {
+            // no bus — run on the current chart honestly
+            try { runEditorBacktest(); } catch (_) {}
+            toast('chart switch unavailable — ran on the current chart');
+            return;
+        }
+        const _t0 = Date.now();
+        const _wait = () => {
+            let ready = false;
+            try {
+                const bw = window.__dslBgWatchV428;
+                const b = bw && bw.chartBinding ? bw.chartBinding() : null;
+                const a = window._chart && window._chart.api;
+                const exp = a && a.exportAllCandles ? a.exportAllCandles() : null;
+                const bs = b ? String(b.sym || '').toUpperCase() : '';
+                const bt = b ? String(b.tf || '') : '';
+                const es = exp ? String((exp.symbol || '')).toUpperCase() : '';
+                const et = exp ? String((exp.tf || '')) : '';
+                const etN = et === '1M' ? et : et.toLowerCase();
+                const wtN = wantTf === '1M' ? wantTf : wantTf.toLowerCase();
+                ready = (!wantSym || (bs === wantSym && (!es || es === wantSym)))
+                    && (!wantTf || bt === wtN)
+                    && exp && exp.candles && exp.candles.length >= 30;
+            } catch (_) {}
+            if (!ready && (Date.now() - _t0) < 15000) { setTimeout(_wait, 300); return; }
+            if (!ready) {
+                toast('the chart did not switch to ' + (wantSym || '?') + (wantTf ? ' ' + wantTf : '') + ' in 15s — opening the Editor instead');
+                try { window.__dslLabOpenFromMiniV391('editor'); } catch (_) {}
+                try { loadIntoEditor(code); } catch (_) {}
+                return;
+            }
+            _finishOnChart();
+        };
+        _wait();
+    }
 
     // ═════════════════ examples dropdown ═════════════════
     const exMenu = q('#dsl-exmenu');
@@ -166743,6 +167140,49 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset, ini
         } catch (_) {}
         return null;
     }
+    // V450 — proximity picker: the side the CURRENT POSITION does not block
+    // (a long position can only exit/flip short, and vice versa); flat — the
+    // nearest of the two by the required move (or drift bars).
+    function _bgPickProx(st, pos) {
+        try {
+            const P = st && st.prox;
+            if (!P) return null;
+            if (pos === 'long' && P.short) return P.short;
+            if (pos === 'short' && P.long) return P.long;
+            const lp = P.long, sp = P.short;
+            if (lp && !sp) return lp;
+            if (sp && !lp) return sp;
+            if (!lp && !sp) return null;
+            const d = (x) => (x && x.pct != null) ? Math.abs(x.pct) : (x && x.drift && x.drift.bars != null ? x.drift.bars : 1e9);
+            return d(lp) <= d(sp) ? lp : sp;
+        } catch (_) { return null; }
+    }
+    function _bgProxTxt(p) {
+        try {
+            const E = window.__DSLEngineV376;
+            if (E && typeof E.proxChipText === 'function') return E.proxChipText(p) || '';
+        } catch (_) {}
+        if (!p) return '';
+        if (p.drift && p.drift.bars != null && p.drift.bars <= 5) return 'sig in ~' + (Math.max(0.5, Math.round(p.drift.bars * 10) / 10)) + ' bars';
+        if (p.soonByDrift || (p.drift && p.drift.units != null && p.drift.units <= 1)) return 'sig: noise-level';
+        if (p.beyond || p.pct == null) return 'sig >±32%';
+        const mag = Math.abs(p.pct);
+        const num = mag >= 10 ? String(Math.round(mag * 10) / 10) : String(Math.round(mag * 100) / 100);
+        return 'sig ' + num + '%' + (p.pct > 0 ? '↑' : '↓');
+    }
+    function _bgProxTitle(p) {
+        if (!p) return '';
+        const L = [];
+        L.push('SIGNAL PROXIMITY — how close the NEXT entry of this strategy is (exact engine math, recomputed on every new candle).');
+        L.push('Pair: ' + (p.text || '?') + ' — the entry side this measure belongs to: ' + (p.side || '?').toUpperCase() + (p.fires ? ' (crossing zero FIRES this entry)' : ' (crossing zero fires the OPPOSITE side first — this entry needs a full round trip)') + '.');
+        if (p.pct != null) L.push('Required price move: ' + _bgRiskPctTxt(p.pct) + (p.flipPx ? (' · at price ' + p.flipPx) : '') + (p.rank != null ? (' — exceeds ' + p.rank + '% of the last wicks') : '') + '.');
+        else if (p.beyond) L.push('The zero line needs a move beyond ±32%.');
+        if (p.drift) {
+            if (p.drift.bars != null) L.push('Drift: the pair moves toward the cross at ' + (Math.round(Math.abs(p.drift.perBar) * 1000) / 1000) + ' units/bar → the cross fires in ~' + (Math.round(p.drift.bars * 10) / 10) + ' bars WITHOUT any price move.');
+            else L.push('One-bar noise of the pair: ' + (Math.round(p.drift.noise * 1000) / 1000) + ' units; the gap is ' + (p.drift.units != null ? (Math.round(p.drift.units * 100) / 100) : '?') + ' noise units.');
+        }
+        return L.join(' ');
+    }
     function _bgRiskTitle(rk) {
         if (!rk) return '';
         const L = [];
@@ -166750,6 +167190,10 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset, ini
         if (rk.flipped) L.push('The cross has ALREADY flipped back since the entry — the entry condition is dead (the position may still be open by design).');
         else if (rk.pct != null) {
             L.push('Required move: ' + _bgRiskPctTxt(rk.pct) + (rk.flipPx ? (' · flip price ' + rk.flipPx) : '') + '.');
+            if (rk.drift) {
+                L.push('Pair drift: gap ' + (Math.round(rk.drift.gap * 1000) / 1000) + ' ind. units, recent change ' + (Math.round(rk.drift.perBar * 1000) / 1000) + '/bar, one-bar noise ' + (Math.round(rk.drift.noise * 1000) / 1000) +
+                    (rk.drift.high ? (' → ' + (rk.drift.how === 'drift' ? ('re-crosses in ~' + (Math.round(rk.drift.bars * 10) / 10) + ' bars WITHOUT any price move') : 'the gap fits within ONE bar of its own noise')) : ' → the flip price above is the binding verdict') + '.');
+            }
             if (rk.rank != null && rk.wick) {
                 L.push('That move exceeds ' + rk.rank + '% of the last ' + rk.wick.n + ' wicks (avg ' + (Math.round(rk.wick.avg * 100) / 100) + '%, p90 ' + (Math.round(rk.wick.p90 * 100) / 100) + '%) → ' +
                     (rk.level === 'high' ? 'HIGH risk — a routine wick can flip it' : (rk.level === 'mid' ? 'MID risk' : 'LOW risk — the flip needs an unusual move')) + '.');
@@ -166798,8 +167242,23 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset, ini
                 : (a.pos === 'flat'
                     ? ('no open position as of the last checked bar' + (a.stale ? ' · check is stale' : ''))
                     : 'not evaluated yet — the candles are loading');
+        // V450 — bars-ago lives UNDER the state chip (left column), truncated:
+        // «слева написано лонг или шорт, а под этим лэйблом пиши сколько баров
+        // назад. Если надпись вылезает, то режь».
+        const _chipAgo = (() => {
+            const t = (a.pos === 'long' || a.pos === 'short') ? st.posAt
+                : (st.lastEvt && st.lastEvt.time != null) ? st.lastEvt.time
+                : (st.longT || st.shortT) ? Math.max(st.longT || 0, st.shortT || 0)
+                : null;
+            const ago = agoBars(t);
+            if (ago == null) return '';
+            return ago === 0 ? 'current bar' : ago + ' bar' + (ago === 1 ? '' : 's') + ' ago';
+        })();
         let h = '<div class="ind-dsl-bgrow2' + (r.enabled ? '' : ' off') + (st.err ? ' err' : '') + (a.pos === 'long' ? ' islong' : (a.pos === 'short' ? ' isshort' : '')) + '" data-bgrow="' + id + '">';
-        h += '<span class="bgs2-chip state ' + chipCls + dimCls + ' c-chip" title="' + escH(stateTitle) + '">' + chipTxt + '</span>';
+        h += '<div class="bgs2-statewrap c-chip">' +
+            '<span class="bgs2-chip state ' + chipCls + dimCls + '" title="' + escH(stateTitle) + '">' + chipTxt + '</span>' +
+            (_chipAgo ? '<span class="bgs2-age" title="bars since the ' + (a.pos === 'long' || a.pos === 'short' ? 'entry' : 'last event') + ' (exact TF steps)">' + escH(_chipAgo) + '</span>' : '') +
+            '</div>';
         // cell 2 — name + tf + lev (+ scope chips when they carry info) — one
         // nowrap line; the name itself ellipsizes, chips never wrap
         h += '<div class="bgs2-namecell c-name">' +
@@ -166815,15 +167274,27 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset, ini
         const _rk = _bgPickRisk(st, a.pos);
         if (_rk) {
             const lvl = _rk.level || 'mid';
-            let rkTxt;
-            if (_rk.flipped) rkTxt = 'flip done';
-            else if (_rk.pct == null) rkTxt = 'flip >±32%';
-            else {
-                const mag = Math.abs(_rk.pct);
-                const num = mag >= 10 ? String(Math.round(mag * 10) / 10) : String(Math.round(mag * 100) / 100);
-                rkTxt = 'flip ' + num + '%' + (_rk.pct > 0 ? '↑' : '↓') + (_rk.rank != null ? ' ·p' + _rk.rank : '');
+            let rkTxt = '';
+            try { const E = window.__DSLEngineV376; if (E && typeof E.riskChipText === 'function') rkTxt = E.riskChipText(_rk); } catch (_) {}
+            if (!rkTxt) {
+                if (_rk.flipped) rkTxt = 'flip done';
+                else if (_rk.pct == null) rkTxt = 'flip >±32%';
+                else {
+                    const mag = Math.abs(_rk.pct);
+                    const num = mag >= 10 ? String(Math.round(mag * 10) / 10) : String(Math.round(mag * 100) / 100);
+                    rkTxt = 'flip ' + num + '%' + (_rk.pct > 0 ? '↑' : '↓') + (_rk.rank != null ? ' ·p' + _rk.rank : '');
+                }
             }
             body += '<span class="bgs2-chip risk rk-' + lvl + '" title="' + escH(_bgRiskTitle(_rk)) + '">' + escH(rkTxt) + '</span>';
+        }
+        // V450 — SIGNAL PROXIMITY chip: «насколько близко мы к сигналу» — the
+        // exact price move (or drift bars) to the next entry of the side the
+        // current position does not block.
+        const _px = _bgPickProx(st, a.pos);
+        if (_px) {
+            const _pxHot = (_px.rank != null && _px.rank <= 40) || _px.soonByDrift ||
+                (_px.drift && _px.drift.units != null && _px.drift.units <= 1);
+            body += '<span class="bgs2-chip prox' + (_pxHot ? ' hot' : '') + '" title="' + escH(_bgProxTitle(_px)) + '">' + escH(_bgProxTxt(_px)) + '</span>';
         }
         let sigTxt = '', sigCls = 'dim', sigTitle = '';
         if (!st.checkedAt && !st.err) {
@@ -166840,8 +167311,9 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset, ini
             sigTitle = String(st.err);
         } else if (a.pos === 'long' || a.pos === 'short') {
             const ago = agoBars(st.posAt);
+            // V450 — the bars-ago moved under the state chip; this line keeps
+            // the event facts only
             sigTxt = (a.pos === 'long' ? '▲ entry ' : '▼ entry ') + (st.posAt ? _bgTime(st.posAt) : '?')
-                + (ago != null ? (' · ' + _agoTxt(ago)) : '')
                 + (st.posPx ? (' · @' + _bgPx(st.posPx)) : '')
                 + (st.posEntries != null && st.posEntries > 1 ? (' · add×' + st.posEntries) : '');
             sigCls = a.pos;
@@ -166850,7 +167322,7 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset, ini
             const e = st.lastEvt;
             const ago = agoBars(e.time);
             const lbl = e.side === 'buy' ? 'entry LONG' : (e.side === 'short' ? 'entry SHORT' : (e.side === 'sell' ? 'exit LONG' : 'exit SHORT'));
-            sigTxt = 'last: ' + lbl + ' ' + _bgTime(e.time) + (ago != null ? (' · ' + _agoTxt(ago)) : '')
+            sigTxt = 'last: ' + lbl + ' ' + _bgTime(e.time)
                 + (isFinite(Number(e.price)) && Number(e.price) > 0 ? (' @' + _bgPx(e.price)) : '')
                 + (e.rule ? (' (' + e.rule + ')') : '');
             sigCls = 'dim';
@@ -166879,7 +167351,7 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset, ini
         // 📐 apply the temp indicator layout of THIS strategy to the chart,
         // ✎ editor, ⏸/▶ pause, 🗑 remove
         h += '<div class="ind-dsl-bg-btns c-btns">' +
-            '<button class="ind-dsl-btn tiny" data-bg-layout="' + id + '" title="Apply the temp indicator layout from THIS strategy to the chart AND run the strategy in the Editor — one tap: indicators land on the chart, the Editor opens and ▶ runs (backtest + marks + labels)">📐▶</button>' +
+            '<button class="ind-dsl-btn tiny" data-bg-layout="' + id + '" title="Run THIS strategy on the chart: closes the Lab, switches the chart to its coin/TF, applies its temp indicator layout, runs the backtest there (marks + labels + risks) and scrolls to the freshest entry — one tap, no editor detour">📐▶</button>' +
             '<button class="ind-dsl-btn tiny primary" data-bg-edit="' + id + '" title="Open this strategy in the Editor tab (normal visible mode — marks, backtest, PnL)">✎</button>' +
             '<button class="ind-dsl-btn tiny" data-bg-toggle="' + id + '" title="' + (r.enabled ? 'Stop watching (the strategy stays saved, no signals are checked)' : 'Resume watching') + '">' + (r.enabled ? '⏸' : '▶') + '</button>' +
             '<button class="ind-dsl-btn tiny" data-bg-del="' + id + '" title="Remove from the watch list">🗑</button>' +
@@ -167176,19 +167648,17 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset, ini
             b.onclick = () => {
                 const r = recs.find((x) => x.id === b.getAttribute('data-bg-layout'));
                 if (!r) return;
-                let mgr = null;
-                try { mgr = api && api.getPresetManager ? api.getPresetManager() : null; } catch (_) {}
-                const built = _publishTempLayout(r.code, false);
-                if (built) {
-                    let ok = false;
-                    try { if (mgr && typeof mgr.loadById === 'function' && built.presetId) ok = !!mgr.loadById(built.presetId); } catch (_) { ok = false; }
-                    if (ok) toast('temp layout on the chart (' + built.n + ' ind) + running: ' + r.name);
-                    else toast('temp layout "' + built.name + '" is in Indicators › Presets — chart load failed');
+                // V450 — RUN ON CHART: close the Lab, move the chart to THIS
+                // strategy's coin/TF (the axes the record pins; «any» axes keep
+                // the current chart), land the temp layout + run there.
+                try {
+                    runWatcherOnChart(r.code,
+                        r.scopeSym === false ? '' : r.sym,
+                        r.scopeTf === false ? '' : r.tf,
+                        r.name);
+                } catch (_e) {
+                    try { loadIntoEditor(r.code); } catch (_e2) {}
                 }
-                // V449 — also RUN the strategy: loadIntoEditor switches to the
-                // Editor tab and auto-presses ▶ (backtest + marks + labels).
-                // The publisher already toasted the reason when nothing mapped.
-                try { loadIntoEditor(r.code); } catch (_) {}
             };
         });
         page.querySelectorAll('[data-bg-edit]').forEach((b) => {
