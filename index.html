@@ -1,4 +1,6 @@
 <!DOCTYPE html>
+<!-- V451 — ФЛИП/БЛИЗОСТЬ СТАНОВЯТСЯ ВЕРОЯТНОСТЯМИ + ПОРЯДОК БОРДА ИНВЕНТА = FINALSCORE + 10 НОВЫХ ИНДИКАТОРОВ + 3 НОВЫЕ КРИВЫЕ. Запрос юзера: «Флипы и близость сигнала все еще неправильны. Теперь 79% пишет флип. Ну смешно. И это на дневке бтс. Еще походу в инвенте сломались очки. Раньше список хоть плюс минус был по пнл топ, немного иначе, но все же напоминал, а щас вообще рандом какой-то. На втором месте вообще -100% с ликвидацией. Еще добавь 10 новых индикаторов в приложение (и дсл с инвентом). Но чтобы были не похожи на текущие. И еще 3 новых кривых. Тоже желательно другие (но не рваные)». ① ЧИП ФЛИПА = ВЕРОЯТНОСТЬ: «flip 79%» читался как вероятность, а был ХОДОМ ЦЕНЫ (дистанция до точной флип-цены) — путаница дистанции и вероятности устранена: чип теперь показывает P(входной кросс умирает за ≤5 закрытых баров) — DRIFT-ПОДПРАВЛЕННЫЙ БУТСТРАП на собственных изменениях пары: остаточная база = 40 реальных по-барных изменений diff пары (точно, на данных движка), каждый путь = drift3 (среднее последних 3 изменений — текущий импульс пары) + центрированный остаток на бар, 600 сидированных путей (mulberry32 от сигнал-времени + бар-времени + стороны — детерминировано: те же данные → то же число). Свежий кросс с импульсом → большинство путей выживает → низкий %; пара, сходящаяся к нулю → высокий %. Точная флип-цена + перцентиль фитилей НЕ пропали — уехали в тултип и остались на лейблах меток (там они и были запрошены юзером). Уровень (high/mid/low) теперь от вероятности (≥65/≥35). Аналогично близость: «sig NN%·5b» = P(вход стреляет за ≤5 баров), «sig now» если кросс уже по нужную сторону нуля. ② ПОРЯДОК ФИНАЛЬНОГО БОРДА ИНВЕНТА (воркер-пул): _labFinalize сливал шардовые доски сортировкой по SEARCH-fitness (min(train,test) окно поиска), при этом пилюли показывали FULL-период PnL → список выглядел случайным относительно своих чисел, а стратегия, ликвидировавшаяся на полной истории, могла сидеть на #2 (поисковый фитнес у неё высокий). Каждый шард УЖЕ финализируется честно (selectFinalBoard + полный рескор + finalScore идут внутри lab.run() воркера) — слияние теперь сортирует по finalScore (full-период PnL − DD-штраф; фолбэк rank/fitness), семейственный кап [2,3,4,5] + бюджет 16 строк против 8-шардового флуда близнецов, seed-строка остаётся внизу. Число в шапке строки = finalScore (тултип объясняет), лайв-борд во время рана остаётся поисковым порядком. ③ 10 НОВЫХ ИНДИКАТОРОВ (DSL + кирпичи-панели + пикер + generic-адаптеры Invent, все из семейств, которых не было): CMO (Chande Momentum — симметричный момент −100..100 без сглаживания внутри окна), Qstick (SMA тел свечей), SMI (Blau Stochastic Momentum — двойное сглаживание позиции close к середине окна, −100..100), KST (Know Sure Thing — 10·SMA(ROC10)+15·SMA(ROC15)+20·SMA(ROC20)+30·SMA(ROC30,15)), PVO (PPO от ОБЪЁМА: line/signal/hist — % темпа объёма), Ulcer Index (RMS просадки от максимального close окна — риск «глубина×длительность»), ConnorsRSI (композит: RSI(close,3) + RSI(streak,2) + PercentRank(ROC(1),100)), Elder Ray (bull/bear power против EMA: high−ema / low−ema), Ehlers COG (центр гравитации окна с EMA-сглаживанием), Chande Forecast Osc (close против МНК-конца окна, % цены). ④ 3 НОВЫЕ КРИВЫЕ (оверлеи, гладкие, из другого класса, чем sma/ema/hma/alma/jma/edsma/kama): McGinley Dynamic (адаптив с (c/md)^4 — прилипает к цене без пилы), Ehlers Super Smoother (2-полюсный фильтр Элерса — самый плоский отклик в классе), Sine-Weighted MA (веса sin(π(k+1)/(n+1)) — колокол без рваных краёв). Все три — и кирпичи (Overlay), и DSL (mcgd/ssf/sinwma), и generic-адаптеры Invent; вектор-путь диспетчера, _rsvPure и evaluateCallDispatch синхронизированы (те же геттеры, те же NaN-фолбэки); tmap знает все 13 имён (временный лэйаут из стратегии ставит правильные кирпичи); PACK_CALLS пополнили pvo/elderray (возврат pack-объекта). РЕГРЕСС: node-тесты (паритет 13 новых геттеров против независимых эталонных реализаций на синтетике; вероятность флипа: свежий кросс с импульсом → ниже, чем у сходящейся пары; детерминизм сидов; KNOWN_FUNCTION_NAMES — валидатор не ругается на новые имена; борт-порядок слияния шардов по finalScore), vm.Script всех блоков, браузерный смоук.
+-->
 <!-- V450 — ВАТЧЕР СКАЗЫВАЕТ ПРАВДУ + РАН НА ГРАФИКЕ + КАРТОЧКИ. ① «НЕТ СИГНАЛОВ В АКТИВНОМ» — корень: редактор гоняет стратегию НА ДАННЫХ ГРАФИКА (стартовый REST = 1000 баров на Binance/Bybit), а вотчер самофетчил ФИКСИРОВАННЫЕ 4000. На реальном ETH KVO-dual (fast 99/slow 104/sig 63) на 1000 барах даёт свежий buy 5 баров до конца (long), на 2000+ граничные кроссы перестраиваются и конец flat без свежих событий — «вотчер молчит, редактор показывает сигнал». Фикс: вотчер пинит глубину, ВИДЕННУЮ НА ГРАФИКЕ (rec.depth, обновляется при каждом визите графика на его sym|tf), и самофетчит ровно столько баров (дефолт 1000; хвостовые рефреши подрезаются до пина). ② «ФЛИП 98% НЕВОЗМОЖЕН»: свежий кросс MACD на реальном ETH 1d показывал «flip 4.4%↑ ·p95 → LOW». Одно-баровая флип-цена математически ТОЧНА (сверено с независимой pure-JS EMA реализацией — корень +4.3766% в обоих) но отвечает НЕ на тот вопрос: пара стоит у нуля, где ОДИН ОБЫЧНЫЙ БАР собственного шума индикатора перекrosses её без всякого хода цены. Движок теперь меряет по-барные изменения diff пары НА РЕАЛЬНЫХ барах (медиана |Δ| последних 8 + среднее последних 3 = drift): gap ≤ шум одного бара → HIGH («noise-level gap»), drift доходит до нуля за ≤2 бара → HIGH («recross ~N bars»), иначе — точная флип-цена + перцентиль фитилей как раньше. Абсурд mass_index «flip >±32%» становится честным «recross ~N bars». ③ БЛИЗОСТЬ К СИГНАЛУ (юзер: «на том месте, где раньше было сколько баров назад, напиши насколько близко мы к сигналу. Вычисляй близость сигнала математически»): новый экспорт computeSignalProximity — для каждого ПРАВИЛА ВХОДА с кроссом: точный ход цены (%), зануляющий пару на следующем баре, направление (↑/↓), стреляет ли кросс нулем ВХОДОМ этой стороны, перцентиль фитилей и drift/шум-вердикт (сигнал может прийти БЕЗ хода цены — по drift). Карточка показывает «sig 1.2%↑» / «sig in ~2 bars» / «sig: noise-level» для ближайшей стороны, которую текущая позиция не блокирует. ④ КАРТОЧКИ: «сколько баров назад» переехало ПОД чип лонг/шорт (левая колонка, ellipsis — «если надпись вылезает, то режь»); в строке тела — флип-риск + близость + вход/событие + мета без старого текста баров. ⑤ 📐▶ РАН ПРЯМО НА ГРАФИКЕ (без захода в редактор): закрывает Лабу, переводит ГРАФИК на монету/ТФ стратегии (bus source:param), ждёт датасет, надевает темп-лейаут индикаторов УЖЕ на новые данные, ставит режим марок labels (off/plain → labels — стратегию запускают чтобы ВИДЕТЬ), гоняет бэктест на этом датасете (марки + лэйблы + риски атрибуцированы ПРАВИЛЬНОЙ монете — досвитч-ран атрибуцировал марки старому графику и symTfMatch их прятал: «запускаю из активного — Маркова нет») и скроллит вьюпорт к самой свежей входной марке. Фолбэк в редактор через 15с таймаута свитча (честный тост). ✎ сохраняет путь через редактор. ⑥ ГЛИФ ИЗ КНОПКИ: мобильная сетка фиксировала все tiny-кнопки в 19px — второй глиф ▶ у «📐▶» вываливался («доп символ вываливается из кнопки»). 25px + центр + десктоп-паддинг ужат. ⑦ МАРКИ ПО УМОЛЧАНИЮ LABELS: свежие инсталлы получают режим 'labels' (старый дефолт 'plain' = треугольники без текста — причина «Маркова нет даже после перезагрузки» у тех, кто не находил сегмент режимов). МЕТРИКИ ВСЕГДА ТОЧНЫЕ — drift/шум это точные измерения собственных серий движка; нерешённые условия честно пропускаются, никогда не аппроксимируются. Прежняя заметка V449: ФРИЗ НАЙДЕН И УБИТ: root cause of «вешается намертво без инвента». computeSignalRisks (v447 flip-risk) on mass_index-family strategies ran the probe factory through the GENERIC per-bar dispatch loop: each of ~340 bisection probes rebuilt the operand series via n × evaluateCallDispatch — 37-148 SECONDS per solve on real histories (measured: MASS short, 2k bars = 47s, 8k bars = 148s). The 30s eval-worker timeout then flipped _wkFailed PERMANENTLY and the SAME heavy solve ran on the MAIN THREAD every poll — the UI died on entry and after a while in any session (Activity rows stuck in «queued…» behind the frozen pass looked like «no signals»). Fixes: ① vector builder gains the U28 scalar family (mass_index/eom/bop/force_index/atr_pct — bit-identical dispatch mirrors), probe builds drop ~50×; ② computeSignalRisks carries budgetMs (default 2500) + a probe cap + bisect 45→22 steps + honest «unverified» skip (no approximation ever shown — an unsolved condition is omitted, not guessed); ③ bgwatch worker timeout is TRANSIENT — a 3-timeout streak restarts the worker (≤2/session) instead of the permanent main-thread fallback; crashes restart too; main-thread fallback risks budgetMs 260, worker risks budgetMs 2000, marks 15s refresher budgetMs 300, editor run budgetMs 2500. UI: ⑥ the Lab opens on the LAST opened tab (Active stays the default; the double-tap still forces Active); ⑦ the Active-card 📐 button is now 📐▶ — temp indicator layout ON the chart + the strategy RUNS in the Editor in one tap; ⑧ TF-subgroup fold arrows work on non-current TFs too (the toggle now flips the default-aware effective state — before, a first click on a folded non-current TF wrote «folded=true» again and the arrow looked dead). МЕТРИКИ ВСЕГДА ТОЧНЫЕ — unsolved risks are omitted honestly, never approximated.
  V448 — АКТИВНЫЙ ТАБ: КОМПАКТНЫЕ КАРТОЧКИ ×2, ТЕКУЩИЙ АССЕТ+ТФ ПЕРВЫМИ, ПАРАЛЛЕЛЬНАЯ ЗАГРУЗКА, ФОЛДЫ + TF-ФИЛЬТР, 📐-КНОПКА ЛЭЙАУТА, ДАБЛ-ТАП НА ТАЧЕ, СКРОЛЛ ТУЛЗ-БАРА, ГЛУБИНА ВАТЧЕРОВ 4000. Запрос юзера: «Карточки в активных стратегиях все еще большие, будто даже больше чем были. Нужно минимум в 2 раза меньше в высоту. Первым делом в них должны быть карточки текущего ассета и тф. Когда открываю активные, то пишут что нет сигналов а потом медленно заполняются — нужно убыстрить, первым делом те, что на текущем графике. Часть стратегий активных все равно пишет что нет сигналов, хотя они есть (пример — KVO на дневном эфире). Чтобы можно было сворачивать ассеты, и кнопки фолд все / анфолд все / фолд кроме текущего. Таймфреймы не текущие тоже группировать в ассете с фолдом. Фильтр-линия с кнопками таймфреймов, чтобы полностью скрыть. Все должно запоминаться. Карточки мобильные — бэйджи переносятся и рушат лэйаут, флип на отдельной строке хотя справа него нет ничего. Кнопка сразу применить временный индикатор лэйаут к графику от текущего. Дабл тап не работает — по первому тапу открывает индикаторы. Когда скроллю тулзы пальцем быстро, мув попадает на панель под этой панелью; и если палец остаётся над кнопкой тулза — вылезает подменю с фаворитес». МЕТРИКИ ВСЕГДА ТОЧНЫЕ — без аппроксимаций.
 ① КОМПАКТНАЯ КАРТОЧКА ×2 (мобайл ≈70px → ≈34px): строка была плоским списком чипов — на телефоне risk-чип автофлоуился в ПУСТУЮ отдельную строку («флип на отдельной строке, хотя справа него нет ничего»), бэйджи имени переносились (`flex-wrap: wrap`) и рушили лэйаут. Теперь карточка = 4 ячейки: state-чип · строка имени (имя · tf · ×lev · scope — ОДНА строка, nowrap, эллипсис) · ОДНА body-строка (risk-чип + вход/последнее событие + мета «checked … · N bars · REST» инлайн, эллипсис, никогда не переносится) · иконки-действия 📐 ✎ ⏸ 🗑. Десктоп: 4 колонки вместо 5 (мета переехала в body). Кнопка «→ Editor» стала иконкой ✎ — все действия одного размера на телефоне и десктопе.
@@ -27626,6 +27628,67 @@ const MA_SPECS = [
                 const slope = Sxx > 1e-12 ? (Qw - n * xBar * yBar) / Sxx : 0;
                 // endpoint of the fit AT the current bar (x = i): y = ȳ + slope·(i − x̄)
                 line[i] = yBar + slope * (i - xBar);
+            }
+            return line;
+        },
+    },
+
+    // ── V451: three NEW smooth curves (user: «3 новых кривых… не рваные»)
+    //    — classes absent from the registry before: an ADAPTIVE average
+    //    with a speed term (McGinley), a DSP filter (Ehlers Super
+    //    Smoother) and a smooth non-windowed weighting (sine bell).
+    {
+        type: 'mcgd', label: 'McGinley Dynamic', shortLabel: 'MCGD', description: 'McGinley Dynamic — adaptive average with a (c/md)^4 speed term; hugs price, hates whipsaw',
+        tags: ['moving average', 'adaptive', 'smooth', 'mcginley'], color: '#f778ba',
+        periodDefault: 14, periodMin: 2, periodMax: 500, periodStep: 1,
+        maFn: (src, count, n, ctx) => {
+            const line = new Float64Array(count).fill(NaN);
+            let md = NaN;
+            for (let i = 0; i < count; i++) {
+                const v = isFinite(src[i]) ? src[i] : 0;
+                if (!isFinite(md)) md = v;
+                else if (v > 0 && md > 0) md += (v - md) / Math.max(1e-9, n * Math.pow(v / md, 4));
+                else md += (v - md) / Math.max(1e-9, n);
+                line[i] = md;
+            }
+            return line;
+        },
+    },
+    {
+        type: 'ssf', label: 'Super Smoother', shortLabel: 'SSF', description: 'Ehlers Super Smoother (2-pole) — minimum-lag DSP filter, flattest response in its class',
+        tags: ['moving average', 'filter', 'smooth', 'ehlers', 'dsp'], color: '#00bcd4',
+        periodDefault: 10, periodMin: 2, periodMax: 500, periodStep: 1,
+        maFn: (src, count, n, ctx) => {
+            const line = new Float64Array(count).fill(NaN);
+            const x = (1.414 * Math.PI) / Math.max(2, n);
+            const a = Math.exp(-x);
+            const b = 2 * a * Math.cos(x);
+            const c1 = 1 - b + a * a, c2 = b, c3 = -a * a;
+            let s1 = NaN, s2 = NaN, pv = NaN;
+            for (let i = 0; i < count; i++) {
+                const v = isFinite(src[i]) ? src[i] : 0;
+                if (!isFinite(s1)) { s1 = v; pv = v; line[i] = v; continue; }
+                if (!isFinite(s2)) { s2 = (s1 + v) / 2; pv = v; line[i] = s2; continue; }
+                const s = c1 * (v + pv) / 2 + c2 * s1 + c3 * s2;
+                pv = v; s2 = s1; s1 = s;
+                line[i] = s;
+            }
+            return line;
+        },
+    },
+    {
+        type: 'sinwma', label: 'Sine Weighted MA', shortLabel: 'SINWMA', description: 'Sine-Weighted MA — smooth sine-bell weights, zero at both window edges',
+        tags: ['moving average', 'smooth', 'weighted', 'sine'], color: '#4dd0e1',
+        periodDefault: 20, periodMin: 2, periodMax: 500, periodStep: 1,
+        maFn: (src, count, n, ctx) => {
+            const line = new Float64Array(count).fill(NaN);
+            const w = new Float64Array(n);
+            let wsum = 0;
+            for (let k = 0; k < n; k++) { w[k] = Math.sin((Math.PI * (k + 1)) / (n + 1)); wsum += w[k]; }
+            for (let i = n - 1; i < count; i++) {
+                let acc = 0;
+                for (let k = 0; k < n; k++) acc += (isFinite(src[i - k]) ? src[i - k] : 0) * w[k];
+                line[i] = acc / wsum;
             }
             return line;
         },
@@ -94435,6 +94498,20 @@ class ChartFactory {
             roc: 'Rate of Change — % over N bars', chop: 'Choppiness Index — sideways meter',
             uo: 'Ultimate Oscillator — 3 windows', stc: 'Schaff Trend Cycle — double stoch',
             coppock: 'Coppock Curve — long-term momentum', er: 'Kaufman Efficiency Ratio',
+            // V451 — new families + curves
+            cmo: 'Chande Momentum — symmetric up/down momentum',
+            qstick: 'Qstick — SMA of candle bodies',
+            smi: 'Stochastic Momentum Index — double-smoothed, centered',
+            kst: 'Know Sure Thing — weighted smoothed ROCs',
+            pvo: 'PVO — PPO of volume, line/signal/histogram',
+            ulcer: 'Ulcer Index — RMS drawdown risk',
+            crsi: 'ConnorsRSI — RSI + streak + rank composite',
+            elderray: 'Elder Ray — bull/bear power vs EMA',
+            cog: 'Ehlers COG — window balance point',
+            cfo: 'Forecast Oscillator — close vs its own trendline',
+            mcgd: 'McGinley Dynamic — adaptive, no whipsaw',
+            ssf: 'Ehlers Super Smoother — flattest filter',
+            sinwma: 'Sine Weighted MA — smooth bell weights',
             rvi: 'Relative Vigor Index + signal', aroon: 'Aroon Up/Down — days since extreme',
             vortex: 'Vortex VI+/VI− crossovers', donchian: 'Donchian high/low channel',
             chandelier: 'ATR trailing stops', rvol: 'Relative Volume vs SMA',
@@ -114573,6 +114650,239 @@ CE.registerModule('chart-engine-app', ['ce-engine', 'chart-engine-adapters', 'ce
             },
         },
 
+        // ═══ V451 — TEN NEW INDICATOR FAMILIES + THREE NEW CURVES ═══
+        // Same conventions as the V388 batch: values come from the Lab
+        // engine's own getters (bit-identical with strategies), outputs are
+        // fully configurable through the standard Colors/params plumbing.
+
+        // ─── Overlay · McGinley Dynamic (V451) ──────────────────────────
+        {
+            type: 'mcgd', label: 'McGinley Dynamic', shortLabel: 'MCGD',
+            description: 'McGinley Dynamic (Lab: mcgd(14)) — adaptive average, (c/md)^4 speed term; smooth without whipsaw.',
+            category: 'trend', panelMode: 'overlay', color: '#f778ba',
+            tags: ['mcginley', 'dynamic', 'adaptive', 'moving average', 'smooth'],
+            params: [P('length', 'Length', 14, 2, 300, 1, 'Calculation')],
+            inputs: [new _BI({ name: 'source', label: 'Source', default: 'close' })],
+            outputs: [new _BO({ name: 'line', label: 'MCGD', type: 'line', color: '#f778ba' })],
+            compute(params, inputs, count, ohlc) {
+                const a = DSLB.getter(ohlc, count, 'getMcGinleySeries', [_clampI(params.length, 2, 300)]);
+                if (!a) return null;
+                return { line: DSLB.mapArr(a, count) };
+            },
+        },
+
+        // ─── Overlay · Ehlers Super Smoother (V451) ─────────────────────
+        {
+            type: 'ssf', label: 'Super Smoother', shortLabel: 'SSF',
+            description: 'Ehlers Super Smoother 2-pole (Lab: ssf(10)) — minimum-lag DSP filter, the flattest smoother.',
+            category: 'trend', panelMode: 'overlay', color: '#00bcd4',
+            tags: ['super smoother', 'ehlers', 'dsp', 'filter', 'smooth'],
+            params: [P('length', 'Length', 10, 2, 300, 1, 'Calculation')],
+            inputs: [new _BI({ name: 'source', label: 'Source', default: 'close' })],
+            outputs: [new _BO({ name: 'line', label: 'SSF', type: 'line', color: '#00bcd4' })],
+            compute(params, inputs, count, ohlc) {
+                const a = DSLB.getter(ohlc, count, 'getSsfSeries', [_clampI(params.length, 2, 300)]);
+                if (!a) return null;
+                return { line: DSLB.mapArr(a, count) };
+            },
+        },
+
+        // ─── Overlay · Sine Weighted MA (V451) ──────────────────────────
+        {
+            type: 'sinwma', label: 'Sine Weighted MA', shortLabel: 'SINWMA',
+            description: 'Sine-Weighted MA (Lab: sinwma(20)) — smooth sine-bell window weights.',
+            category: 'trend', panelMode: 'overlay', color: '#4dd0e1',
+            tags: ['sine', 'weighted', 'moving average', 'smooth'],
+            params: [P('length', 'Length', 20, 2, 300, 1, 'Calculation')],
+            inputs: [new _BI({ name: 'source', label: 'Source', default: 'close' })],
+            outputs: [new _BO({ name: 'line', label: 'SINWMA', type: 'line', color: '#4dd0e1' })],
+            compute(params, inputs, count, ohlc) {
+                const a = DSLB.getter(ohlc, count, 'getSinwmaSeries', [_clampI(params.length, 2, 300)]);
+                if (!a) return null;
+                return { line: DSLB.mapArr(a, count) };
+            },
+        },
+
+        // ─── Panel · Chande Momentum (V451) ─────────────────────────────
+        {
+            type: 'cmo', label: 'Chande Momentum', shortLabel: 'CMO',
+            description: 'Chande Momentum Oscillator (Lab: cmo(14)) — symmetric up/down momentum, −100..100.',
+            category: 'momentum', panelMode: 'separate', color: '#d29922',
+            tags: ['cmo', 'chande', 'momentum', 'oscillator'],
+            params: [P('period', 'Period', 14, 2, 200, 1, 'Calculation')],
+            outputs: [new _BO({ name: 'line', label: 'CMO', type: 'line', color: '#d29922' })],
+            levels: [L(0, '0', 'zero', true, true), L(50, '50', 'up', true, false), L(-50, '-50', 'down', true, false)],
+            compute(params, inputs, count, ohlc) {
+                const a = DSLB.getter(ohlc, count, 'getCmoSeries', [_clampI(params.period, 2, 200)]);
+                if (!a) return null;
+                return { line: DSLB.mapArr(a, count) };
+            },
+        },
+
+        // ─── Panel · Qstick (V451) ──────────────────────────────────────
+        {
+            type: 'qstick', label: 'Qstick', shortLabel: 'QSTK',
+            description: 'Qstick (Lab: qstick(14)) — SMA of candle bodies (close − open); who owns the average bar.',
+            category: 'momentum', panelMode: 'separate', color: '#bc8cff',
+            tags: ['qstick', 'body', 'candle', 'momentum'],
+            params: [P('period', 'Period', 14, 1, 200, 1, 'Calculation')],
+            outputs: [new _BO({ name: 'line', label: 'Qstick', type: 'line', color: '#bc8cff' })],
+            levels: [L(0, '0', 'zero', true, true)],
+            compute(params, inputs, count, ohlc) {
+                const a = DSLB.getter(ohlc, count, 'getQstickSeries', [_clampI(params.period, 1, 200)]);
+                if (!a) return null;
+                return { line: DSLB.mapArr(a, count) };
+            },
+        },
+
+        // ─── Panel · Stochastic Momentum Index (V451) ───────────────────
+        {
+            type: 'smi', label: 'Stoch Momentum Idx', shortLabel: 'SMI',
+            description: 'Blau SMI (Lab: smi(10, 3)) — double-smoothed close vs the window midpoint, −100..100.',
+            category: 'momentum', panelMode: 'separate', color: '#58a6ff',
+            tags: ['smi', 'stochastic momentum', 'blau', 'momentum'],
+            params: [P('period', 'Period', 10, 2, 200, 1, 'Calculation'), P('smooth', 'Smoothing', 3, 1, 20, 1, 'Calculation')],
+            outputs: [new _BO({ name: 'line', label: 'SMI', type: 'line', color: '#58a6ff' })],
+            levels: [L(0, '0', 'zero', true, true), L(40, '40', 'up', true, false), L(-40, '-40', 'down', true, false)],
+            compute(params, inputs, count, ohlc) {
+                const a = DSLB.getter(ohlc, count, 'getSmisSeries', [_clampI(params.period, 2, 200), _clampI(params.smooth, 1, 20)]);
+                if (!a) return null;
+                return { line: DSLB.mapArr(a, count) };
+            },
+        },
+
+        // ─── Panel · Know Sure Thing (V451) ─────────────────────────────
+        {
+            type: 'kst', label: 'KST', shortLabel: 'KST',
+            description: 'Know Sure Thing (Lab: kst()) — 10·SMA(ROC10)+15·SMA(ROC15)+20·SMA(ROC20)+30·SMA(ROC30,15).',
+            category: 'momentum', panelMode: 'separate', color: '#3fb950',
+            tags: ['kst', 'know sure thing', 'pring', 'momentum'],
+            params: [],
+            outputs: [new _BO({ name: 'line', label: 'KST', type: 'line', color: '#3fb950' })],
+            levels: [L(0, '0', 'zero', true, true)],
+            compute(params, inputs, count, ohlc) {
+                const a = DSLB.getter(ohlc, count, 'getKstSeries', []);
+                if (!a) return null;
+                return { line: DSLB.mapArr(a, count) };
+            },
+        },
+
+        // ─── Panel · PVO (V451) ─────────────────────────────────────────
+        {
+            type: 'pvo', label: 'PVO (Volume PPO)', shortLabel: 'PVO',
+            description: 'Percentage Volume Oscillator (Lab: pvo(12, 26, 9)) — PPO of volume: line, signal, histogram.',
+            category: 'volume', panelMode: 'separate', color: '#d29922',
+            tags: ['pvo', 'volume', 'ppo', 'oscillator'],
+            params: [
+                P('fast', 'Fast EMA', 12, 1, 100, 1, 'Calculation'),
+                P('slow', 'Slow EMA', 26, 2, 200, 1, 'Calculation'),
+                P('signal', 'Signal EMA', 9, 1, 50, 1, 'Calculation'),
+                COL('histUp', 'Histogram up', '#3fb950', 'Fill'),
+                COL('histDown', 'Histogram down', '#f85149', 'Fill'),
+                P('histAlpha', 'Histogram transparency', 0.6, 0.05, 1, 0.05, 'Fill'),
+            ],
+            outputs: [
+                new _BO({ name: 'line', label: 'PVO', type: 'line', color: '#d29922' }),
+                new _BO({ name: 'signal', label: 'Signal', type: 'line', color: '#f778ba' }),
+                new _BO({ name: 'hist', label: 'Histogram', type: 'histogram', color: '#3fb950' }),
+            ],
+            levels: [L(0, '0', 'zero', true, true)],
+            compute(params, inputs, count, ohlc) {
+                const pack = DSLB.getter(ohlc, count, 'getPvoSeries', [
+                    _clampI(params.fast, 1, 100), _clampI(params.slow, 2, 200), _clampI(params.signal, 1, 50)]);
+                if (!pack) return null;
+                return DSLB.mapPack(pack, [['line', 'line'], ['signal', 'signal'], ['hist', 'hist']], count);
+            },
+            render: hist2Render('hist', 'histUp', 'histDown', 'histAlpha'),
+        },
+
+        // ─── Panel · Ulcer Index (V451) ─────────────────────────────────
+        {
+            type: 'ulcer', label: 'Ulcer Index', shortLabel: 'ULCER',
+            description: 'Ulcer Index (Lab: ulcer(14)) — RMS drawdown from the window high; risk as depth × duration.',
+            category: 'volatility', panelMode: 'separate', color: '#f85149',
+            tags: ['ulcer', 'drawdown', 'risk', 'volatility'],
+            params: [P('period', 'Period', 14, 2, 200, 1, 'Calculation')],
+            outputs: [new _BO({ name: 'line', label: 'Ulcer', type: 'line', color: '#f85149' })],
+            compute(params, inputs, count, ohlc) {
+                const a = DSLB.getter(ohlc, count, 'getUlcerSeries', [_clampI(params.period, 2, 200)]);
+                if (!a) return null;
+                return { line: DSLB.mapArr(a, count) };
+            },
+        },
+
+        // ─── Panel · Connors RSI (V451) ─────────────────────────────────
+        {
+            type: 'crsi', label: 'Connors RSI', shortLabel: 'CRSI',
+            description: 'ConnorsRSI (Lab: crsi(3, 2, 100)) — RSI(3) + RSI(streak,2) + PercentRank(ROC(1),100), /3.',
+            category: 'momentum', panelMode: 'separate', color: '#bc8cff',
+            tags: ['connors', 'crsi', 'rsi', 'mean reversion'],
+            params: [
+                P('period', 'RSI period', 3, 2, 30, 1, 'Calculation'),
+                P('streak', 'Streak RSI', 2, 2, 10, 1, 'Calculation'),
+                P('rank', 'PercentRank lookback', 100, 10, 300, 1, 'Calculation'),
+            ],
+            outputs: [new _BO({ name: 'line', label: 'CRSI', type: 'line', color: '#bc8cff' })],
+            levels: [L(90, '90', 'up', true, false), L(50, '50', 'mid', true, false), L(10, '10', 'down', true, false)],
+            compute(params, inputs, count, ohlc) {
+                const a = DSLB.getter(ohlc, count, 'getCrsiSeries', [
+                    _clampI(params.period, 2, 30), _clampI(params.streak, 2, 10), _clampI(params.rank, 10, 300)]);
+                if (!a) return null;
+                return { line: DSLB.mapArr(a, count) };
+            },
+        },
+
+        // ─── Panel · Elder Ray (V451) ───────────────────────────────────
+        {
+            type: 'elderray', label: 'Elder Ray', shortLabel: 'ELRAY',
+            description: 'Elder Ray (Lab: elderray(13)) — Bull/Bear power vs EMA: high − ema / low − ema.',
+            category: 'trend', panelMode: 'separate', color: '#58a6ff',
+            tags: ['elder', 'bull power', 'bear power', 'trend'],
+            params: [P('period', 'EMA period', 13, 2, 200, 1, 'Calculation')],
+            outputs: [
+                new _BO({ name: 'bull', label: 'Bull power', type: 'line', color: '#3fb950' }),
+                new _BO({ name: 'bear', label: 'Bear power', type: 'line', color: '#f85149' }),
+            ],
+            levels: [L(0, '0', 'zero', true, true)],
+            compute(params, inputs, count, ohlc) {
+                const pack = DSLB.getter(ohlc, count, 'getElderRaySeries', [_clampI(params.period, 2, 200)]);
+                if (!pack) return null;
+                return DSLB.mapPack(pack, [['bull', 'bull'], ['bear', 'bear']], count);
+            },
+        },
+
+        // ─── Panel · Ehlers COG (V451) ──────────────────────────────────
+        {
+            type: 'cog', label: 'Center of Gravity', shortLabel: 'COG',
+            description: 'Ehlers COG oscillator (Lab: cog(10, 3)) — the windowed price balance point, EMA-smoothed.',
+            category: 'momentum', panelMode: 'separate', color: '#f778ba',
+            tags: ['cog', 'center of gravity', 'ehlers', 'momentum'],
+            params: [P('period', 'Period', 10, 2, 200, 1, 'Calculation'), P('smooth', 'EMA smoothing', 3, 1, 20, 1, 'Calculation')],
+            outputs: [new _BO({ name: 'line', label: 'COG', type: 'line', color: '#f778ba' })],
+            levels: [L(0, '0', 'zero', true, true)],
+            compute(params, inputs, count, ohlc) {
+                const a = DSLB.getter(ohlc, count, 'getCogSeries', [_clampI(params.period, 2, 200), _clampI(params.smooth, 1, 20)]);
+                if (!a) return null;
+                return { line: DSLB.mapArr(a, count) };
+            },
+        },
+
+        // ─── Panel · Chande Forecast Osc (V451) ─────────────────────────
+        {
+            type: 'cfo', label: 'Forecast Oscillator', shortLabel: 'CFO',
+            description: 'Chande Forecast Oscillator (Lab: cfo(9)) — close vs its least-squares fit endpoint, % of price.',
+            category: 'momentum', panelMode: 'separate', color: '#d29922',
+            tags: ['cfo', 'forecast', 'chande', 'linreg'],
+            params: [P('period', 'Period', 9, 2, 200, 1, 'Calculation')],
+            outputs: [new _BO({ name: 'line', label: 'CFO', type: 'line', color: '#d29922' })],
+            levels: [L(0, '0', 'zero', true, true)],
+            compute(params, inputs, count, ohlc) {
+                const a = DSLB.getter(ohlc, count, 'getCfoSeries', [_clampI(params.period, 2, 200)]);
+                if (!a) return null;
+                return { line: DSLB.mapArr(a, count) };
+            },
+        },
+
         // ─── Panel · ATR% / BBW ─────────────────────────────────────────
         {
             type: 'atr_pct', label: 'ATR %', shortLabel: 'ATR%',
@@ -126999,7 +127309,8 @@ function panoGrowthMetrics(candles) {
 const PANO_MA_TYPES = new Set(['sma', 'ema', 'wma', 'dema', 'tema', 't3', 'zltema', 'tma',
                                'lsma', 'hma', 'vama', 'alma', 'kijun',
                                'jma', 'mf', 'edsma', 'kalman',
-                               'vwma', 'linreg']);   // V370: tile parity (ohlv passed to _maFnDirect)
+                               'vwma', 'linreg',
+                               'mcgd', 'ssf', 'sinwma']);   // V370 + V451: tile parity (ohlv passed to _maFnDirect)
 const PANO_OSC_ORDER = ['rsi', 'macd', 'stochastic', 'ao', 'mfi', 'cci',
                         'williamsr', 'dpo', 'trix', 'atr', 'obv', 'cmf', 'zscore'];
 const PANO_OSC_HIST_KEYS = new Set(['histogram', 'ao']);
@@ -132070,6 +132381,10 @@ const KNOWN_FUNCTION_NAMES = new Set([
   // The double-vol-target layer divides its target by it:
   //   leverage = clip(1.5 / vol(80), 2, 3) * clip(0.4 / strat_vol(60), 0.5, 1.5)
   'strat_vol','strategy_vol',
+  // V451 — ten NEW indicator families + three NEW smooth curves (DSL,
+  // chart bricks, picker, Invent generic adapters):
+  'cmo','qstick','smi','kst','pvo','ulcer','crsi','elderray','cog','cfo',
+  'mcgd','ssf','sinwma',
 ]);
 
 const KNOWN_MODIFIER_NAMES = new Set([
@@ -135050,6 +135365,439 @@ class StrategyRunner {
     return series;
   }
 
+  // ═══════════════════════════════════════════════════════════════════
+  // V451 — TEN NEW INDICATOR FAMILIES + THREE NEW SMOOTH CURVES.
+  // U28 conventions: Float64Array over the whole slice, NaN = warmup,
+  // cached per (family + params) on the runner AND in the cross-candidate
+  // XS cache (bit-identical numbers for probes / mutants / editor runs).
+  // ═══════════════════════════════════════════════════════════════════
+
+  // Chande Momentum Oscillator — symmetric momentum, −100..100:
+  //   100 · (Σup − Σdown) / (Σup + Σdown) over p price changes.
+  getCmoSeries(period) {
+    const key = `cmo_${period}`;
+    if (this._u28Series[key]) return this._u28Series[key];
+    { const _xc = this._xsTake('cmo', key); if (_xc) { this._u28Series[key] = _xc; return _xc; } }
+
+    const n = this.data.length;
+    const series = new Float64Array(n).fill(NaN);
+    this._u28Series[key] = series;
+    if (n === 0 || period < 1) return series;
+
+    let su = 0, sd = 0;
+    for (let i = 1; i < n; i++) {
+      const diff = this.data[i].close - this.data[i - 1].close;
+      if (diff > 0) su += diff; else sd -= diff;
+      if (i - period >= 1) {
+        const old = this.data[i - period].close - this.data[i - period - 1].close;
+        if (old > 0) su -= old; else sd += old;
+      }
+      if (i >= period) {
+        const tot = su + sd;
+        series[i] = tot > 0 ? (100 * (su - sd) / tot) : 0;
+      }
+    }
+    this._xsPut('cmo', key, series);
+    return series;
+  }
+
+  // Qstick — SMA of the candle body (close − open): who owns the average
+  // bar. qstick(0) → the raw single-bar body.
+  getQstickSeries(period) {
+    const key = `qs_${period}`;
+    if (this._u28Series[key]) return this._u28Series[key];
+    { const _xc = this._xsTake('qs', key); if (_xc) { this._u28Series[key] = _xc; return _xc; } }
+
+    const n = this.data.length;
+    const series = new Float64Array(n).fill(NaN);
+    this._u28Series[key] = series;
+    if (n === 0) return series;
+
+    if (period < 1) {
+      for (let i = 0; i < n; i++) series[i] = this.data[i].close - this.data[i].open;
+      this._xsPut('qs', key, series);
+      return series;
+    }
+    let s = 0;
+    for (let i = 0; i < n; i++) {
+      s += this.data[i].close - this.data[i].open;
+      if (i >= period) s -= this.data[i - period].close - this.data[i - period].open;
+      if (i >= period - 1) series[i] = s / period;
+    }
+    this._xsPut('qs', key, series);
+    return series;
+  }
+
+  // Stochastic Momentum Index (Blau) — the close's position relative to
+  // the window MIDPOINT, double-smoothed, −100..100:
+  //   num = EMA(EMA(close − (HH+LL)/2, s), s)
+  //   den = EMA(EMA((HH − LL)/2, s), s)
+  //   smi = 100 · num / den
+  getSmisSeries(period, smoothP) {
+    const key = `smi_${period}_${smoothP}`;
+    if (this._u28Series[key]) return this._u28Series[key];
+    { const _xc = this._xsTake('smi', key); if (_xc) { this._u28Series[key] = _xc; return _xc; } }
+
+    const n = this.data.length;
+    const series = new Float64Array(n).fill(NaN);
+    this._u28Series[key] = series;
+    if (n === 0 || period < 2) return series;
+
+    const HH = this.getRollingExtremum('h', 0, period, 'agg', 'max');
+    const LL = this.getRollingExtremum('l', 0, period, 'agg', 'min');
+    const mid = new Float64Array(n).fill(NaN);
+    const half = new Float64Array(n).fill(NaN);
+    for (let i = 0; i < n; i++) {
+      if (isFinite(HH[i]) && isFinite(LL[i])) {
+        mid[i] = this.data[i].close - (HH[i] + LL[i]) / 2;
+        half[i] = (HH[i] - LL[i]) / 2;
+      }
+    }
+    const s = Math.max(1, smoothP);
+    const num = this.emaOverSeries(this.emaOverSeries(mid, s), s);
+    const den = this.emaOverSeries(this.emaOverSeries(half, s), s);
+    for (let i = 0; i < n; i++) {
+      if (isFinite(num[i]) && isFinite(den[i]) && den[i] > 0) series[i] = 100 * num[i] / den[i];
+    }
+    this._xsPut('smi', key, series);
+    return series;
+  }
+
+  // Know Sure Thing (Martin Pring) — the weighted sum of four smoothed
+  // ROCs: 10·SMA(ROC(10),10) + 15·SMA(ROC(15),10) + 20·SMA(ROC(20),10)
+  // + 30·SMA(ROC(30),15). Zero cross = the classic momentum turn.
+  getKstSeries() {
+    const key = 'kst';
+    if (this._u28Series[key]) return this._u28Series[key];
+    { const _xc = this._xsTake('kst', key); if (_xc) { this._u28Series[key] = _xc; return _xc; } }
+
+    const n = this.data.length;
+    const series = new Float64Array(n).fill(NaN);
+    this._u28Series[key] = series;
+    if (n === 0) return series;
+
+    const rocOf = (p) => {
+      const r = new Float64Array(n).fill(NaN);
+      for (let i = p; i < n; i++) {
+        const prev = this.data[i - p].close;
+        if (prev > 0) r[i] = ((this.data[i].close - prev) / prev) * 100;
+      }
+      return r;
+    };
+    const r1 = this.smaOverSeries(rocOf(10), 10);
+    const r2 = this.smaOverSeries(rocOf(15), 10);
+    const r3 = this.smaOverSeries(rocOf(20), 10);
+    const r4 = this.smaOverSeries(rocOf(30), 15);
+    for (let i = 0; i < n; i++) {
+      if (isFinite(r1[i]) && isFinite(r2[i]) && isFinite(r3[i]) && isFinite(r4[i])) {
+        series[i] = 10 * r1[i] + 15 * r2[i] + 20 * r3[i] + 30 * r4[i];
+      }
+    }
+    this._xsPut('kst', key, series);
+    return series;
+  }
+
+  // PVO — Percentage Volume Oscillator: the PPO machinery applied to
+  // VOLUME, so the line is comparable across assets of different size:
+  //   line = 100·(EMA(v,f) − EMA(v,s))/EMA(v,s), signal = EMA(line, sig).
+  // { line, signal, hist } — the volume analog of ppo().
+  getPvoSeries(fast, slow, signalP) {
+    const key = `pvo_${fast}_${slow}_${signalP}`;
+    if (this._u28Series[key]) return this._u28Series[key];
+    { const _xc = this._xsTake('pvo', key); if (_xc) { this._u28Series[key] = _xc; return _xc; } }
+
+    const n = this.data.length;
+    const line   = new Float64Array(n).fill(NaN);
+    const signal = new Float64Array(n).fill(NaN);
+    const hist   = new Float64Array(n).fill(NaN);
+    const pack = { line, signal, hist };
+    this._u28Series[key] = pack;
+    if (n === 0 || fast < 1 || slow < 1) return pack;
+
+    const vol = new Float64Array(n);
+    for (let i = 0; i < n; i++) vol[i] = this.data[i].volume || 0;
+    const ef = this.emaOverSeries(vol, fast);
+    const es = this.emaOverSeries(vol, slow);
+    for (let i = 0; i < n; i++) {
+      if (!isNaN(ef[i]) && !isNaN(es[i]) && es[i] !== 0) {
+        line[i] = ((ef[i] - es[i]) / es[i]) * 100;
+      }
+    }
+    const sig = this.emaOverSeries(line, Math.max(1, signalP));
+    for (let i = 0; i < n; i++) {
+      if (!isNaN(sig[i])) {
+        signal[i] = sig[i];
+        hist[i]   = line[i] - sig[i];
+      }
+    }
+    this._xsPut('pvo', key, pack);
+    return pack;
+  }
+
+  // Ulcer Index (Peter Martin) — drawdown risk as depth × duration: the
+  // RMS of the % drawdown from the window's highest CLOSE over p bars:
+  //   ulcer = 100 · sqrt( Σ dd_i² / p ),  dd_i = (c − HHclose)/HHclose·100
+  // (each bar's dd uses ITS OWN p-bar window, fully causal).
+  getUlcerSeries(period) {
+    const key = `ulc_${period}`;
+    if (this._u28Series[key]) return this._u28Series[key];
+    { const _xc = this._xsTake('ulc', key); if (_xc) { this._u28Series[key] = _xc; return _xc; } }
+
+    const n = this.data.length;
+    const series = new Float64Array(n).fill(NaN);
+    this._u28Series[key] = series;
+    if (n === 0 || period < 2) return series;
+
+    const HHc = this.getRollingExtremum('c', 0, period, 'agg', 'max');
+    const dd2 = new Float64Array(n).fill(NaN);
+    for (let i = 0; i < n; i++) {
+      if (isFinite(HHc[i]) && HHc[i] > 0) {
+        const dd = ((this.data[i].close - HHc[i]) / HHc[i]) * 100;
+        dd2[i] = dd * dd;
+      }
+    }
+    let s2 = 0, cnt = 0;
+    for (let i = 0; i < n; i++) {
+      if (dd2[i] === dd2[i]) { s2 += dd2[i]; cnt++; }
+      if (i - period >= 0 && dd2[i - period] === dd2[i - period]) { s2 -= dd2[i - period]; cnt--; }
+      if (i >= 2 * period - 2 && cnt === period) series[i] = 100 * Math.sqrt(s2 / period);
+    }
+    this._xsPut('ulc', key, series);
+    return series;
+  }
+
+  // Connors RSI — the composite (Larry Connors):
+  //   crsi = ( RSI(close, p) + RSI(streak, st) + PercentRank(ROC(1), rk) ) / 3
+  // streak = the signed run of consecutive up/down closes (0 on a flat
+  // close). PercentRank = the share of the last rk ROC(1) values BELOW the
+  // current one × 100. The streak RSI mirrors getRSISeries bit-for-bit
+  // (SMA-seeded Wilder smoothing) over the streak array.
+  getCrsiSeries(period, streakP, rankP) {
+    const key = `crsi_${period}_${streakP}_${rankP}`;
+    if (this._u28Series[key]) return this._u28Series[key];
+    { const _xc = this._xsTake('crsi', key); if (_xc) { this._u28Series[key] = _xc; return _xc; } }
+
+    const n = this.data.length;
+    const series = new Float64Array(n).fill(NaN);
+    this._u28Series[key] = series;
+    if (n === 0 || period < 1 || streakP < 1 || rankP < 2) return series;
+
+    const rsiC = this.getRSISeries(period);
+
+    const streak = new Float64Array(n);
+    for (let i = 1; i < n; i++) {
+      const d = this.data[i].close - this.data[i - 1].close;
+      streak[i] = d > 0 ? Math.max(1, streak[i - 1] + 1)
+                : d < 0 ? Math.min(-1, streak[i - 1] - 1)
+                : 0;
+    }
+    // Wilder RSI over an arbitrary array — the EXACT getRSISeries recipe
+    // (SMA seed over the first `streakP` changes, then the (p−1)/p mix).
+    const rsiS = new Float64Array(n).fill(NaN);
+    if (n >= streakP + 1) {
+      let aG = 0, aL = 0;
+      for (let i = 1; i <= streakP; i++) {
+        const ch = streak[i] - streak[i - 1];
+        if (ch > 0) aG += ch; else aL -= ch;
+      }
+      aG /= streakP; aL /= streakP;
+      rsiS[streakP] = aL === 0 ? 100 : 100 - 100 / (1 + aG / aL);
+      for (let i = streakP + 1; i < n; i++) {
+        const ch = streak[i] - streak[i - 1];
+        aG = (aG * (streakP - 1) + (ch > 0 ? ch : 0)) / streakP;
+        aL = (aL * (streakP - 1) + (ch < 0 ? -ch : 0)) / streakP;
+        rsiS[i] = aL === 0 ? 100 : 100 - 100 / (1 + aG / aL);
+      }
+    }
+
+    const roc = new Float64Array(n).fill(NaN);
+    for (let i = 1; i < n; i++) {
+      const prev = this.data[i - 1].close;
+      if (prev > 0) roc[i] = ((this.data[i].close - prev) / prev) * 100;
+    }
+    const from = Math.max(period, streakP, rankP);
+    for (let i = from; i < n; i++) {
+      if (!isFinite(rsiC[i]) || !isFinite(rsiS[i]) || !isFinite(roc[i])) continue;
+      let cnt = 0;
+      for (let j = i - rankP + 1; j <= i; j++) {
+        if (isFinite(roc[j]) && roc[j] < roc[i]) cnt++;
+      }
+      series[i] = (rsiC[i] + rsiS[i] + 100 * cnt / rankP) / 3;
+    }
+    this._xsPut('crsi', key, series);
+    return series;
+  }
+
+  // Elder Ray — Bull/Bear Power against the EMA baseline:
+  //   bull = high − EMA(close, p),  bear = low − EMA(close, p)
+  // { bull, bear } — bear > 0 means even the LOWS hold above the average
+  // (strong uptrend), bull < 0 means even the HIGHS lost it.
+  getElderRaySeries(period) {
+    const key = `eray_${period}`;
+    if (this._u28Series[key]) return this._u28Series[key];
+    { const _xc = this._xsTake('eray', key); if (_xc) { this._u28Series[key] = _xc; return _xc; } }
+
+    const n = this.data.length;
+    const bull = new Float64Array(n).fill(NaN);
+    const bear = new Float64Array(n).fill(NaN);
+    const pack = { bull, bear };
+    this._u28Series[key] = pack;
+    if (n === 0 || period < 1) return pack;
+
+    const ema = this.getEMASeries('c', period);
+    for (let i = 0; i < n; i++) {
+      if (!isNaN(ema[i])) {
+        bull[i] = this.data[i].high - ema[i];
+        bear[i] = this.data[i].low - ema[i];
+      }
+    }
+    this._xsPut('eray', key, pack);
+    return pack;
+  }
+
+  // Ehlers Center of Gravity oscillator — the balance point of the
+  // windowed price, centered at 0 and EMA-smoothed:
+  //   raw = (p + 1)/2 − Σ_{k=0..p−1} (k+1)·c[bar−k] / Σ c[bar−k]
+  // (rising markets put the value center toward the OLDER bars → raw > 0).
+  getCogSeries(period, smoothP) {
+    const key = `cog_${period}_${smoothP}`;
+    if (this._u28Series[key]) return this._u28Series[key];
+    { const _xc = this._xsTake('cog', key); if (_xc) { this._u28Series[key] = _xc; return _xc; } }
+
+    const n = this.data.length;
+    const raw = new Float64Array(n).fill(NaN);
+    this._u28Series[key] = raw;
+    if (n === 0 || period < 2) return raw;
+
+    for (let i = period - 1; i < n; i++) {
+      let num = 0, den = 0;
+      for (let k = 0; k < period; k++) {
+        const v = this.data[i - k].close;
+        num += (k + 1) * v;
+        den += v;
+      }
+      if (den > 0) raw[i] = (period + 1) / 2 - num / den;
+    }
+    const series = this.emaOverSeries(raw, Math.max(1, smoothP));
+    this._u28Series[key] = series;
+    this._xsPut('cog', key, series);
+    return series;
+  }
+
+  // Chande Forecast Oscillator — the close vs the least-squares fit
+  // ENDPOINT of its own p-bar window, in % of price:
+  //   cfo = 100 · (c − fit) / c      (close ABOVE its trendline → positive)
+  getCfoSeries(period) {
+    const key = `cfo_${period}`;
+    if (this._u28Series[key]) return this._u28Series[key];
+    { const _xc = this._xsTake('cfo', key); if (_xc) { this._u28Series[key] = _xc; return _xc; } }
+
+    const n = this.data.length;
+    const series = new Float64Array(n).fill(NaN);
+    this._u28Series[key] = series;
+    if (n === 0 || period < 2) return series;
+
+    const cc = new Float64Array(n);
+    for (let i = 0; i < n; i++) cc[i] = this.data[i].close;
+    for (let i = period - 1; i < n; i++) {
+      const fit = this.linregEndValue(cc.subarray(i - period + 1, i + 1), period);
+      if (isFinite(fit) && cc[i] > 0) series[i] = (100 * (cc[i] - fit)) / cc[i];
+    }
+    this._xsPut('cfo', key, series);
+    return series;
+  }
+
+  // ── V451 curves (overlay MAs) ──────────────────────────────────────
+
+  // McGinley Dynamic — the always-smooth adaptive average:
+  //   md = md + (c − md) / (n · (c/md)^4)
+  // The (c/md)^4 term speeds the line up in trends and slows it in ranges,
+  // so it hugs price without the whipsaw of a fixed MA.
+  getMcGinleySeries(period) {
+    const key = `mcgd_${period}`;
+    if (this._u28Series[key]) return this._u28Series[key];
+    { const _xc = this._xsTake('mcgd', key); if (_xc) { this._u28Series[key] = _xc; return _xc; } }
+
+    const n = this.data.length;
+    const series = new Float64Array(n).fill(NaN);
+    this._u28Series[key] = series;
+    if (n === 0 || period < 1) return series;
+
+    let md = NaN;
+    for (let i = 0; i < n; i++) {
+      const c = this.data[i].close;
+      if (!isFinite(md)) md = c;
+      else if (c > 0 && md > 0) {
+        const r = c / md;
+        md += (c - md) / Math.max(1e-9, period * Math.pow(r, 4));
+      } else {
+        md += (c - md) / Math.max(1e-9, period);
+      }
+      series[i] = md;
+    }
+    this._xsPut('mcgd', key, series);
+    return series;
+  }
+
+  // Ehlers Super Smoother (2-pole) — John Ehlers' minimum-lag smoothing
+  // filter, the flattest passband response in its class:
+  //   x = 1.414π/n, a = e^(−x), b = 2a·cos(x)
+  //   ssf = c1·(c_t + c_{t−1})/2 + b·ssf_{t−1} − a²·ssf_{t−2},  c1 = 1 − b + a²
+  getSsfSeries(period) {
+    const key = `ssf_${period}`;
+    if (this._u28Series[key]) return this._u28Series[key];
+    { const _xc = this._xsTake('ssf', key); if (_xc) { this._u28Series[key] = _xc; return _xc; } }
+
+    const n = this.data.length;
+    const series = new Float64Array(n).fill(NaN);
+    this._u28Series[key] = series;
+    if (n === 0 || period < 2) return series;
+
+    const x = (1.414 * Math.PI) / period;
+    const a = Math.exp(-x);
+    const b = 2 * a * Math.cos(x);
+    const c1 = 1 - b + a * a, c2 = b, c3 = -a * a;
+    let s1 = NaN, s2 = NaN, pv = NaN;
+    for (let i = 0; i < n; i++) {
+      const v = this.data[i].close;
+      if (!isFinite(s1)) { s1 = v; pv = v; series[i] = v; continue; }
+      if (!isFinite(s2)) { s2 = (s1 + v) / 2; pv = v; series[i] = s2; continue; }
+      const s = c1 * (v + pv) / 2 + c2 * s1 + c3 * s2;
+      pv = v; s2 = s1; s1 = s;
+      series[i] = s;
+    }
+    this._xsPut('ssf', key, series);
+    return series;
+  }
+
+  // Sine-Weighted MA — window weights w(k) = sin(π(k+1)/(n+1)) over the
+  // lag k: a smooth bell with zero weight at both window edges.
+  getSinwmaSeries(period) {
+    const key = `sinwma_${period}`;
+    if (this._u28Series[key]) return this._u28Series[key];
+    { const _xc = this._xsTake('sinwma', key); if (_xc) { this._u28Series[key] = _xc; return _xc; } }
+
+    const n = this.data.length;
+    const series = new Float64Array(n).fill(NaN);
+    this._u28Series[key] = series;
+    if (n === 0 || period < 1) return series;
+
+    const w = new Float64Array(period);
+    let wsum = 0;
+    for (let k = 0; k < period; k++) {
+      w[k] = Math.sin((Math.PI * (k + 1)) / (period + 1));
+      wsum += w[k];
+    }
+    for (let i = period - 1; i < n; i++) {
+      let acc = 0;
+      for (let k = 0; k < period; k++) acc += this.data[i - k].close * w[k];
+      series[i] = acc / wsum;
+    }
+    this._xsPut('sinwma', key, series);
+    return series;
+  }
+
+
   // Negative / Positive Volume Index — the cumulative price change on
   // quiet days (NVI, "smart money") vs loud days (PVI, "crowd").
   // Both start at 100; scalars, cached once per runner.
@@ -137586,6 +138334,58 @@ class StrategyRunner {
         });
         return s[barIndex] ?? NaN;
       }
+
+      // ── V451: new indicator families + smooth curves ──
+      if (name === 'cmo') {
+        const s = this._rsvPure(exprNode, () => this.getCmoSeries(this.resolvePeriodArg(args[0], 14)));
+        return s[barIndex] ?? NaN;
+      }
+      if (name === 'qstick') {
+        const s = this._rsvPure(exprNode, () => this.getQstickSeries(this.resolvePeriodArg(args[0], 14)));
+        return s[barIndex] ?? NaN;
+      }
+      if (name === 'smi') {
+        const s = this._rsvPure(exprNode, () =>
+          this.getSmisSeries(this.resolvePeriodArg(args[0], 10), this.resolvePeriodArg(args[1], 3)));
+        return s[barIndex] ?? NaN;
+      }
+      if (name === 'kst') {
+        const s = this._rsvPure(exprNode, () => this.getKstSeries());
+        return s[barIndex] ?? NaN;
+      }
+      if (name === 'ulcer') {
+        const s = this._rsvPure(exprNode, () => this.getUlcerSeries(this.resolvePeriodArg(args[0], 14)));
+        return s[barIndex] ?? NaN;
+      }
+      if (name === 'crsi') {
+        const s = this._rsvPure(exprNode, () =>
+          this.getCrsiSeries(
+            this.resolvePeriodArg(args[0], 3),
+            this.resolvePeriodArg(args[1], 2),
+            this.resolvePeriodArg(args[2], 100)));
+        return s[barIndex] ?? NaN;
+      }
+      if (name === 'cog') {
+        const s = this._rsvPure(exprNode, () =>
+          this.getCogSeries(this.resolvePeriodArg(args[0], 10), this.resolvePeriodArg(args[1], 3)));
+        return s[barIndex] ?? NaN;
+      }
+      if (name === 'cfo') {
+        const s = this._rsvPure(exprNode, () => this.getCfoSeries(this.resolvePeriodArg(args[0], 9)));
+        return s[barIndex] ?? NaN;
+      }
+      if (name === 'mcgd') {
+        const s = this._rsvPure(exprNode, () => this.getMcGinleySeries(this.resolvePeriodArg(args[0], 14)));
+        return s[barIndex] ?? NaN;
+      }
+      if (name === 'ssf') {
+        const s = this._rsvPure(exprNode, () => this.getSsfSeries(this.resolvePeriodArg(args[0], 10)));
+        return s[barIndex] ?? NaN;
+      }
+      if (name === 'sinwma') {
+        const s = this._rsvPure(exprNode, () => this.getSinwmaSeries(this.resolvePeriodArg(args[0], 20)));
+        return s[barIndex] ?? NaN;
+      }
       if (name === 'kalman') {
         const q = args[0] ? this.extractNumber(this.evaluateNode(args[0])) : NaN;
         const r = args[1] ? this.extractNumber(this.evaluateNode(args[1])) : NaN;
@@ -138083,6 +138883,8 @@ class StrategyRunner {
     // U28 packs: hot property accessors (ppo().line, ichimoku().tenkan,
     // alligator().jaw, wavetrend().wt1, kvo().signal, stochf().k).
     'ppo', 'stochf', 'kvo', 'ichimoku', 'alligator', 'wavetrend',
+    // V451 — pack-returning additions stay on the classic per-bar path
+    'pvo', 'elderray',
   ]);
 
   // V437 — ZONE CALLS: hysteresis comparisons. The value at bar i
@@ -139056,6 +139858,62 @@ class StrategyRunner {
       case 'hurst': {
         const s = this.getHurstSeries(this.resolvePeriodArg(args[0], 60));
         for (let i = 0; i < n; i++) { const v = s[i]; out[i] = v !== v ? 0.5 : v; }
+        return true;
+      }
+
+      // ── V451: new indicator families — vector mirrors (same getters,
+      // same NaN fallbacks as evaluateCallDispatch) ──
+      case 'cmo': {
+        const s = this.getCmoSeries(this.resolvePeriodArg(args[0], 14));
+        for (let i = 0; i < n; i++) { const v = s[i]; out[i] = v !== v ? 0 : v; }
+        return true;
+      }
+      case 'qstick': {
+        const s = this.getQstickSeries(this.resolvePeriodArg(args[0], 14));
+        for (let i = 0; i < n; i++) { const v = s[i]; out[i] = v !== v ? 0 : v; }
+        return true;
+      }
+      case 'smi': {
+        const s = this.getSmisSeries(this.resolvePeriodArg(args[0], 10), this.resolvePeriodArg(args[1], 3));
+        for (let i = 0; i < n; i++) { const v = s[i]; out[i] = v !== v ? 0 : v; }
+        return true;
+      }
+      case 'kst': {
+        const s = this.getKstSeries();
+        for (let i = 0; i < n; i++) { const v = s[i]; out[i] = v !== v ? 0 : v; }
+        return true;
+      }
+      case 'ulcer': {
+        const s = this.getUlcerSeries(this.resolvePeriodArg(args[0], 14));
+        for (let i = 0; i < n; i++) { const v = s[i]; out[i] = v !== v ? 0 : v; }
+        return true;
+      }
+      case 'crsi': {
+        const s = this.getCrsiSeries(
+          this.resolvePeriodArg(args[0], 3),
+          this.resolvePeriodArg(args[1], 2),
+          this.resolvePeriodArg(args[2], 100));
+        for (let i = 0; i < n; i++) { const v = s[i]; out[i] = v !== v ? 50 : v; }
+        return true;
+      }
+      case 'cog': {
+        const s = this.getCogSeries(this.resolvePeriodArg(args[0], 10), this.resolvePeriodArg(args[1], 3));
+        for (let i = 0; i < n; i++) { const v = s[i]; out[i] = v !== v ? 0 : v; }
+        return true;
+      }
+      case 'cfo': {
+        const s = this.getCfoSeries(this.resolvePeriodArg(args[0], 9));
+        for (let i = 0; i < n; i++) { const v = s[i]; out[i] = v !== v ? 0 : v; }
+        return true;
+      }
+      case 'mcgd':
+      case 'ssf':
+      case 'sinwma': {
+        const p = this.resolvePeriodArg(args[0], name === 'mcgd' ? 14 : name === 'ssf' ? 10 : 20);
+        const s = name === 'mcgd' ? this.getMcGinleySeries(p)
+                : name === 'ssf' ? this.getSsfSeries(p)
+                : this.getSinwmaSeries(p);
+        for (let i = 0; i < n; i++) { const v = s[i]; out[i] = v !== v ? this.getRawField('c', i) : v; }
         return true;
       }
       case 'rvol': {
@@ -140280,6 +141138,83 @@ class StrategyRunner {
         const bar  = this.currentBar;
         result = { wt1: isNaN(pack.wt1[bar]) ? 0 : pack.wt1[bar],
                    wt2: isNaN(pack.wt2[bar]) ? 0 : pack.wt2[bar] };
+        break;
+      }
+
+
+      // ── V451: new indicator families + smooth curves ──
+      case 'cmo': {
+        const val = this.getCmoSeries(this.resolvePeriodArg(args[0], 14))[this.currentBar];
+        result = isNaN(val) ? 0 : val;
+        break;
+      }
+      case 'qstick': {
+        const val = this.getQstickSeries(this.resolvePeriodArg(args[0], 14))[this.currentBar];
+        result = isNaN(val) ? 0 : val;
+        break;
+      }
+      case 'smi': {
+        const val = this.getSmisSeries(this.resolvePeriodArg(args[0], 10), this.resolvePeriodArg(args[1], 3))[this.currentBar];
+        result = isNaN(val) ? 0 : val;
+        break;
+      }
+      case 'kst': {
+        const val = this.getKstSeries()[this.currentBar];
+        result = isNaN(val) ? 0 : val;
+        break;
+      }
+      case 'pvo': {
+        const fast   = this.resolvePeriodArg(args[0], 12);
+        const slow   = this.resolvePeriodArg(args[1], 26);
+        const signal = this.resolvePeriodArg(args[2], 9);
+        const pack = this.getPvoSeries(fast, slow, signal);
+        const bar  = this.currentBar;
+        result = { line:   isNaN(pack.line[bar])   ? 0 : pack.line[bar],
+                   signal: isNaN(pack.signal[bar]) ? 0 : pack.signal[bar],
+                   hist:   isNaN(pack.hist[bar])   ? 0 : pack.hist[bar] };
+        break;
+      }
+      case 'ulcer': {
+        const val = this.getUlcerSeries(this.resolvePeriodArg(args[0], 14))[this.currentBar];
+        result = isNaN(val) ? 0 : val;
+        break;
+      }
+      case 'crsi': {
+        const val = this.getCrsiSeries(
+          this.resolvePeriodArg(args[0], 3),
+          this.resolvePeriodArg(args[1], 2),
+          this.resolvePeriodArg(args[2], 100))[this.currentBar];
+        result = isNaN(val) ? 50 : val;
+        break;
+      }
+      case 'elderray': {
+        const pack = this.getElderRaySeries(this.resolvePeriodArg(args[0], 13));
+        const bar  = this.currentBar;
+        result = { bull: isNaN(pack.bull[bar]) ? 0 : pack.bull[bar],
+                   bear: isNaN(pack.bear[bar]) ? 0 : pack.bear[bar] };
+        break;
+      }
+      case 'cog': {
+        const val = this.getCogSeries(this.resolvePeriodArg(args[0], 10), this.resolvePeriodArg(args[1], 3))[this.currentBar];
+        result = isNaN(val) ? 0 : val;
+        break;
+      }
+      case 'cfo': {
+        const val = this.getCfoSeries(this.resolvePeriodArg(args[0], 9))[this.currentBar];
+        result = isNaN(val) ? 0 : val;
+        break;
+      }
+      case 'mcgd':
+      case 'ssf':
+      case 'sinwma': {
+        // curves: warmup falls back to the raw close (no phantom crosses at
+        // the series edge — the ema/kama convention)
+        const p = this.resolvePeriodArg(args[0], name === 'mcgd' ? 14 : name === 'ssf' ? 10 : 20);
+        const s = name === 'mcgd' ? this.getMcGinleySeries(p)
+                : name === 'ssf' ? this.getSsfSeries(p)
+                : this.getSinwmaSeries(p);
+        const val = s[this.currentBar];
+        result = isNaN(val) ? (this.getRawField('c', this.currentBar) || 0) : val;
         break;
       }
 
@@ -150162,9 +151097,138 @@ const LAB_GENERIC_SIGNALS = [
         : { entry: `falling(pvi(), ${p.n})`, exit: `rising(pvi(), ${p.n})` };
     },
   },
+  // ── V451 — ten new indicator families + three smooth curves ──
+  {
+    id: 'gen_cmo_zero', label: 'CMO zero cross', family: 'momentum', fn: 'cmo', generic: true,
+    params: { p: [9, 30, 1] },
+    gen(p, side) {
+      const up   = `cross_up(cmo(${p.p}), 0)`;
+      const down = `cross_down(cmo(${p.p}), 0)`;
+      return side === 'long' ? { entry: up, exit: down } : { entry: down, exit: up };
+    },
+  },
+  {
+    id: 'gen_qstick_zero', label: 'Qstick zero cross', family: 'momentum', fn: 'qstick', generic: true,
+    params: { p: [5, 25, 1] },
+    gen(p, side) {
+      const up   = `cross_up(qstick(${p.p}), 0)`;
+      const down = `cross_down(qstick(${p.p}), 0)`;
+      return side === 'long' ? { entry: up, exit: down } : { entry: down, exit: up };
+    },
+  },
+  {
+    id: 'gen_smi_zero', label: 'SMI zero cross', family: 'momentum', fn: 'smi', generic: true,
+    params: { p: [8, 30, 1], s: [2, 6, 1] },
+    gen(p, side) {
+      const up   = `cross_up(smi(${p.p}, ${p.s}), 0)`;
+      const down = `cross_down(smi(${p.p}, ${p.s}), 0)`;
+      return side === 'long' ? { entry: up, exit: down } : { entry: down, exit: up };
+    },
+  },
+  {
+    id: 'gen_kst_zero', label: 'KST zero cross', family: 'momentum', fn: 'kst', generic: true,
+    params: {},
+    gen(p, side) {
+      const up   = `cross_up(kst(), 0)`;
+      const down = `cross_down(kst(), 0)`;
+      return side === 'long' ? { entry: up, exit: down } : { entry: down, exit: up };
+    },
+  },
+  {
+    id: 'gen_pvo_cross', label: 'PVO cross', family: 'volume', fn: 'pvo', generic: true,
+    params: { fast: [6, 15, 1], slow: [12, 35, 1], sig: [5, 15, 1] },
+    gen(p, side, hp) {
+      const H = hp || ((k, v) => v);
+      const sl = H('slow', Math.max(p.slow, p.fast + 2));
+      const m  = `pvo(${p.fast}, ${sl}, ${p.sig})`;
+      const up   = `cross_up(${m}.line, ${m}.signal)`;
+      const down = `cross_down(${m}.line, ${m}.signal)`;
+      return side === 'long' ? { entry: up, exit: down } : { entry: down, exit: up };
+    },
+  },
+  {
+    id: 'gen_ulcer_calm', label: 'Ulcer calm-down', family: 'volatility', fn: 'ulcer', generic: true,
+    params: { p: [10, 40, 2], v: [2, 12, 0.5] },
+    gen(p, side) {
+      // risk regime: enter when drawdown stress CALMS (Ulcer crosses below
+      // the level), step aside when it spikes back up
+      return side === 'long'
+        ? { entry: `cross_down(ulcer(${p.p}), ${p.v})`, exit: `cross_up(ulcer(${p.p}), ${p.v})` }
+        : { entry: `cross_up(ulcer(${p.p}), ${p.v})`,   exit: `cross_down(ulcer(${p.p}), ${p.v})` };
+    },
+  },
+  {
+    id: 'gen_crsi_revert', label: 'Connors RSI reversion', family: 'meanrev', fn: 'crsi', generic: true,
+    params: { p: [2, 6, 1], lo: [8, 22, 2], hi: [70, 92, 2] },
+    gen(p, side, hp) {
+      const H = hp || ((k, v) => v);
+      const hi = H('hi', Math.max(p.hi, p.lo + 30));
+      return side === 'long'
+        ? { entry: `crsi(${p.p}) < ${p.lo}`, exit: `crsi(${p.p}) > ${hi}` }
+        : { entry: `crsi(${p.p}) > ${hi}`,   exit: `crsi(${p.p}) < ${p.lo}` };
+    },
+  },
+  {
+    id: 'gen_elder_trend', label: 'Elder Ray trend', family: 'trend', fn: 'elderray', generic: true,
+    params: { p: [8, 26, 2] },
+    gen(p, side) {
+      const e = `elderray(${p.p})`;
+      // classic Elder usage: bear > 0 = even the LOWS hold above the EMA;
+      // bull < 0 = even the HIGHS lost it
+      return side === 'long'
+        ? { entry: `${e}.bear > 0`, exit: `${e}.bear < 0` }
+        : { entry: `${e}.bull < 0`, exit: `${e}.bull > 0` };
+    },
+  },
+  {
+    id: 'gen_cog_zero', label: 'COG zero cross', family: 'momentum', fn: 'cog', generic: true,
+    params: { p: [8, 30, 1], s: [2, 6, 1] },
+    gen(p, side) {
+      const up   = `cross_up(cog(${p.p}, ${p.s}), 0)`;
+      const down = `cross_down(cog(${p.p}, ${p.s}), 0)`;
+      return side === 'long' ? { entry: up, exit: down } : { entry: down, exit: up };
+    },
+  },
+  {
+    id: 'gen_cfo_zero', label: 'Forecast Osc zero', family: 'momentum', fn: 'cfo', generic: true,
+    params: { p: [6, 24, 1] },
+    gen(p, side) {
+      const up   = `cross_up(cfo(${p.p}), 0)`;
+      const down = `cross_down(cfo(${p.p}), 0)`;
+      return side === 'long' ? { entry: up, exit: down } : { entry: down, exit: up };
+    },
+  },
+  {
+    id: 'gen_mcgd_cross', label: 'Price × McGinley', family: 'trend', fn: 'mcgd', generic: true,
+    params: { p: [8, 60, 2] },
+    gen(p, side) {
+      const up   = `cross_up(c, mcgd(${p.p}))`;
+      const down = `cross_down(c, mcgd(${p.p}))`;
+      return side === 'long' ? { entry: up, exit: down } : { entry: down, exit: up };
+    },
+  },
+  {
+    id: 'gen_ssf_cross', label: 'Price × Super Smoother', family: 'trend', fn: 'ssf', generic: true,
+    params: { p: [6, 40, 1] },
+    gen(p, side) {
+      const up   = `cross_up(c, ssf(${p.p}))`;
+      const down = `cross_down(c, ssf(${p.p}))`;
+      return side === 'long' ? { entry: up, exit: down } : { entry: down, exit: up };
+    },
+  },
+  {
+    id: 'gen_sinwma_cross', label: 'Price × Sine WMA', family: 'trend', fn: 'sinwma', generic: true,
+    params: { p: [8, 60, 2] },
+    gen(p, side) {
+      const up   = `cross_up(c, sinwma(${p.p}))`;
+      const down = `cross_down(c, sinwma(${p.p}))`;
+      return side === 'long' ? { entry: up, exit: down } : { entry: down, exit: up };
+    },
+  },
 ];
 
-const LAB_GENERIC_FILTERS = [
+const LAB_GENERIC_FILTERS
+ = [
   { id: 'gen_vwlr_side', label: 'VWLR side', family: 'trend', fn: 'vwlr', generic: true,
     params: { p: [8, 60, 2] },
     cond(p, side) {
@@ -150271,6 +151335,45 @@ const LAB_GENERIC_FILTERS = [
   { id: 'gen_corr_neg', label: 'Volume correlation low', family: 'stats', fn: 'correlation', generic: true,
     params: { p: [10, 40, 2], v: [-0.8, 0, 0.1] },
     cond(p) { return `correlation(c, v, ${p.p}) < ${p.v}`; } },
+  // ── V451 — filters over the new families ──
+  { id: 'gen_mcgd_side', label: 'McGinley side', family: 'trend', fn: 'mcgd', generic: true,
+    params: { p: [8, 60, 2] },
+    cond(p, side) {
+      return side === 'long' ? `c > mcgd(${p.p})` : `c < mcgd(${p.p})`;
+    } },
+  { id: 'gen_ssf_side', label: 'Super Smoother side', family: 'trend', fn: 'ssf', generic: true,
+    params: { p: [6, 40, 1] },
+    cond(p, side) {
+      return side === 'long' ? `c > ssf(${p.p})` : `c < ssf(${p.p})`;
+    } },
+  { id: 'gen_sinwma_side', label: 'Sine WMA side', family: 'trend', fn: 'sinwma', generic: true,
+    params: { p: [8, 60, 2] },
+    cond(p, side) {
+      return side === 'long' ? `c > sinwma(${p.p})` : `c < sinwma(${p.p})`;
+    } },
+  { id: 'gen_cmo_side', label: 'CMO side', family: 'momentum', fn: 'cmo', generic: true,
+    params: { p: [9, 30, 1], v: [0, 30, 5] },
+    cond(p, side) {
+      return side === 'long' ? `cmo(${p.p}) > ${p.v}` : `cmo(${p.p}) < -${p.v}`;
+    } },
+  { id: 'gen_ulcer_low', label: 'Ulcer calm filter', family: 'volatility', fn: 'ulcer', generic: true,
+    params: { p: [10, 40, 2], v: [1.5, 10, 0.5] },
+    cond(p) { return `ulcer(${p.p}) < ${p.v}`; } },
+  { id: 'gen_elder_side_f', label: 'Elder Ray side', family: 'trend', fn: 'elderray', generic: true,
+    params: { p: [8, 26, 2] },
+    cond(p, side) {
+      const e = `elderray(${p.p})`;
+      return side === 'long' ? `${e}.bear > 0` : `${e}.bull < 0`;
+    } },
+  { id: 'gen_pvo_side', label: 'PVO hist side', family: 'volume', fn: 'pvo', generic: true,
+    params: { fast: [6, 15, 1], slow: [12, 35, 1], sig: [5, 15, 1] },
+    cond(p, side, hp) {
+      const H = hp || ((k, v) => v);
+      const sl = H('slow', Math.max(p.slow, p.fast + 2));
+      return side === 'long'
+        ? `pvo(${p.fast}, ${sl}, ${p.sig}).hist > 0`
+        : `pvo(${p.fast}, ${sl}, ${p.sig}).hist < 0`;
+    } },
 ];
 
 
@@ -158780,6 +159883,116 @@ function _riskDriftStats(pf, aNode, bNode, base, idxLast) {
     } catch (_) { return null; }
 }
 
+// ═══════════════════════════════════════════════════════════════════════
+// V451 — DRIFT-ADJUSTED BOOTSTRAP of a cross pair. The exact flip PRICE
+// answers «how far must the price travel», but a JUST-APPEARED cross can
+// flip with NO unusual price move (one ordinary indicator bar re-crosses
+// the zero line) — the user rejected the resulting distance chips twice
+// («98%… Невозможно», «Теперь 79%… Ну смешно»). What the card needs is the
+// PROBABILITY that the signal dies within the next few bars, and that
+// quantity has no closed form — so it is measured on the pair's own
+// history: the per-bar changes Δdiff of the REAL series (last 40 changes,
+// exact engine math) become a bootstrap residual pool; each simulated path
+// adds the pool's mean-3 drift (the pair's CURRENT momentum) plus one
+// centered residual per bar for 5 bars; the reported number is the share
+// of 600 seeded paths where the diff crosses against the signal. A fresh
+// cross with momentum → most paths survive → LOW; a pair converging back
+// to zero → most paths die → HIGH. Deterministic: mulberry32 seeded from
+// (side + bar time + signal time + pair text) — the same data always
+// yields the same number. This is exact arithmetic on a stated model, not
+// a guess of an exact quantity: the exact flip PRICE and its wick
+// percentile remain in the tooltip / chart labels.
+// ═══════════════════════════════════════════════════════════════════════
+function _riskHashSeed(str) {
+    let h = 2166136261 >>> 0;
+    for (let i = 0; i < str.length; i++) {
+        h ^= str.charCodeAt(i);
+        h = Math.imul(h, 16777619) >>> 0;
+    }
+    return h >>> 0;
+}
+function _riskMulberry(seed) {
+    let a = (seed >>> 0) || 0x9e3779b9;
+    return function () {
+        a |= 0; a = (a + 0x6d2b79f5) | 0;
+        let t = Math.imul(a ^ (a >>> 15), 1 | a);
+        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+}
+// The pair's SIGNED gap at the last bar, its mean-3 drift and the centered
+// per-bar residual pool (exact diffAt over the real series, W=41 bars).
+function _riskSimStats(pf, aNode, bNode, base, idxLast) {
+    try {
+        const W = 41;
+        const n0 = idxLast - W + 1;
+        if (n0 < 1) return null;
+        const d = [];
+        for (let i = n0; i <= idxLast; i++) {
+            const v = pf.diffAt(aNode, bNode, base, i);
+            if (!isFinite(v)) return null;
+            d.push(v);
+        }
+        const dd = [];
+        for (let i = 1; i < d.length; i++) dd.push(d[i] - d[i - 1]);
+        if (dd.length < 8) return null;
+        const gap = d[d.length - 1];               // SIGNED
+        let dSum = 0;
+        for (const x of dd) dSum += x;
+        const mean = dSum / dd.length;             // zero-centering base
+        const resid = dd.map((x) => x - mean);
+        const K = Math.min(3, dd.length);
+        let ds2 = 0;
+        for (let i = dd.length - K; i < dd.length; i++) ds2 += dd[i];
+        return { gap, drift: ds2 / K, resid };
+    } catch (_) { return null; }
+}
+// P(the pair's diff crosses AGAINST postSign within `horizon` bars).
+function _riskFlipProb(sim, postSign, horizon, paths, seedStr) {
+    if (!sim || !postSign || !sim.resid || !sim.resid.length) return null;
+    const rng = _riskMulberry(_riskHashSeed(seedStr));
+    const R = sim.resid, n = R.length;
+    let died = 0;
+    for (let p = 0; p < paths; p++) {
+        let x = sim.gap;
+        for (let t = 0; t < horizon; t++) {
+            x += sim.drift + R[(rng() * n) | 0];
+            if (x * postSign < 0) { died++; break; }
+        }
+    }
+    return Math.round(100 * died / paths);
+}
+// P(the cross FIRES for `dir` within `horizon` bars). dir 'up': the entry
+// fires on an UP-cross of zero — from BELOW the line (fires = true) the
+// next up-cross is the immediate event; from ABOVE it takes a full round
+// trip (dip below zero, then back up) inside the horizon. 'down' mirrors;
+// 'any' — the next sign change of either kind.
+function _riskSigProb(sim, dir, dNow, horizon, paths, seedStr) {
+    if (!sim || !sim.resid || !sim.resid.length) return null;
+    const rng = _riskMulberry(_riskHashSeed(seedStr));
+    const R = sim.resid, n = R.length;
+    let hit = 0;
+    for (let p = 0; p < paths; p++) {
+        let x = dNow;
+        let dipped = (dir === 'up') ? (dNow <= 0) : (dir === 'down') ? (dNow >= 0) : true;
+        let fired = false;
+        for (let t = 0; t < horizon; t++) {
+            x += sim.drift + R[(rng() * n) | 0];
+            if (dir === 'up') {
+                if (!dipped) { if (x <= 0) dipped = true; }
+                else if (x > 0) { fired = true; break; }
+            } else if (dir === 'down') {
+                if (!dipped) { if (x >= 0) dipped = true; }
+                else if (x < 0) { fired = true; break; }
+            } else {
+                if (x * ((dNow > 0) ? 1 : -1) < 0) { fired = true; break; }
+            }
+        }
+        if (fired) hit++;
+    }
+    return Math.round(100 * hit / paths);
+}
+
 function _riskRank(pct, wick) {
     if (!wick || !wick.arr || !wick.arr.length || pct == null || !isFinite(pct)) return null;
     const m = Math.abs(pct);
@@ -158858,6 +160071,7 @@ function computeSignalRisks(ast, ohlcv, opts) {
             let anyFlippedTightest = false;
             let _bestNodes = null;      // V450 — the binding pair for the drift verdict
             let _firstNodes = null;     // V450 — the first pair (the drift path when the price solve never produced a root)
+            let _bestSign = 0, _firstSign = 0;   // V451 — the binding pair's post-signal diff sign (probability verdict)
             // V449 — dedupe identical cross PAIRS inside one rule (the same
             // pair can appear in the entry and the mirrored exit branch of
             // the same condition text); one exact solve serves both.
@@ -158941,16 +160155,17 @@ function computeSignalRisks(ast, ohlcv, opts) {
                         } catch (_) { /* guard evaluation failed — keep the exact root */ }
                     }
                     condsOut.push(cond);
-                    if (!_firstNodes) _firstNodes = { a: aNode, b: bNode };   // V450 — the drift needs the pair even when the price solve skipped it
+                    if (!_firstNodes) { _firstNodes = { a: aNode, b: bNode }; _firstSign = postSign; }   // V450 + V451 — the pair and its post-sign
                     if (pf.probes() > 220) { _budgetOut = true; break; }   // V449 — hard probe cap
                     if (cond.pct != null && (best == null || Math.abs(cond.pct) < Math.abs(best))) {
                         best = cond.pct;
                         anyFlippedTightest = flipped;
                         _bestNodes = { a: aNode, b: bNode };
+                        _bestSign = postSign;   // V451 — the binding pair's sign
                     } else if (cond.pct == null && best == null && !condsOut.some((c) => c.pct != null)) {
                         best = null;
                         anyFlippedTightest = flipped;
-                        if (!_bestNodes) _bestNodes = { a: aNode, b: bNode };
+                        if (!_bestNodes) { _bestNodes = { a: aNode, b: bNode }; _bestSign = postSign; }
                     }
                 } catch (_) { /* condition skipped honestly */ }
             }
@@ -158985,6 +160200,22 @@ function computeSignalRisks(ast, ohlcv, opts) {
                     };
                 }
             }
+            // V451 — PROBABILITY VERDICT for the binding condition: the
+            // share of drift-adjusted bootstrap paths where the pair re-
+            // crosses AGAINST the signal within the next 5 closed bars
+            // (600 seeded paths — deterministic, exact arithmetic on the
+            // pair's own measured per-bar changes).
+            let flipProb = null;
+            try {
+                if (_driftNodes) {
+                    const _sgn = _bestSign || _firstSign;
+                    if (_sgn) {
+                        const _sim = _riskSimStats(pf, _driftNodes.a, _driftNodes.b, cT, idxLast);
+                        if (_sim) flipProb = _riskFlipProb(_sim, _sgn, 5, 600,
+                            sd.side + '|' + Number(last.time) + '|' + (sd.sigTime != null ? Number(sd.sigTime) : 0));
+                    }
+                }
+            } catch (_) { flipProb = null; }
             pf.release();
             if (!condsOut.length && !(driftVerdict && driftVerdict.rank != null)) continue;
             const finite = condsOut.filter((c) => c.pct != null);
@@ -158999,6 +160230,14 @@ function computeSignalRisks(ast, ohlcv, opts) {
             else if (priceLevel != null) level = priceLevel;
             else if (driftLevel != null) level = driftLevel;
             else if (!finite.length) level = 'low';   // «flip >±32%» = a routine wick never flips it (and no drift sample)
+            // V451 — the probability verdict decides the level when present
+            // (it IS the number the chip shows): ≥65% of the paths die →
+            // high, ≥35% → mid, else low. The price/drift evidence stays
+            // in the tooltip.
+            const probLevel = (flipProb != null && isFinite(flipProb))
+                ? (flipProb >= 65 ? 'high' : (flipProb >= 35 ? 'mid' : 'low'))
+                : null;
+            if (probLevel != null) level = probLevel;
             const flippedOut = finite.length ? anyFlippedTightest : condsOut.some((c) => c.flipped);
             out[sd.side] = {
                 side: sd.side,
@@ -159011,6 +160250,7 @@ function computeSignalRisks(ast, ohlcv, opts) {
                 rank, level,
                 wick: wick ? { n: wick.n, avg: wick.avg, p50: wick.p50, p90: wick.p90 } : null,
                 drift: driftVerdict,
+                flipProb,
                 barT: Number(last.time),
                 at: Date.now(),
                 conditions: condsOut.slice(0, 6),
@@ -159094,6 +160334,7 @@ function computeSignalProximity(ast, ohlcv, opts) {
                         drift: ds ? { gap: ds.gap, perBar: ds.drift, bars: (ds.toward && ds.bars != null && ds.bars <= 5) ? ds.bars : null, noise: ds.noise, units: ds.units } : null,
                         soonByDrift: !!(ds && ((ds.toward && ds.bars != null && ds.bars <= 2) || (ds.units != null && ds.units <= 1))),
                     };
+                    cand._a = aNode; cand._b = bNode; cand._dNow = dNow;   // V451 — the probability needs the pair
                     if (!bestC || (cand.fires && !bestC.fires)
                         || (cand.fires === bestC.fires && (cand.pct != null) && (bestC.pct == null || Math.abs(cand.pct) < Math.abs(bestC.pct)))
                         || (cand.fires === bestC.fires && cand.pct == null && bestC.pct == null && cand.soonByDrift && !bestC.soonByDrift)) bestC = cand;
@@ -159102,8 +160343,19 @@ function computeSignalProximity(ast, ohlcv, opts) {
                 if (bestC && bestC.fires && (Date.now() - _t0) > BUDGET_MS * 0.7) break;
             }
             if (bestC) {
+                // V451 — SIGNAL PROBABILITY: P(this side's entry fires within
+                // the next 5 closed bars), the same drift-adjusted bootstrap
+                // the flip risk uses; 100% means the pair already sits on the
+                // firing side of zero (the chip says «sig now»).
+                let sigProb = null;
+                try {
+                    if (bestC._a) {
+                        const sim = _riskSimStats(pf, bestC._a, bestC._b, cT, n - 1);
+                        if (sim) sigProb = _riskSigProb(sim, bestC.dir, bestC._dNow, 5, 600, side + '|' + Number(last.time) + '|' + String(bestC.text));
+                    }
+                } catch (_) { sigProb = null; }
                 out[side] = {
-                    side, ok: true,
+                    side, ok: true, sigProb,
                     pct: bestC.beyond ? null : bestC.pct,
                     beyond: !!bestC.beyond,
                     flipPx: bestC.flipPx || null,
@@ -159130,6 +160382,14 @@ function riskChipText(rk) {
     try {
         if (!rk) return '';
         if (rk.flipped) return 'flip done';
+        // V451 — the PROBABILITY verdict leads: P(the entry cross dies within
+        // the next 5 closed bars), drift-adjusted bootstrap on the pair's own
+        // per-bar changes (600 seeded paths — deterministic). A distance is
+        // not a probability: the exact flip PRICE + wick percentile stay in
+        // the tooltip and on the chart labels (where they were requested).
+        if (rk.flipProb != null && isFinite(rk.flipProb)) {
+            return 'flip ' + Math.round(rk.flipProb) + '%·5b';
+        }
         const dr = rk.drift;
         if (dr && dr.high && dr.how === 'drift' && dr.bars != null) return 'recross ~' + (Math.max(0.5, Math.round(dr.bars * 10) / 10)) + ' bars';
         if (dr && dr.high && dr.how === 'noise') return 'noise-level gap';
@@ -159148,6 +160408,13 @@ __ENGINE_V376.riskChipText = riskChipText;
 function proxChipText(p) {
     try {
         if (!p) return '';
+        // V451 — probability verdict: P(this side's entry fires within the
+        // next 5 closed bars); «sig now» = the pair already sits on the
+        // firing side of zero.
+        if (p.fires) return 'sig now';
+        if (p.sigProb != null && isFinite(p.sigProb)) {
+            return 'sig ' + Math.round(p.sigProb) + '%·5b';
+        }
         if (p.drift && p.drift.bars != null && p.drift.bars <= 5) return 'sig in ~' + (Math.max(0.5, Math.round(p.drift.bars * 10) / 10)) + ' bars';
         if (p.soonByDrift || (p.drift && p.drift.units != null && p.drift.units <= 1)) return 'sig: noise-level';
         if (p.beyond || p.pct == null) return 'sig >±32%';
@@ -161698,7 +162965,7 @@ window.__dslMarksV375 = (function () {
 
     // ── public API ──
     window.__dslBgWatchV428 = {
-        version: 'v450',
+        version: 'v451',
         TF_LIST,
         TF_MS,
         list() { return _recs.slice(); },
@@ -163623,7 +164890,9 @@ window.__dslTabsV376 = (function () {
                 h += '<div class="ind-dsl-labrow">' +
                     '<div class="ind-dsl-labrow-head">' +
                         '<span class="ind-dsl-lab-rank">' + (gi + 1) + '</span>' +
-                        '<span class="ind-dsl-lab-fit">' + (isFinite(e.fitness) ? fmtN2(e.fitness) : '—') + '</span>' +
+                        '<span class="ind-dsl-lab-fit" title="' + ((e.finalScore != null && isFinite(e.finalScore))
+                            ? escH('board score = full-period PnL − DD penalty (' + fmtN2(e.finalScore) + ') · search-window fitness ' + (isFinite(e.fitness) ? fmtN2(e.fitness) : '—'))
+                            : escH('search-window fitness (train/test blend)')) + '">' + ((e.finalScore != null && isFinite(e.finalScore)) ? fmtN2(e.finalScore) : (isFinite(e.fitness) ? fmtN2(e.fitness) : '—')) + '</span>' +
                         '<span class="ind-dsl-lab-desc" title="' + escH(e.desc || 'strategy') + '">' + escH(e.desc || 'strategy') + '</span>' +
                     '</div>' +
                     '<div class="ind-dsl-lab-actions">' +
@@ -164341,7 +165610,37 @@ window.__dslTabsV376 = (function () {
                 evals += r.evals || 0;
                 effEvals += Math.round(r.effEvals ?? ((r.evals || 0) + (r.screened || 0) * 0.5));
             }
-            const merged = Array.from(byCode.values()).sort((a, b) => (b.fitness || -Infinity) - (a.fitness || -Infinity));
+            // V451 — THE BOARD READS LIKE ITS NUMBERS: shards finalize with
+            // the FULL-PERIOD rescore already applied (selectFinalBoard + the
+            // full-history rescore + finalScore all run inside every worker's
+            // lab.run()), so the merged board is ordered by the same number
+            // the engine's own published order uses — finalScore (full-period
+            // PnL − DD penalty) — with the search-window rank/fitness as the
+            // fallback. The old merge re-sorted by the SEARCH fitness, which
+            // could seat a strategy that liquidates on the full history at #2
+            // while its pills showed −100% («рандом какой-то»). The family
+            // cap + the 16-row budget mirror selectFinalBoard so eight shards
+            // cannot flood the board with near-identical twins; the seed
+            // baseline keeps its bottom slot.
+            const _mAll = Array.from(byCode.values());
+            const _mSeed = _mAll.filter((e) => e.seedRow === true);
+            const _mFound = _mAll.filter((e) => e.seedRow !== true);
+            _mFound.sort((a, b) =>
+                (b.finalScore ?? b.rank ?? b.fitness) - (a.finalScore ?? a.rank ?? a.fitness));
+            const _mFam = {};
+            const _mCapped = [];
+            for (const _cap of [2, 3, 4, 5]) {
+                for (const e of _mFound) {
+                    if (_mCapped.length >= 16) break;
+                    if (_mCapped.includes(e)) continue;
+                    const fam = e.fam || 'other';
+                    if ((_mFam[fam] || 0) >= _cap) continue;
+                    _mFam[fam] = (_mFam[fam] || 0) + 1;
+                    _mCapped.push(e);
+                }
+                if (_mCapped.length >= 16) break;
+            }
+            const merged = [..._mCapped, ..._mSeed];
             renderBoard(merged, false);
             _ckptSave('done', merged, true);   // V399-resume: final board survives reload (no auto-resume on 'done')
             try { window.__dslRunCkptV399.clearData(); } catch (_) {}   // V401 — dataset snapshot consumed
@@ -166554,6 +167853,20 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset, ini
         bars_since_low:  { type: 'bars_since', args: { 0: ['period', 'p'] }, norm: { period: 20 } },
         bullish_divergence: { type: 'divergence', divOsc: 0, args: { 1: ['lookback', 'p'] }, fix: { showBear: false }, norm: { lookback: 30 } },
         bearish_divergence: { type: 'divergence', divOsc: 0, args: { 1: ['lookback', 'p'] }, fix: { showBull: false }, norm: { lookback: 30 } },
+        // — V451: new indicator families + smooth curves —
+        cmo:       { type: 'cmo',       args: { 0: ['period', 'p'] }, norm: { period: 14 } },
+        qstick:    { type: 'qstick',    args: { 0: ['period', 'p'] }, norm: { period: 14 } },
+        smi:       { type: 'smi',       args: { 0: ['period', 'p'], 1: ['smooth', 'p'] }, norm: { period: 10, smooth: 3 } },
+        kst:       { type: 'kst' },
+        pvo:       { type: 'pvo',       args: { 0: ['fast', 'p'], 1: ['slow', 'p'], 2: ['signal', 'p'] }, norm: { fast: 12, slow: 26, signal: 9 } },
+        ulcer:     { type: 'ulcer',     args: { 0: ['period', 'p'] }, norm: { period: 14 } },
+        crsi:      { type: 'crsi',      args: { 0: ['period', 'p'], 1: ['streak', 'p'], 2: ['rank', 'p'] }, norm: { period: 3, streak: 2, rank: 100 } },
+        elderray:  { type: 'elderray',  args: { 0: ['period', 'p'] }, norm: { period: 13 } },
+        cog:       { type: 'cog',       args: { 0: ['period', 'p'], 1: ['smooth', 'p'] }, norm: { period: 10, smooth: 3 } },
+        cfo:       { type: 'cfo',       args: { 0: ['period', 'p'] }, norm: { period: 9 } },
+        mcgd:      { type: 'mcgd',      srcArg: 0, args: { 1: ['length', 'p'] }, norm: { length: 14 } },
+        ssf:       { type: 'ssf',       srcArg: 0, args: { 1: ['length', 'p'] }, norm: { length: 10 } },
+        sinwma:    { type: 'sinwma',    srcArg: 0, args: { 1: ['length', 'p'] }, norm: { length: 20 } },
     };
     // tiny AST evaluator for @param defaults (mirrors the engine's
     // evaluateSimpleNode + Identifier chaining; returns null when unresolvable)
@@ -167153,7 +168466,7 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset, ini
             if (lp && !sp) return lp;
             if (sp && !lp) return sp;
             if (!lp && !sp) return null;
-            const d = (x) => (x && x.pct != null) ? Math.abs(x.pct) : (x && x.drift && x.drift.bars != null ? x.drift.bars : 1e9);
+            const d = (x) => (x && x.sigProb != null) ? (100 - x.sigProb) : (x && x.pct != null) ? Math.abs(x.pct) : (x && x.drift && x.drift.bars != null ? x.drift.bars : 1e9);
             return d(lp) <= d(sp) ? lp : sp;
         } catch (_) { return null; }
     }
@@ -167175,6 +168488,7 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset, ini
         const L = [];
         L.push('SIGNAL PROXIMITY — how close the NEXT entry of this strategy is (exact engine math, recomputed on every new candle).');
         L.push('Pair: ' + (p.text || '?') + ' — the entry side this measure belongs to: ' + (p.side || '?').toUpperCase() + (p.fires ? ' (crossing zero FIRES this entry)' : ' (crossing zero fires the OPPOSITE side first — this entry needs a full round trip)') + '.');
+        if (p.sigProb != null) L.push('Probability: ' + Math.round(p.sigProb) + '% of 600 drift-adjusted bootstrap paths reach this cross within the next 5 closed bars (residual pool = the pair\'s last 40 real per-bar changes; deterministic seed).');
         if (p.pct != null) L.push('Required price move: ' + _bgRiskPctTxt(p.pct) + (p.flipPx ? (' · at price ' + p.flipPx) : '') + (p.rank != null ? (' — exceeds ' + p.rank + '% of the last wicks') : '') + '.');
         else if (p.beyond) L.push('The zero line needs a move beyond ±32%.');
         if (p.drift) {
@@ -167186,7 +168500,8 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset, ini
     function _bgRiskTitle(rk) {
         if (!rk) return '';
         const L = [];
-        L.push('FLIP RISK — how much the price must move AGAINST this signal for its entry cross to turn back at the next bar (exact engine math, recomputed on every new candle).');
+        L.push('FLIP RISK — the probability that this signal\'s entry cross DIES within the next 5 closed bars (drift-adjusted bootstrap on the pair\'s own per-bar changes, deterministic), with the exact adverse price move as the secondary evidence (recomputed on every new candle).');
+        if (rk.flipProb != null) L.push('Probability: ' + Math.round(rk.flipProb) + '% of 600 bootstrap paths re-cross against this signal within the next 5 closed bars. ' + (rk.flipProb >= 65 ? 'HIGH — most paths die soon' : (rk.flipProb >= 35 ? 'MID — borderline' : 'LOW — the signal usually survives the next 5 bars')) + '.');
         if (rk.flipped) L.push('The cross has ALREADY flipped back since the entry — the entry condition is dead (the position may still be open by design).');
         else if (rk.pct != null) {
             L.push('Required move: ' + _bgRiskPctTxt(rk.pct) + (rk.flipPx ? (' · flip price ' + rk.flipPx) : '') + '.');
