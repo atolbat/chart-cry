@@ -78085,7 +78085,7 @@ class KrakenAdapter extends WebSocketExchangeAdapter {
 
 // ─── V158: GateAdapter — Gate.io spot (REST polling; WS probe was silent) ────
 //   REST  GET /api/v4/spot/candlesticks?currency_pair=BTC_USDT&interval=4h&limit=N
-//         [[t(sec), quoteVol, o, h, l, c, baseVol, closed], …] — ASC, max 1000.
+//         [[t(sec), quoteVol, CLOSE, high, low, OPEN, baseVol, closed], …] — ASC, max 1000 (V475: Gate's order proven vs Binance bars).
 //   Pagination: from/to window params (Unix SECONDS).
 class GateAdapter extends WebSocketExchangeAdapter {
     constructor(config = {}) {
@@ -78167,8 +78167,13 @@ class GateAdapter extends WebSocketExchangeAdapter {
         if (!Array.isArray(json)) return [];
         const out = [];
         for (const k of json) {
-            // [t(sec), quoteVol, o, h, l, c, baseVol, closed]
-            const c = _mkCandle(Number(k[0]) * 1000, k[2], k[3], k[4], k[5], k[6]);
+            // V475: Gate spot row order is [t, quoteVol, CLOSE, high, low,
+            //   OPEN, baseVol, closed] — proven against Binance
+            //   same-timestamp bars (k[5] tracks Binance open 10/10 rows,
+            //   k[2] tracks Binance close). The old o=k[2]/c=k[5] mapping
+            //   inverted every candle color and all open/close trading
+            //   logic on Gate.
+            const c = _mkCandle(Number(k[0]) * 1000, k[5], k[3], k[4], k[2], k[6]);
             if (c) out.push(c);
         }
         return out;   // already oldest-first
@@ -82971,9 +82976,12 @@ class CoinListService {
                     // Kraken row: [time, o, h, l, c, vwap, volume, count] — volume at [6].
                     return rows.map(k => ({ o: parseFloat(k[1]), h: parseFloat(k[2]), l: parseFloat(k[3]), c: parseFloat(k[4]), v: parseFloat(k[6]) }));
                 } else if (exchange === 'gate') {
-                    // V158: Gate [[t,qv,o,h,l,c,bv,...]] oldest-first.
+                    // V158: Gate [[t,qv,CLOSE,h,l,OPEN,bv,...]] oldest-first.
+                    // V475: Gate's open/close positions proven vs Binance
+                    //   bars — o=k[5], c=k[2] (was swapped: mini-chart colors
+                    //   inverted on Gate).
                     if (!Array.isArray(data)) return null;
-                    return data.map(k => ({ o: parseFloat(k[2]), h: parseFloat(k[3]), l: parseFloat(k[4]), c: parseFloat(k[5]), v: parseFloat(k[6]) }));
+                    return data.map(k => ({ o: parseFloat(k[5]), h: parseFloat(k[3]), l: parseFloat(k[4]), c: parseFloat(k[2]), v: parseFloat(k[6]) }));
                 } else if (exchange === 'bitget') {
                     // V158: Bitget {data:[[ts,o,h,l,c,...],...]} newest-first.
                     const rows = (data && Array.isArray(data.data)) ? data.data : [];
@@ -104848,6 +104856,14 @@ class CoinPicker {
                     // Cached. If the key is stale (chart range changed since it
                     // was fetched — see open()), re-fetch it in the background
                     // but KEEP the old data rendered until fresh data lands.
+                    // V475: a null slot is a RESERVATION, not data (momentum
+                    //   sweep / aborted pass) — treating it as cached left
+                    //   minicharts blank forever. Fetch reserved slots like
+                    //   misses.
+                    if (this._sparklines.get(key) == null) {
+                        pending.push({ coin, key, market, keepOld: false });
+                        continue;
+                    }
                     if (!this._sparkRefetch || !this._sparkRefetch.has(key)) continue;
                     this._sparkRefetch.delete(key);
                     pending.push({ coin, key, market, keepOld: true });
@@ -104975,19 +104991,28 @@ class CoinPicker {
                         //   can retry. This prevents USDT sparklines from being
                         //   cached with a quote-currency key (which would make
                         //   them permanently wrong).
-                        if (quoteSpark && data && data.length > 0 && quoteSpark.length === data.length) {
-                            data = data.map((d, i) => {
-                                const q = quoteSpark[i];
+                        if (quoteSpark && data && data.length > 0) {
+                            // V475: tail-align instead of requiring equal
+                            //   lengths — both series end at "now", so the
+                            //   tails correspond even when the bar counts
+                            //   differ (younger listings). The old
+                            //   equal-length gate blanked those rows on
+                            //   every pass.
+                            const rn = Math.min(data.length, quoteSpark.length);
+                            const offC = data.length - rn, offQ = quoteSpark.length - rn;
+                            data = data.slice(offC).map((d, i) => {
+                                const q = quoteSpark[offQ + i];
                                 const qv = q?.c;
                                 return (qv && isFinite(qv) && qv > 0 && d.c && isFinite(d.c))
                                     ? { c: d.c / qv } : { c: NaN };
                             });
                         } else if (savedQuote && savedQuote !== 'USDT') {
-                            // quoteSpark not available — don't cache, skip row
-                            // so it retries on next scroll/prefetch
-                            // V123-fix: keep stale data rendered if we have it.
-                            if (!keepOld) this._sparklines.delete(key);
-                            continue;
+                            // V475: quote series unavailable this pass — show
+                            //   the plain sparkline instead of blanking the
+                            //   row forever, but mark the key stale so the
+                            //   next pass re-fetches the ratio version.
+                            if (!this._sparkRefetch) this._sparkRefetch = new Set();
+                            this._sparkRefetch.add(key);
                         }
                         if (!data || data.length < 2) {
                             // Fetch failed (timeout / 418 / network). Delete the
@@ -105459,7 +105484,9 @@ class CoinPicker {
                     const market = this._displayMarket(coin);
                     if (!market) continue;
                     const key = coin.base + ':' + coin.quote + ':' + (market.isPerp ? 'perp' : 'spot') + ':' + savedQuote + ':sp';
-                    if (this._sparklines.has(key)) continue;   // cached / reserved
+                    // V475: a null slot is an orphaned reservation (aborted
+                    //   sweep) — re-reserve and retry instead of skipping.
+                    if (this._sparklines.get(key) != null) continue;   // cached data
                     this._sparklines.set(key, null);           // reserve the slot
                     items.push({ coin, key, market });
                 }
@@ -105499,6 +105526,12 @@ class CoinPicker {
                     }
                 };
                 await Promise.all(Array.from({ length: Math.min(CONC, items.length) }, worker));
+                // V475: aborted sweep (picker closed / superseded) — release
+                //   the reservations it never got to, or they block the
+                //   visible-window prefetch forever (null == "cached").
+                for (const it of queue) {
+                    if (this._sparklines.get(it.key) == null) this._sparklines.delete(it.key);
+                }
             } finally {
                 if (gen === this._momSweepGen) {
                     this._momSweepRunning = false;
@@ -161124,6 +161157,59 @@ function labEntryLite(e) {
   };
 }
 
+// V475 — "Use fns" list parser (Invent): raw UI tokens → { only, exclude }.
+//   A token prefixed with '!' EXCLUDES that fn («если перед названием
+//   поставить ! — то наоборот исключается»): built strategies must never
+//   call it. Plain tokens are the classic force-include list. Both lists
+//   share the V431 tolerant normalization (human names + synonyms).
+function labParseFnList(rawList) {
+  const ALIAS = {
+    'rolling_median': 'median', 'rollingmedian': 'median', 'med': 'median',
+    'rolling_mean': 'avg', 'rolling_avg': 'avg', 'rolling_average': 'avg',
+    'moving_average': 'sma', 'simple_moving_average': 'sma',
+    'rolling_std': 'stdev', 'rolling_stddev': 'stdev', 'rolling_deviation': 'stdev',
+    'std': 'stdev', 'stddev': 'stdev', 'standard_deviation': 'stdev',
+    'rolling_max': 'max', 'rolling_min': 'min',
+    'bollinger': 'bb', 'bollinger_bands': 'bb', 'bbands': 'bb',
+    'keltner': 'kc', 'keltner_channels': 'kc', 'keltner_channel': 'kc',
+    'true_range': 'tr', 'average_true_range': 'atr',
+    'stochastic': 'stoch', 'stochrsi': 'stoch_rsi', 'stochastic_rsi': 'stoch_rsi',
+    'emv': 'eom', 'ease_of_movement': 'eom',
+    'accumulation_distribution': 'ad', 'accum_dist': 'ad', 'adl': 'ad', 'accumulation': 'ad',
+    'on_balance_volume': 'obv', 'relative_volume': 'rvol',
+    'choppiness': 'chop', 'choppiness_index': 'chop',
+    'kaufman_efficiency': 'er', 'efficiency_ratio': 'er',
+    'anchored_vwap': 'avwap', 'vwap_anchored': 'avwap',
+    'super_trend': 'supertrend',
+    'awesome_oscillator': 'ao',
+    'volume_weighted_ma': 'vwma', 'volume_weighted_moving_average': 'vwma',
+    'linear_regression': 'linreg', 'lin_reg': 'linreg', 'least_squares': 'linreg',
+    'exponential_moving_average': 'ema',
+    'weighted_moving_average': 'wma',
+    'hull_moving_average': 'hma',
+    'money_flow': 'mfi', 'money_flow_index': 'mfi',
+    'rate_of_change': 'roc',
+    'divergence': 'bullish_divergence',
+    'cloud': 'in_cloud',
+  };
+  const norm = (s) => String(s || '').trim().toLowerCase()
+    .replace(/[\s\-.]+/g, '_')
+    .replace(/_+/g, '_')
+    .replace(/^_+|_+$/g, '');
+  const only = [], exclude = [];
+  const raw = Array.isArray(rawList) ? rawList : [];
+  for (const n of raw) {
+    let t = String(n || '').trim();
+    let bucket = only;
+    if (t.charAt(0) === '!') { bucket = exclude; t = t.slice(1); }
+    let s = norm(t);
+    if (!s) continue;
+    if (ALIAS[s]) s = ALIAS[s];
+    if (/^[a-z_][a-z0-9_]*$/.test(s) && !bucket.includes(s) && bucket.length < 16) bucket.push(s);
+  }
+  return { only, exclude };
+}
+
 class StrategyLab {
   constructor(data, options = {}) {
     // MULTI-COIN MODE — `options.datasets` carries one candle series per
@@ -161246,51 +161332,11 @@ class StrategyLab {
       // underscores and common synonyms map onto the registry names
       // instead of dying as «unknown». The engine's median() IS the
       // rolling median; avg/stdev/max/min are the rolling window stats.
-      onlyFns:      (() => {
-        const ALIAS = {
-          'rolling_median': 'median', 'rollingmedian': 'median', 'med': 'median',
-          'rolling_mean': 'avg', 'rolling_avg': 'avg', 'rolling_average': 'avg',
-          'moving_average': 'sma', 'simple_moving_average': 'sma',
-          'rolling_std': 'stdev', 'rolling_stddev': 'stdev', 'rolling_deviation': 'stdev',
-          'std': 'stdev', 'stddev': 'stdev', 'standard_deviation': 'stdev',
-          'rolling_max': 'max', 'rolling_min': 'min',
-          'bollinger': 'bb', 'bollinger_bands': 'bb', 'bbands': 'bb',
-          'keltner': 'kc', 'keltner_channels': 'kc', 'keltner_channel': 'kc',
-          'true_range': 'tr', 'average_true_range': 'atr',
-          'stochastic': 'stoch', 'stochrsi': 'stoch_rsi', 'stochastic_rsi': 'stoch_rsi',
-          'emv': 'eom', 'ease_of_movement': 'eom',
-          'accumulation_distribution': 'ad', 'accum_dist': 'ad', 'adl': 'ad', 'accumulation': 'ad',
-          'on_balance_volume': 'obv', 'relative_volume': 'rvol',
-          'choppiness': 'chop', 'choppiness_index': 'chop',
-          'kaufman_efficiency': 'er', 'efficiency_ratio': 'er',
-          'anchored_vwap': 'avwap', 'vwap_anchored': 'avwap',
-          'super_trend': 'supertrend',
-          'awesome_oscillator': 'ao',
-          'volume_weighted_ma': 'vwma', 'volume_weighted_moving_average': 'vwma',
-          'linear_regression': 'linreg', 'lin_reg': 'linreg', 'least_squares': 'linreg',
-          'exponential_moving_average': 'ema',
-          'weighted_moving_average': 'wma',
-          'hull_moving_average': 'hma',
-          'money_flow': 'mfi', 'money_flow_index': 'mfi',
-          'rate_of_change': 'roc',
-          'divergence': 'bullish_divergence',
-          'cloud': 'in_cloud',
-        };
-        const norm = (s) => String(s || '').trim().toLowerCase()
-          .replace(/[\s\-.]+/g, '_')
-          .replace(/_+/g, '_')
-          .replace(/^_+|_+$/g, '');
-        const raw = Array.isArray(options.onlyFns) ? options.onlyFns : [];
-        const out = [];
-        for (const n of raw) {
-          let s = norm(n);
-          if (!s) continue;
-          if (ALIAS[s]) s = ALIAS[s];
-          if (/^[a-z_][a-z0-9_]*$/.test(s) && !out.includes(s)) out.push(s);
-          if (out.length >= 16) break;
-        }
-        return out;
-      })(),
+      onlyFns:      labParseFnList(options.onlyFns).only,
+      // V475 — EXCLUSIONS: '!fn' tokens from the same "Use fns" field.
+      //   A built strategy must NEVER call these (catalog disables their
+      //   templates/adapters; the screen/eval hard gates kill hybrids).
+      excludeFns:   labParseFnList(options.onlyFns).exclude,
       // LEVERAGE MODE — 'fixed' (classic): genomes pick 1×/2×/3×.
       // 'vol': genomes emit `leverage(vol(target))` — the leverage is
       // computed per ENTRY from the symbol's own trailing volatility, so
@@ -161429,6 +161475,9 @@ class StrategyLab {
     // did NOT guarantee the contract — generic adapters and hybrid ops
     // kept building strategies without any forced fn («все сует другие»).
     this._wantFns = new Set(this.options.onlyFns || []);
+    // V475 — '!fn' exclusions from the same field (see _applyForceFns +
+    //   the screen/eval hard gates).
+    this._excludeFns = new Set(this.options.excludeFns || []);
     this.forceKills = 0;
 
     // DEDUP registry: normalized codes already tested by this run or
@@ -161999,25 +162048,49 @@ class StrategyLab {
     }
 
     const names = this.options.onlyFns || [];
+    const exclude = new Set(this.options.excludeFns || []);
     this._forceInfo = null;
-    if (!names.length) return;
+    if (!names.length && !exclude.size) return;
 
     // Coverage preview on the restored state — which names have SOME
     // template (hand-written or generic), which do not.
     const preview = labForcePreview(names);
-    const want = new Set(preview.valid);
+    // V475: exclusion wins over inclusion for the same name.
+    const want = new Set(preview.valid.filter((n) => !exclude.has(n)));
+
+    // V475 — EXCLUSIONS ('!fn' in "Use fns"): NO built strategy may call
+    //   an excluded fn. Disable every template/adapter that can emit one
+    //   — signal cores AND filters (a bb filter under a tema signal still
+    //   CALLS bb). Combos/crossover hybrids that slip through die at the
+    //   screen/eval hard gates.
+    if (exclude.size) {
+      for (const item of [...LAB_SIGNALS, ...LAB_FILTERS]) {
+        if (item.disabled) continue;
+        if (item.generic) {
+          if (item.fn && exclude.has(item.fn)) item.disabled = true;
+          continue;
+        }
+        const xfns = labFnTokensOf(item);
+        let xhit = false;
+        for (const n of exclude) { if (xfns.has(n)) { xhit = true; break; } }
+        if (xhit) item.disabled = true;
+      }
+    }
 
     // 1) Hand-written SIGNAL templates: keep only those that can emit a
     //    forced name — this is the actual "forced presence" guarantee
     //    (the entry core always emits its fns). U48: FILTERS stay free —
     //    the contract is ">=1 of the listed, NOT exclusive", so any
-    //    filter may join on top.
-    for (const item of LAB_SIGNALS) {
-      if (item.generic || item.disabled) continue;
-      const fns = labFnTokensOf(item);
-      let hit = false;
-      for (const n of want) { if (fns.has(n)) { hit = true; break; } }
-      if (!hit) item.disabled = true;
+    //    filter may join on top. (V475: skipped when only exclusions are
+    //    listed — want is empty and nothing may be force-disabled.)
+    if (want.size) {
+      for (const item of LAB_SIGNALS) {
+        if (item.generic || item.disabled) continue;
+        const fns = labFnTokensOf(item);
+        let hit = false;
+        for (const n of want) { if (fns.has(n)) { hit = true; break; } }
+        if (!hit) item.disabled = true;
+      }
     }
 
     // V441 — 1.5) GENERIC SIGNAL ADAPTERS OBEY THE FORCE TOO. Generics are
@@ -162066,14 +162139,16 @@ class StrategyLab {
       for (const item of [...LAB_SIGNALS, ...LAB_FILTERS]) {
         item.disabled = resetDisabled(item);
       }
-      this._forceInfo = { ...preview, rejected: true };
+      this._forceInfo = { ...preview, exclude: [...exclude], rejected: true };
       this.noteEvent('force',
-        `use-fns rejected — [${preview.valid.join(', ')}] fits no signal template; full catalog restored`);
+        `use-fns rejected — [${preview.valid.join(', ')}]${exclude.size ? ' excluding [' + [...exclude].join(', ') + ']' : ''} fits no signal template; full catalog restored`);
       return;
     }
 
-    this._forceInfo = { ...preview, active: [...coveredNow], rejected: false, genericSignalsOff };
-    const bits = [`every built strategy calls >=1 of [${[...coveredNow].join(', ') || '—'}] — extras allowed`];
+    this._forceInfo = { ...preview, exclude: [...exclude], active: [...coveredNow], rejected: false, genericSignalsOff };
+    const bits = [];
+    if (want.size) bits.push(`every built strategy calls >=1 of [${[...coveredNow].join(', ') || '—'}] — extras allowed`);
+    if (exclude.size) bits.push(`never calls [!${[...exclude].join(', !')}]`);
     if (genericSignalsOff) bits.push(`${genericSignalsOff} generic signal adapters disabled (not forced)`);
     if (preview.noTemplate.length) bits.push(`no template: ${preview.noTemplate.join(', ')}`);
     if (preview.unknown.length)    bits.push(`unknown: ${preview.unknown.join(', ')}`);
@@ -162805,6 +162880,18 @@ class StrategyLab {
         return { fitness: -Infinity, code, dead: true, forceKilled: true };
       }
     }
+    // V475 — '!fn' exclusion gate: a candidate that CALLS an excluded fn
+    //   dies here even when catalog disabling kept some hybrid alive.
+    //   Same kill bucket as the include gate above.
+    if (!forceExempt && this._excludeFns && this._excludeFns.size) {
+      const xtoks = labCallTokens(code);
+      let xbad = false;
+      for (const n of this._excludeFns) { if (xtoks.has(n)) { xbad = true; break; } }
+      if (xbad) {
+        this.forceKills++;
+        return { fitness: -Infinity, code, dead: true, forceKilled: true, excludedHit: true };
+      }
+    }
     const nkey = normalizeLabCode(code);
     this._markSeen(labCodeHash(code));
     // V457 — ⑤а the genome is already in hand: no regex+JSON.parse
@@ -162932,6 +163019,18 @@ class StrategyLab {
       if (!hit) {
         this.forceKills++;
         return { fitness: -Infinity, train: -Infinity, code, dead: true, forceKilled: true };
+      }
+    }
+    // V475 — '!fn' exclusion gate (screen stage): same contract as the
+    //   evalGenome gate — calling an excluded fn kills the candidate
+    //   before any backtest is paid.
+    if (this._excludeFns && this._excludeFns.size) {
+      const xtoks = labCallTokens(code);
+      let xbad = false;
+      for (const n of this._excludeFns) { if (xtoks.has(n)) { xbad = true; break; } }
+      if (xbad) {
+        this.forceKills++;
+        return { fitness: -Infinity, train: -Infinity, code, dead: true, forceKilled: true, excludedHit: true };
       }
     }
     const nkey = normalizeLabCode(code);
@@ -163639,9 +163738,12 @@ class StrategyLab {
     // exempt (it is the baseline the user brought, not a find), but every
     // mutant the search builds obeys the forced list — >=1 of the names
     // per strategy, extras allowed — say so once.
-    if (this.options.onlyFns?.length) {
+    if (this.options.onlyFns?.length || this.options.excludeFns?.length) {
+      const _ufBits = [];
+      if (this.options.onlyFns?.length) _ufBits.push(`every built strategy must call >=1 of [${this.options.onlyFns.join(', ')}] (extras allowed)`);
+      if (this.options.excludeFns?.length) _ufBits.push(`never call [!${this.options.excludeFns.join(', !')}]`);
       this.noteEvent('seed',
-        `use-fns active — the seed row itself is exempt, every built strategy must call >=1 of [${this.options.onlyFns.join(', ')}] (extras allowed)`);
+        `use-fns active — the seed row itself is exempt, ${_ufBits.join('; ')}`);
     }
     // ---- 1. evaluate the seed as-is, pin it as the baseline row ----
     try {
@@ -171727,7 +171829,7 @@ window.__dslTabsV376 = (function () {
                 field('PnL shape', sel('dsl-lab-smooth', [['0', 'Off'], ['1', 'Mild'], ['2', 'Normal'], ['3', 'Strong']], String(cfg.smooth === undefined ? 2 : cfg.smooth)), 'V436 — prefer strategies whose equity rides close to a straight/exponential line with no deep troughs: log-equity R² + slope steadiness (K-ratio) + thirds consistency + an extra deep-DD charge. Strong = search aggressively for smooth compounding curves; Off = classic PnL ranking') +
                 field('Size %', num('dsl-lab-size', cfg.sizeLock || 0, 0, 100, 5), 'V442 — FIX the position size of every invented strategy: 0 (default) = the search freely tries sizes 10–100% as before; 1–100 = EVERY strategy opens with exactly THIS size % — the search never mutates it (size ops disabled, seeds/imports clamped; board cards and the exported code show buy(N%)/short(N%))') +
                 field('Seed', '<input type="text" id="dsl-lab-seed" style="width:86px" value="' + escH(cfg.seed) + '" placeholder="random" /><button class="ind-dsl-btn tiny" id="dsl-lab-dice" type="button" title="Clear the fixed seed — every Start then explores fresh random territory (a fixed seed + the same data reproduces the SAME search, whose finds are already cached and never re-publish)">🎲</button>', 'reproducible runs: any number or word. Empty (🎲) = a fresh random search every Start. A fixed seed + the same data + the same settings re-tests the SAME strategies — already-cached results never re-publish board rows') +
-                field('Use fns', '<input type="text" id="dsl-lab-fns" value="' + escH(cfg.onlyFns) + '" placeholder="e.g. rsi, bb" />', 'restrict the indicator pool (comma separated)') +
+                field('Use fns', '<input type="text" id="dsl-lab-fns" value="' + escH(cfg.onlyFns) + '" placeholder="e.g. rsi, !bb" />', 'comma separated; prefix ! to EXCLUDE a function (e.g. !rsi — built strategies will never call it); plain names force-include (>=1 per strategy)') +
                 '<label class="ind-dsl-chip' + (cfg.exploreSeed ? ' on' : '') + '" title="Explore around the CURRENT editor draft instead of random starts"><input type="checkbox" id="dsl-lab-explore"' + (cfg.exploreSeed ? ' checked' : '') + ' /><span>Seed: editor</span></label>' +
                 '<label class="ind-dsl-chip' + (cfg.flip ? ' on' : '') + '" title="Every strategy flips its position on the exit signal (stop-and-reverse) instead of going flat"><input type="checkbox" id="dsl-lab-flip"' + (cfg.flip ? ' checked' : '') + ' /><span>Flip</span></label>' +
                 // V438 — opt-in continuation of the previous search. Default
@@ -181435,5 +181537,5 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset, ini
 })();
 </script>
 <script type="module" src="https://static.cloudflareinsights.com/beacon.min.js/vce701823e78c4301a35b7e07294d87301792088814092" integrity="sha512-UKNk8GbxkABxKcXYuLkO16EleLGUkcvJWtpSNmExE0Too3ZaFAxTscNWEc1OdAv5/BikHawapSCaiD2XCmp+Bw==" data-cf-beacon='{"version":"2024.11.0","token":"1954b47c125f43f8b4338b3c4f804e4f","spa":2}' crossorigin="anonymous"></script>
-<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a6f1693aab350a39',t:'MTc5ODEzNDIzNQ=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a6f1693aab350a39',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
+</body>
 </html>
