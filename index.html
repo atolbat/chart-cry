@@ -1,4 +1,5 @@
 <!DOCTYPE html>
+<!-- V461 — РЕНКО: ЧЕСТНЫЕ ЦЕНЫ ИСПОЛНЕНИЯ + ДИНАМИЧЕСКИЙ РАЗМЕР + ОБВОДКА БАТЧЕЙ + РЕЖИМ «КИРПИЧИ → СВЕЧИ». Запрос юзера: «делай все улучшения… И еще сделай особую настройку для ренко: ренко брики, что были сгенерированы одной свечой… отмечай их описанным полым прямоугольником с тонкими полупрозрачными границами, но того же цвета что и брики. И еще один режим, который превращает брики ренко в свечи: для каждого ренко брика рисуй фитили с полным рэнджом цены что прошла за время брика (втч когда цена закрылась дальше чем конец брика, тогда мы эту цену видим как фитиль тоже)». ① БИЛДЕР (buildRenkoSeries, парити скалярного пути бит-в-бит — решения/значения не тронуты, только новые поля): каждый кирпич несёт РЕАЛЬНЫЙ OHLC бара-завершителя _srcO/_srcH/_srcL/_srcClose и РЕАЛЬНЫЙ РЭНДЖ СВОЕЙ ЖИЗНИ _wl/_wh — объединение [L,H] всех исходных баров СТРОГО ПОСЛЕ бара, отчеканившего предыдущий кирпич, через свой бар-завершитель включительно (тихие бары между кирпичами не пропадают — они накапливаются в pend-аккумуляторе и достаются первому кирпичу следующего минта; бар-сид сам в чей-либо lifetime не входит); у кирпичей одного батча первый получает pend∪бар, остальные — только свой бар (их lifetime целиком внутри бара-завершителя); _wl/_wh всегда ⊇ тела (union с краями тела на билде — рендер рисует цельный фитиль). ② РЕЖИМ РАЗМЕРА 'atr-dyn' (третий режим рядом с atr/fixed): размер кирпича = Wilder ATR ПРЕДЫДУЩЕГО ЗАКРЫТОГО бара (sizes[bi]=A[bi−1], sizes[0]=A[0]) — каузально, порог известен до открытия бара и НЕ плавает интрабар (прямой ATR текущего бара в лайве двигал бы порог каждым тиком → мигание подтверждения). Новая renkoAtrSeries(candles, p) — вся цепочка Уайлдера в одном проходе, NaN-warmup забивается первым конечным значением; слой (mode 'atr-dyn') замораживает МАССИВ sizes на загрузку (frozenSizes), prepend его пересобирает (лестница и так re-grid), продолжение/разворот обобщены: порог = ref ± sizes[bi], разворот = openRef ∓ sizes[bi]. ③ ЧЕСТНЫЕ ЦЕНЫ ИСПОЛНЕНИЯ (раннер): пять мест fill (buy/short/sell/cover/retarget-add + end_of_test) берут basePrice из _renkoRealBase: кирпич с конечным _srcClose заполняется по РЕАЛЬНОЙ цене бара-завершителя (уровень сетки ≠ рынок: недобитый остаток < 1 размера, а сигнал на первом кирпиче импульсного батча — в нескольких размерах от исполнимой цены); session @execution open_close на ренко тоже уходит на _srcClose (у кирпича нет фазы открытия — он появляется целиком). Стопы/TP/TSL/ликвидация: триггеры по _wl/_wh (реальный рэндж lifetime), гэп-fill по _srcO, tslPeak от реальных экстремумов; кирпичи СВОЕГО бара входа (candle._srcT === pos.entrySrcT) пропускаются целиком — весь их рэндж предшествует fill на close того же бара. Данные: exportAllCandles приклеивает _src*/_srcT из layer.bk (выравнивание логических индексов проверено длиной), прокинуты в редакторный ран, Lab/Invent getData и StratPnL; вотчер остаётся на ИСХОДНЫХ свечах (граница v1 не тронута). ④ РЕНДЕР: buildRenderSlice (SeriesBackedDataStore) при живом ренко клеит на candlestick-срез _renkoBK/_bkBase (layer.bk, выравнивание длиной store.size) и, если включён режим «кирпичи → свечи», подменяет В СРЕЗЕ highData/lowData на union(тело, _wl/_wh) — store/индикаторы/экспорт остаются телами (паттерн Heikin-Ashi), autofit читает срез → фитили попадают в масштаб бесплатно. CandlestickRenderer рисует ОБВОДКУ БАТЧЕЙ: подряд идущие кирпичи с одинаковым реальным time (одна свеча-мать), группа ≥2 → полый strokeRect вокруг всей группы (от края тела первого до края последнего, от min low до max high видимого рэнджа), тонкая полупрозрачная граница (alpha .45, 1px) в цвете направления первого кирпича группы; одиночные кирпичи не обводятся. Настройки Main Candles → Renko: дропдаун размера (ATR last bar / ATR dynamic / Fixed), чекбоксы «Outline same-candle batches» и «Brick → candle: real price wicks»; sanitize принимает mode 'atr-dyn' и оба флага; meta-bit показывает ATRdyn. РЕГРЕСС: юниты в scripts/test_v461.js — скалярный парити против исходного алгоритма на seeded random walk (OHLCV/x/time бит-в-бит), _srcClose/_srcH/_srcL == OHLC бара-завершителя (симуляция минта), _wl/_wh против поэлементного пересчёта lifetime-окон, renkoAtrSeries против независимого Wilder-эталона (≤1e-12), atr-dyn на синтетике (высоты кирпичей = sizes бара-минта; разворот generalized 2×), ≥2 кирпича за бар, guard 4096; node --check всех script-блоков. НЕ ТРОНУТО: скалярные режимы atr/fixed (размеры/пути бит-в-бит), packed-ось, brickTicks/realTimeAt, HA-гвард, кэш-скип, watcher на исходных свечах, вся остальная поверхность v452-v459. -->
 <!-- V459 — 5 ИНДИКАТОРОВ 2020+ (запрос: «Найди еще 5 похожих линий или осцилляторов с 2020+ годов и имплементируй. Если очень тяжелые — в экспериментальные, иначе в остальные категории»). ЛЁГКИЕ → momentum-панели: reflex — Элерс TASC фев 2020 «Reflex: A New Zero-Lag Indicator»: SuperSmoother(close) декомпозируется на цикловую компоненту Reflex (среднее отклонение линейной проекции наклона назад от фактического сглаженного пути) и трендовую Trendflex (средний сдвиг назад), обе делятся на свой RMS (EMA квадрата суммы, α=.04) — оптимизировано до O(1)/бар: сумма отклонений L·f + slope·L(L+1)/2 − Σfilt через ОДНУ скользящую сумму Filt (наив — O(L)/бар, парити с эталоном ≤2e-14); fmd — Элерс TASC май 2021 «A Technical Description Of Market Data»: FM-демодулятор (жёсткий ограничитель ±1 на 10·(close−open) — снятие AM-шума → SuperSmoother, −1..+1) + AM-детектор (огибающая Highest(|close−open|,4) → SMA(8), прокси волатильности); macdv — Алекс Спироглу, NAAIM 2022 «MACD-V: Volatility Normalised Momentum»: (EMA_fast − EMA_slow)/ATR(Wilder, slow)·100 + EMA-сигнальная + гистограмма — моментум, сопоставимый КРОСС-АССЕТ (семь стадий lifecycle: |x|>150 риск, ±50..150 разгон); tsx — Trend Scanning Маркоса Лопеса-де-Прадо (SSRN 2020) в ЧЕСТНОЙ каузальной инверсии: у статьи регрессия смотрит ВПЕРЁД (лейблы для ML), здесь на каждом баре выбирается длина окна l∈[minL..maxL], максимизирующая |t|-статистику OLS-наклона НАЗАД; t-статистика КАЖДОГО кандидата O(1) через префикс-суммы Σy/Σy²/Σ(i·y) и закрытые формы Σi, Σi² (Var(b)=s²·m/D) — O(maxL)/бар, уровни ±2 = 95% значимость. ТЯЖЁЛЫЙ → experimental ⚗: rtrend — RobustTrend (Вэнь, Гао, Хуо, Линь — ICLR 2020): тренд как решение робастной задачи «Huber-данные + L1-слияние»; объектив статьи решается IRLS: перевзвешивание (u=min(1, 1.345σ/|r|), v=1/(|Δt|+0.1σ)) → трёхдиагональная система → метод Томаса, 6 итераций, σ=MAD-остатков от OLS-старта; полные пересборки ТРОТТЛИРУЮТСЯ раз в step=W/25 баров (как AlbaMA), между ретрейнами — честно каузальная линейная экстраполяция от конца фитта. ПОВЕРХНОСТЬ как у U28: 5 геттеров (паки {reflex,trend}/{fmd,am}/{line,signal,hist}), resolveSeriesValue (simple + member-путь с pack-кэшем: .trend/.am/.signal/.hist), evaluateCallDispatch, скалярное зеркало, KNOWN_FUNCTION_NAMES, 5 кирпичей DSL_SPECS (4 momentum-панели с уровнями + experimental-оверлей), _PICKER_SHORT, DSL-записи, 6 gen_* шаблонов Invent (gen_rtrend_side — experimental:true, гейтится чипом «Experimental ind» v457). РЕГРЕСС: независимые эталонные реализации (наивные формулы статей) — 22 инварианта: парити ≤2e-13 на реальном срезе ETH, no-lookahead (префикс-срез == полный расчёт бит-в-бит), NaN-warmup, NaN-aware детерминизм, tsx против наивной OLS-переборки окна, rtrend всплеск-устойчивость (Huber: spike ×8 сдвигает тренд на <10% — SMA на 40%), reflex/trendflex на плоском ряду → 0. node --check 15/15; юниты ренко, bench, рендер 5 кирпичей на графике без pageerror. НЕ ТРОНУТО: AlbaMA/раздел Experimental/чекбокс «Experimental ind» v457, NS/XS-кэши и лимиты, 20 семей v452, 5 оценок v453, 10 линий v454, инвент-мемоизации v457-v458. -->
 <!-- V457 — ИНВЕНТ: МЕМОИЗАЦИИ ОСНОВНОГО ПУТИ БЕЗ ИЗМЕНЕНИЯ ТРАЕКТОРИИ (бит-в-бит) + ГПУ-ЗОНД + КАРТА ЛИШНЕЙ РАБОТЫ. Запрос юзера: «Проверь и прозондируй отдельно, можно ли использовать ГПУ для инвента… Постоянно вижу restarted, hinted restart и тд» + «улучши основной путь, когда не use fns, flip on, Lev vol target, pnl shape strong, sides both, exits signal only, max complexity 5, chains 7-8… ГПУ может куда больше улучшить результаты, если батчить и сразу много туда. Все еще много лишнего везде». ① ГПУ-ЗОНД (отдельная автономная страница gpu-probe.html, НЕ в этом файле): 5 ядер (EMA/SMA/RSI/ATR-батчи формулами движка + мини-бэктест формы горячего цикла раннера), CPU float64 против WebGL2 float32 и WebGPU, контроль расхождения + цена читбека + авто-вердикт. Замер ЮЗЕРА на его железе: серии ×1.0–2.1, мини-бэктест WebGPU ×2.8 НО расхождение числа сделок 106/256 — ГПУ-путь корректен для СЕРИЙ (расхождение 2.5e-7…4.4e-6), но бит-в-бит невозможен (float32) и ветвистый цикл раннера на ГПУ плывёт; финальные оценки остаются на CPU. Вывод: ГПУ — пре-фильтр на серии/грубый скрин с большим запасом топ-M, основной резерв скорости НЕ там. ② В ФАЙЛЕ — только траектория-нейтральные правки (парити борда бит-в-бит доказано стендом): ②а evalGenome/upgradeScreen/_finishFullEval/_mapPush больше не восстанавливают геном из кода regex+JSON.parse (_genomeFromCode), когда геном уже в руках (новый параметр genome по цепочке вызовов) — минус 2 JSON.parse + регэкс на каждый свежий полный eval; ②б _recordObs — ключ поверхности суррогата по ИДЕНТИЧНОСТИ объекта chain.genome (объект заменяется только в adopt/recall/restart; операторы мутируют клоны) вместо сборки+нормализации кода родителя ДВАЖДЫ за шаг; ②в pushLeaderboard — нормализованный код строки кэшируется (e._nkey) вместо регэкс-нормализации всех 12 строк борда на каждый пуш; ②г честность hint-рестарта: hint.fam может указывать на семью, недоступную каталогу (use-fns и т.п.) — freshGenome тихо откатывался к общему пулу, журнал приписывал прицел; вызов и поток RNG сохранены дословно, в лог добавляется «(family unavailable → pool fallback)» + счётчик _hintFamMiss; ②д мемо normalizeLabCode/codeComplexity (чистые функции: один и тот же код нормализуется 3–4 раза за кандидата и меряется дважды за полный eval) — ограниченные кэши строка→строка/строка→число, выходы бит-в-бит, сняты повторные регэкс-проходы; ②е агрегатная колонка sum/avg/stdev/min/max над чистыми выражениями строится один раз дословным проходом (те же вызовы и порядок накопления) вместо пересборки окна на каждый бар — O(n·w)→O(1) после первого бара, + getRollingExtremum читает raw-массив вместо повторных getRawField в деке; оба выхода бит-в-бит. ②ж горячие диспетчеры интерпретатора (evaluateNode/resolveIdentifier/_buildSeriesVec/evaluateCallDispatch) переведены со строковых switch — линейный перебор до ~217 меток на каждый вызов — на Map→integer jump tables; только разрешение метки O(1), порядок и тела кейсов не тронуты — бит-в-бит. ②з событийная симуляция: пока позиция flat, бары, где ни одно правило не может сработать (оценка планов правил «голым» _evalPlan вперёд по барам, без обвязки цикла), реплеятся bulk-ом с прыжком к следующему «стреляющему» бару (стреляющие бары всегда идут обычным телом), + чистые && -части переставляются по селективности ради раннего короткого замыкания — те же значения на тех же барах. ПАРИТИ (стенд: настоящий StrategyLab из этого файла, профиль юзера, 6000 баров, бюджет 600, chains 8, сиды 12345/42/777): evals/screens/dups/rejects/борд — бит-в-бит равны v456 на всех сидах; ±1 бэктест — wall-clock полный-статс проход, он недетерминирован и в v456. Выигрыш ②а-②в растёт с длиной истории и числом монет (цена JSON.parse/регэксов линейна от кода), на 2-CPU стенде ~1%, на реальных 20к×3+ ожидается заметнее. ③ КАРТА ЛИШНЕЙ РАБОТЫ (стенд, профиль юзера, бюджет 600): 49% бэктестов — полные evalы рестартовых сидов (299 рестартов × train+test, сид почти всегда умирает до первой адаптации); ~300–350 скрин-бэктестов — сверх-кап мутанты (maxComplexity-гейт стоял только на полном пути: скрин платил 1 бэктест за право узнать, что кандидат мёртв); ~1500 дуп-перекаток. ④ ПРОВЕРЕНО И ОТКЛОНЕНО (стенд, честно): ④а complexity-КЛЭМП при генерации (снять combo/фильтры/vote до влезания в кэп) — превращает мёртвых сверх-кап мутантов в легальных ТЯЖЁЛЫХ: кэп перестаёт щадить дорогие сигнальные ядра, на одном multi-coin сиде wall ×8 (121мс/бэктест против 16); ④б complexity пред-гейт на скрине (0 бэктестов на смертника) — рвёт экономику скрина и enum-карты: dups-шторм ×2–7, wall хуже на большинстве сидов; ④в скрин-фёрст сиды рестартов (только multi-coin: 2K→1 бэктест на сид) — экономия бэктестов реальна, но −∞-родитель меняет кредиты бандита (adopt-легкость) и траектория уходит в шторм рестартов; зафиксирован и «нагрузочный» баг v456: откат при −∞-родителе давал кредит +Infinity (Math.max(−1, x−(−∞))) — в v456 НЕ тронут (траектория-нейтральность), чинить только вместе с переподготовкой кредитов. Общий вывод: рестарты/хинты — штатная механика (patience 3 в breadth, 8 в depth), их шторм при сужающих настройках = сжатое пространство; следующие кандидаты на ускорение — R7 (вес fails по стоимости исхода) и скрин-фёрст с переподготовкой кредитов, НО каждый требует A/B на реальных данных юзера (стенд scripts/bench/run_lab.js готов: подставить свои свечи, прогнать до/после на нескольких сидах). НЕ ТРОНУТО: вся арифметика серий/скоринга, NS/XS кэши, patience/breadth/depth, бандит-меню и кредиты, мигранты/law/enum, DSR/Welford, holdout, UI. --><!-- -->
 <!-- V456 — ИНВЕНТ ЕЩЁ БЫСТРЕЕ (бит-в-бит) + ГОНКА «ЛИНИИ ТИПА ЕМА НЕ ВИДНЫ» + ОДИН ЦВЕТ НА РАЗНУЮ ЛИНИЮ. Запрос юзера: «Надо еще в 2 раза. И да, косяк когда запускаю стратегию вместе с временным индикаторным Лэй аутом. Линии типа ема на графике могут быть не видны, хотя в списке индикаторов они есть. Не всегда так. Ещё могут быть две разные линии, но назначатся одного цвета, это надо пофиксить тоже». ① СКОРОСТЬ ИНВЕНТА — 16 точных правок движка, вся математика бит-в-бит (парити 39/39 против независимых эталонов + борд поиска ЭКЗАКТНО совпал с v455 на фиксированном бюджете): ①а ДЕВЯТЬ базовых геттеров (ema/sma/atr/rsi/wma/vwma/hma/dema/tema) имели _xsPut ПОСЛЕ return — мёртвый код с самого появления XS-кэша: кросс-кандидатный слой никогда не хранил самые частые серии, каждый сброс instance-кэшей (каждый 40-й rebind × число рунеров пула) пересобирал их с нуля. Store перенесён перед return — XS теперь реально держит эти семьи.<!-- V456 — ИНВЕНТ ЕЩЁ БЫСТРЕЕ (бит-в-бит) + ГОНКА «ЛИНИИ ТИПА ЕМА НЕ ВИДНЫ» + ОДИН ЦВЕТ НА РАЗНУЮ ЛИНИЮ. Запрос юзера: «Надо еще в 2 раза. И да, косяк когда запускаю стратегию вместе с временным индикаторным Лэй аутом. Линии типа ема на графике могут быть не видны, хотя в списке индикаторов они есть. Не всегда так. Ещё могут быть две разные линии, но назначатся одного цвета, это надо пофиксить тоже». ① СКОРОСТЬ ИНВЕНТА — 16 точных правок движка, вся математика бит-в-бит (парити 39/39 против независимых эталонов + борд поиска ЭКЗАКТНО совпал с v455 на фиксированном бюджете): ①а ДЕВЯТЬ базовых геттеров (ema/sma/atr/rsi/wma/vwma/hma/dema/tema) имели _xsPut ПОСЛЕ return — мёртвый код с самого появления XS-кэша: кросс-кандидатный слой никогда не хранил самые частые серии, каждый сброс instance-кэшей (каждый 40-й rebind × число рунеров пула) пересобирал их с нуля. Store перенесён перед return — XS теперь реально держит эти семьи. ①б MK (Mann-Kendall, 6.4% профиля) — O(p²) на бар → скользящий инкремент S: S — ЦЕЛОЧИСЛЕННАЯ сумма знаков по парам, сдвиг окна снимает ровно пары (oldest, j) и добавляет (newest, a) — целочисленное сложение беспорядкобезопасно, инкремент бит-в-бит равен полному пересчёту (доказано парити на clean/ties-данных, p=5..100); tie-группы ведутся инкрементально в том же Map; окна с NaN помечаются dirty и пересчитываются с нуля как раньше. ①в LVS — медиана |resid| за полный sort O(w·log w) → точный k-й порядок (Hoare quickselect, median-of-3): выбранное значение РАВНО значению из сортировки (та же мультимножество, выбор точен). ①г is_sideways — кэш серии на (period, pctRange): окно max/min через монотонные деки (max/min той же мультимножества — те же ЧИСЛА), окна с NaN — дословный оригинальный перескан (Math.max/min тянут NaN, гейт lowest>0 решает вердикт по-значению — воспроизведено точно). ①д CCI — кэш серии на период, однопроходная сборка сохраняет ТОЧНЫЙ порядок суммирования окна (возрастающий, тот же ряд tp через кольцевой буфер). ①е fmtNum — мемо чистой функции (генератор кода генома зовёт её ~30 раз на кандидата с повторяющимися значениями). ①ж pack-свойства chandelier/fisher/vi/rvi (?? — NaN проходит) и pvo/elderray (isNaN→0) подняты на быстрый путь _packPropFast с XS-кэшем — как скалярные кейсы, бит-в-бит. Замер (одиночный шард, те же семена, 3000 баров): 65.8 → 72.6 weighted-evals/с (×1.10), raw steps 76→82/с; на длинных прогонах эффект ①а больше (каждый 40-й rebind больше не пересобирает базовые серии). ② ГОНКА «ЛИНИИ ЕСТЬ В СПИСКЕ, НО НЕ ВИДНЫ»: ready-check рана из Актива сравнивал ТФ АДАПТЕРА (флипается синхронно в начале свитча) и длину СТАРОГО датасета — при смене только ТФ (та же монета) готовность проходила на первом же опросе 300мс, темп-лейаут ложился на СТАРЫЕ данные, а бэктест гонялся по ним же; Stamp tf у DataStore флипается только когда НОВЫЕ свечи реально легли (loadHistory) — теперь ready требует: штамп датасета = нужной паре sym|tf + стабильность экспорта два опроса подряд (длина + время последнего бара) — середина преpеpend'а истории больше не считается готовностью. Плюс САМОВОССТАНОВЛЕНИЕ: ~5с после наложения лейаута вотчер проверяет видимые кирпичи — у которых кэш пуст (count 0) или MA-хвост весь NaN при живом датасете — сбрасывает per-brick кэши (+derived-серии) и форсит один пересчёт + invalidateCache + перерисовка; честно: пересчёт из тех же данных, ничего не выдумывается, лимит 14 тиков. ③ ЦВЕТА: у РАЗНЫХ типов совпадают META-цвета (ema/hma/atr/dpo/roc = #d29922; sma/dema/edsma/kijun/mfi/chop = #58a6ff; wma/tema/tma/vama/alma = #bc8cff…) — старый проход красил только дубликаты ОДНОГО типа, стратегия ema+hma рисовала две неразличимые линии. Теперь один глобальный проход по cfg темп-лейаута: первый заявленный цвет держится (канонический META остаётся), каждый ПОСЛЕДУЮЩИЙ cfg, чей первый line-выход повторяет занятый цвет, перекрашивается из палитры; ЯВНЫЙ выбор пользователя (outputStyles из сохранённого пресета) уважается и не трогается. Модальный путь: палитра CP_PALETTE очищена от дубликатов, случайный fallback заменён детерминированным поиском неиспользуемого hue. НЕ ТРОНУТО: per-candle POC, vol(x)-семантика v444, все 20 семей v452, 5 оценок v453, 10 линий v454, NS/XS лимиты, зелёная пилюля, риски/близость v450, watcher-механика. Регресс: reg_v456.js 39/39 (mk/lvs/cci/sideways против независимых эталонов на clean+ties+NaN-данных; XS-хиты ema/sma/atr/rsi между рунерами — тот же объект массива; pack-пропсы fast==generic бит-в-бит); парити борда поиска v455↔v456 — EXACT MATCH; node --check. --><!-- -->
@@ -7804,6 +7805,17 @@ const CE_MAIN_CANDLES_DEFAULTS = {
     //                  per load so live bars cannot re-grid the history;
     //   mode 'fixed'→ brick size = fixedSize price units (fixedSize > 0).
     renko: { on: false, mode: 'atr', atrP: 14, fixedSize: 0 },
+    // V461 — renko draw extras. Both are DISPLAY-ONLY (the store keeps the
+    // body-edge OHLC; indicators/exports never see them):
+    //   renkoBatchOutline — bricks minted by ONE source candle (same real
+    //     completion time) are wrapped in a hollow rect, thin semi-transparent
+    //     border in the group's own direction color (groups ≥ 2 bricks only);
+    //   renkoWickMode — brick → candle: the drawn wick is the brick's REAL
+    //     lifetime price range (_wl/_wh — every source bar since the previous
+    //     brick through the completion bar, incl. the overshoot beyond the
+    //     brick's close edge).
+    renkoBatchOutline: false,
+    renkoWickMode: false,
     // V360: the LAST (forming) candle of the chart renders HOLLOW and starts
     //   filling with its direction color only near the end of its timeframe
     //   window (user: «последнюю свечу делать полой. Филлиться внутри цветом
@@ -7876,11 +7888,16 @@ function sanitizeMainCandlesState(obj) {
         const fixedSize = (isFinite(+r.fixedSize) && +r.fixedSize > 0) ? +r.fixedSize : 0;
         out.renko = {
             on: r.on === true,
-            mode: fixedSize > 0 ? 'fixed' : 'atr',
+            // V461 — explicit size mode: 'fixed' still wins when fixedSize > 0;
+            // otherwise a saved 'atr-dyn' survives (legacy saves default to 'atr').
+            mode: fixedSize > 0 ? 'fixed' : (r.mode === 'atr-dyn' ? 'atr-dyn' : 'atr'),
             atrP: (isFinite(+r.atrP) && +r.atrP >= 2 && +r.atrP <= 200) ? Math.round(+r.atrP) : 14,
             fixedSize,
         };
     }
+    // V461 — renko draw extras (display-only booleans)
+    if (obj.renkoBatchOutline === true || obj.renkoBatchOutline === false) out.renkoBatchOutline = obj.renkoBatchOutline;
+    if (obj.renkoWickMode === true || obj.renkoWickMode === false) out.renkoWickMode = obj.renkoWickMode;
     // V136/V137: crosshair opt-ins. Since v137 (chMark/chCross default ON)
     //   both true AND false are explicit choices and persist; v136 legacy
     //   input is pre-stripped by the callers via the chv marker.
@@ -7993,7 +8010,7 @@ function attachRenkoLayer(engine) {
     // lazy lookup — the engine script may execute after this UI script; the
     // layer stays inert (renkoIsOn() gate) until everything is available.
 
-    const layer = { src: [], brickCount: 0, frozenSize: 0, ingesting: false };
+    const layer = { src: [], brickCount: 0, frozenSize: 0, frozenSizes: null, ingesting: false };
     store.__renkoLayer = layer;
 
     const cfg = () => (typeof CE_MAIN_CANDLES !== 'undefined' && CE_MAIN_CANDLES.renko) ? CE_MAIN_CANDLES.renko : null;
@@ -8006,14 +8023,38 @@ function attachRenkoLayer(engine) {
         const sz = (E && typeof E.renkoBrickSizeATR === 'function') ? E.renkoBrickSizeATR(src, p) : 0;
         return (isFinite(sz) && sz > 0) ? sz : 0;
     }
+    // V461 — mode 'atr-dyn': a PER-BAR size array instead of one frozen
+    // scalar. The decision on bar bi uses the Wilder ATR of the last CLOSED
+    // bar (sizes[bi] = A[bi−1], sizes[0] = A[0]) — the threshold is known
+    // before the bar opens and never floats intrabar (a direct ATR-of-the-
+    // forming-bar threshold would move with every tick and flicker the brick
+    // confirmation). Frozen per load like the scalar; a prepend re-resolves
+    // the array (the staircase re-grids anyway) so the shifted indices stay
+    // aligned with the grown shadow.
+    function resolveSizes(src) {
+        const c = cfg() || {};
+        if (c.mode !== 'atr-dyn') return null;
+        const p = (isFinite(+c.atrP) && +c.atrP >= 2) ? Math.round(+c.atrP) : 14;
+        const E = window.__DSLEngineV376;
+        if (!E || typeof E.renkoAtrSeries !== 'function') return null;
+        const A = E.renkoAtrSeries(src, p);
+        if (!A || !A.length) return null;
+        const out = new Float64Array(src.length);
+        out[0] = A[0];
+        for (let i = 1; i < src.length; i++) out[i] = A[i - 1];   // last CLOSED bar's ATR
+        return out;
+    }
     function bricks(src) {
         const brk = BRK();
         const sz = layer.frozenSize;
+        const sizes = (layer.frozenSizes && layer.frozenSizes.length === src.length) ? layer.frozenSizes : null;
         if (!brk || !(sz > 0) || !src.length) { layer.bk = null; return []; }
         // anchorX = the FIRST source bar's time — live appends extend the
         // staircase and never move the x of already-drawn bricks.
         const ax = isFinite(+src[0]._x) ? +src[0]._x : undefined;
-        const out = brk(src, { size: sz, timeStep: stepMs(), anchorX: ax });
+        const out = sizes
+            ? brk(src, { size: sz, sizes, timeStep: stepMs(), anchorX: ax })
+            : brk(src, { size: sz, timeStep: stepMs(), anchorX: ax });
         layer.bk = out;                              // honest-axis lookup (brickTicks)
         layer.bkEpoch = (layer.bkEpoch || 0) + 1;    // tick-cache invalidation
         return out;
@@ -8147,6 +8188,7 @@ function attachRenkoLayer(engine) {
             res = origLoad(candles, symbol, tf);
         } else {
             layer.frozenSize = resolveSize(layer.src);
+            layer.frozenSizes = resolveSizes(layer.src);   // V461 — 'atr-dyn' per-bar array (null in scalar modes)
             const bk = bricks(layer.src);
             layer.brickCount = bk.length;
             layer.ingesting = true;
@@ -8199,6 +8241,11 @@ function attachRenkoLayer(engine) {
             // Re-grid with the SAME frozen size — re-resolving here (ATR over
             // the grown shadow) would resize every brick on each lazy chunk.
             if (!(layer.frozenSize > 0)) layer.frozenSize = resolveSize(layer.src);
+            // V461 — 'atr-dyn' re-resolves the SIZES ARRAY on each prepend:
+            // the array is bar-indexed, the grown shadow shifts the indices,
+            // and the staircase re-grids anyway — a stale array would be
+            // misaligned with the new bar order.
+            layer.frozenSizes = resolveSizes(layer.src);
             // PACKED axis: a prepend re-grids the whole staircase, moving
             // every brick slot. Compensate the viewport by the right-edge
             // delta so the user keeps their place and the fresh bricks
@@ -8230,6 +8277,7 @@ function attachRenkoLayer(engine) {
             layer.src = [];
             layer.brickCount = 0;
             layer.frozenSize = 0;
+            layer.frozenSizes = null;
             layer.bk = null;
         }
         return origClear();
@@ -8321,6 +8369,11 @@ function applyMainCandlesToConfig(cfg) {
     cfg.lastFillStart = (isFinite(+mc.lastFillStart) && +mc.lastFillStart >= 5 && +mc.lastFillStart <= 95) ? +mc.lastFillStart : undefined;
     cfg.lastFillCurve = (isFinite(+mc.lastFillCurve) && +mc.lastFillCurve >= 0.25 && +mc.lastFillCurve <= 8) ? +mc.lastFillCurve : undefined;
     cfg.gapConnectors    = (mc.gapConnectors === false) ? false : undefined;
+    // V461 — renko draw extras (display-only; the renderer/build-slice read
+    //   them only while Renko is ON, so a stale flag on a regular chart is
+    //   inert).
+    cfg.renkoBatchOutline = (mc.renkoBatchOutline === true && mc.renko && mc.renko.on === true) ? true : undefined;
+    cfg.renkoWickMode     = (mc.renkoWickMode === true && mc.renko && mc.renko.on === true) ? true : undefined;
     cfg.candleWidthRatio = (isFinite(+mc.candleWidthRatio) && +mc.candleWidthRatio >= 0.2 && +mc.candleWidthRatio <= 0.98)
         ? +mc.candleWidthRatio : undefined;
     cfg.wickWidthRatio   = (isFinite(+mc.wickWidthRatio) && +mc.wickWidthRatio >= 0.02 && +mc.wickWidthRatio <= 0.5)
@@ -17472,9 +17525,23 @@ class DataStore {
             return { candles: result, symbol: this.symbol, tf: this.tf };
         }
         const cs = this.seriesMap[candleId];
+        // V461 — RENKO real-price metadata: when the renko layer is live and
+        // aligned (bk.length === size — one brick per store point in order),
+        // each exported candle carries the REAL OHLC of its completion bar
+        // (_srcO/_srcH/_srcL/_srcClose), the REAL lifetime range (_wl/_wh)
+        // and the real completion time (_srcT). Consumers feed these to the
+        // backtest runner (honest fills / protective exits); the OHLCV fields
+        // themselves stay the brick body edges. The exchange-cache save is
+        // skipped in renko mode, so the metadata cannot poison candle caches.
+        let _rkBk = null;
+        {
+            const _lay = this.__renkoLayer || null;
+            const _on = (typeof window !== 'undefined' && typeof window.renkoIsOn === 'function' && window.renkoIsOn());
+            if (_lay && _on && _lay.bk && _lay.bk.length === this.size) _rkBk = _lay.bk;
+        }
         for (let i = 0; i < this.size; i++) {
             const pi = this.getPhysicalIndex(i);
-            result[i] = {
+            const r = {
                 _x:    this.x[pi],
                 open:  cs.openData[pi],
                 high:  cs.highData[pi],
@@ -17483,6 +17550,18 @@ class DataStore {
                 vol:   volSeries ? volSeries.data[pi] : 0,
                 price: cs.data[pi],
             };
+            if (_rkBk) {
+                const b = _rkBk[i];
+                if (b) {
+                    const sc = +b._srcClose;
+                    if (isFinite(sc) && sc > 0) {
+                        r._srcO = +b._srcO; r._srcH = +b._srcH; r._srcL = +b._srcL;
+                        r._srcClose = sc; r._wl = +b._wl; r._wh = +b._wh;
+                        r._srcT = isFinite(+b.time) ? +b.time : NaN;
+                    }
+                }
+            }
+            result[i] = r;
         }
         // V121-cache-truth: return candles WRAPPED with the symbol/tf stamp.
         //   Old callers expected a bare array — see the ChartAPI.exportAllCandles
@@ -17889,7 +17968,59 @@ class SeriesBackedDataStore extends DataStore {
     // V49f: override buildRenderSlice — compute developing POC over VISIBLE range
     buildRenderSlice(iMin, iMax) {
         const slice = super.buildRenderSlice(iMin, iMax);
-        
+
+        // V461 — RENKO brick lookaside for the draw path. While Renko is ON
+        // the layer feeds exactly one brick per store point IN ORDER, so
+        // layer.bk[i] is aligned with the store's LOGICAL index i (guarded by
+        // the length check). The slice carries:
+        //   ss._renkoBK / ss._bkBase — the brick objects + the logical base
+        //     index; the renderer resolves ss._renkoBK[ss._bkBase + i] for the
+        //     real completion `time` (batch outline groups bricks minted by
+        //     ONE source candle).
+        //   renkoWickMode (brick → candle) — highData/lowData of the SLICE are
+        //     extended to the brick's REAL lifetime range (_wl/_wh, union with
+        //     the body edges). Display-only (the Heikin-Ashi pattern): the
+        //     store's raw arrays — indicators, exports, cache saves — keep the
+        //     body-edge OHLC. The slice buffers are re-filled from the store on
+        //     every call, so the mutation cannot persist. Autofit reads the
+        //     same slice → real wick ranges are included in the Y scale.
+        try {
+            const RK = (typeof window !== 'undefined') ? window.__renkoCtx : null;
+            if (RK && typeof RK.isOn === 'function' && RK.isOn() && RK.layer && RK.layer.bk &&
+                RK.layer.bk.length === this.size && slice.count > 0) {
+                const bk = RK.layer.bk;
+                const ep = RK.layer.bkEpoch | 0;
+                for (const id in slice.seriesSlices) {
+                    const ss = slice.seriesSlices[id];
+                    if (!ss || !ss.openData || ss.config?.type !== 'candlestick') continue;
+                    ss._renkoBK = bk;
+                    ss._bkBase  = iMin;
+                    if (ss.config.renkoWickMode === true) {
+                        if (!this._renkoWickCache || this._renkoWickCache.epoch !== ep ||
+                            this._renkoWickCache.len !== this.size) {
+                            const wh = new Float64Array(this.size), wl = new Float64Array(this.size);
+                            for (let i = 0; i < this.size; i++) {
+                                const b = bk[i];
+                                const wH = b ? +b._wh : NaN, wL = b ? +b._wl : NaN;
+                                wh[i] = isFinite(wH) ? wH : NaN;
+                                wl[i] = isFinite(wL) ? wL : NaN;
+                            }
+                            this._renkoWickCache = { epoch: ep, len: this.size, wh, wl };
+                        }
+                        const wc = this._renkoWickCache;
+                        for (let k = 0; k < slice.count; k++) {
+                            const li = iMin + k;
+                            if (li < 0 || li >= this.size) continue;
+                            const wH = wc.wh[li], wL = wc.wl[li];
+                            // union with the body edges → one connected wick span
+                            if (isFinite(wH) && wH > ss.highData[k]) ss.highData[k] = wH;
+                            if (isFinite(wL) && wL < ss.lowData[k])  ss.lowData[k]  = wL;
+                        }
+                    }
+                }
+            }
+        } catch (_rkSlice) { /* display extra — never break the draw path */ }
+
         // V49f: compute developing POC over visible range.
         // V194 PERF REWRITE: the original rebuilt a `new Histogram` EVERY frame
         //   and ran per-candle hist.add() + hist.poc() (a 24-bin scan PER
@@ -20970,6 +21101,62 @@ class CandlestickRenderer {
                 if (hollowUp) { ctx.strokeStyle = upColor; ctx.lineWidth = hollowBorder; ctx.stroke(); }
                 else { ctx.fill(); }
             }
+        }
+
+        // ── V461: renko batch outline — bricks minted by ONE source candle
+        //   share the real completion `time` (via ss._renkoBK lookaside);
+        //   a run of ≥ 2 of them gets a HOLLOW rect around the whole group:
+        //   from the first body's left edge to the last body's right edge,
+        //   over the group's drawn [low..high] range (wick mode included),
+        //   thin semi-transparent border in the group's own direction color
+        //   (the user: «группа бриков будут одного цвета в любом случае» —
+        //   a single-direction batch takes its own color; the rare mixed
+        //   impulse batch takes the FIRST brick's color). Single bricks are
+        //   never outlined. Purely a marker: stroke only, drawn after the
+        //   bodies so it reads as a frame around them.
+        if (ss.config.renkoBatchOutline === true && ss._renkoBK && isFinite(ss._bkBase)) {
+          try {
+            const bkArr = ss._renkoBK, bkBase = ss._bkBase;
+            let gTime = NaN, gCount = 0, gHi = -Infinity, gLo = Infinity, gUp = 1, gX0 = 0, gX1 = 0;
+            const flushGroup = () => {
+                if (gCount >= 2 && isFinite(gTime) && isFinite(gHi) && isFinite(gLo)) {
+                    const yA = yToPix(gHi), yB = yToPix(gLo);
+                    const yTop = Math.min(yA, yB), yBot = Math.max(yA, yB);   // inverted-Y safe
+                    const pad = Math.max(1.5, candleW * 0.18);
+                    ctx.globalAlpha = 0.45;
+                    ctx.strokeStyle = gUp ? upColor : downColor;
+                    ctx.lineWidth = 1;
+                    // CtxStateCache has no strokeRect — outline via beginPath/rect/stroke
+                    ctx.beginPath();
+                    ctx.rect(gX0 - halfCandle - pad, yTop - pad, (gX1 - gX0) + candleW + 2 * pad, (yBot - yTop) + 2 * pad);
+                    ctx.stroke();
+                    ctx.globalAlpha = 1;
+                }
+                gTime = NaN; gCount = 0; gHi = -Infinity; gLo = Infinity;
+            };
+            for (let i = iMin; i <= iMax; i++) {
+                const open = openData ? openData[i] : closeData[i];
+                const close = closeData[i];
+                if (!isFinite(open) || !isFinite(close)) { flushGroup(); continue; }
+                const b = bkArr[bkBase + i];
+                const bt = b ? +b.time : NaN;
+                if (!isFinite(bt)) { flushGroup(); continue; }
+                const hi = highData ? highData[i] : Math.max(open, close);
+                const lo = lowData ? lowData[i] : Math.min(open, close);
+                const px = xToPix(xData[i]);
+                if (!(bt === gTime)) {
+                    flushGroup();
+                    gTime = bt;
+                    gUp = close >= open ? 1 : 0;
+                    gX0 = px;
+                }
+                if (hi > gHi) gHi = hi;
+                if (lo < gLo) gLo = lo;
+                gX1 = px;
+                gCount++;
+            }
+            flushGroup();
+          } catch (_rkOutline) { /* display extra — never break the draw path */ }
         }
 
         // ── V360: forming candle glyph — outlined body + progressive fill ──
@@ -93227,11 +93414,22 @@ class ChartFactory {
                 }
                 const data = _getData();
                 if (!data) { _showFail('nodata'); return; }
-                const ohlcv = data.arr.map((c) => ({
-                    time: Math.floor(c._x / 1000),
-                    open: c.open, high: c.high, low: c.low, close: c.close,
-                    volume: c.vol || 0,
-                }));
+                const ohlcv = data.arr.map((c) => {
+                    const r = {
+                        time: Math.floor(c._x / 1000),
+                        open: c.open, high: c.high, low: c.low, close: c.close,
+                        volume: c.vol || 0,
+                    };
+                    // V461 — renko real-price metadata passthrough: honest fills
+                    //   (_srcClose) and protective-exit extremes (_wl/_wh/_srcO)
+                    //   flow into the runner; regular candles carry none of them.
+                    if (isFinite(+c._srcClose) && +c._srcClose > 0) {
+                        r._srcO = +c._srcO; r._srcH = +c._srcH; r._srcL = +c._srcL;
+                        r._srcClose = +c._srcClose; r._wl = +c._wl; r._wh = +c._wh;
+                        r._srcT = +c._srcT;
+                    }
+                    return r;
+                });
                 let result;
                 try {
                     const runner = new ENG.StrategyRunner(ast, ohlcv, {
@@ -93376,8 +93574,10 @@ class ChartFactory {
             // in brick mode (user request): meta bit + a colored badge on
             // the card name row.
             if (mcHub && mcHub.renko && mcHub.renko.on) {
-                mcMetaBits.push('RENKO ' + ((mcHub.renko.mode === 'fixed' && mcHub.renko.fixedSize > 0)
-                    ? ('×' + mcHub.renko.fixedSize) : ('ATR' + (mcHub.renko.atrP || 14))));
+                const rkMode = (mcHub.renko.mode === 'fixed' && mcHub.renko.fixedSize > 0)
+                    ? ('×' + mcHub.renko.fixedSize)
+                    : (mcHub.renko.mode === 'atr-dyn' ? ('ATRdyn' + (mcHub.renko.atrP || 14)) : ('ATR' + (mcHub.renko.atrP || 14)));
+                mcMetaBits.push('RENKO ' + rkMode);
             }
             if (mcHub && ((isFinite(+mcHub.candleWidthRatio) && Math.abs(+mcHub.candleWidthRatio - 0.65) > 1e-9)
                 || (isFinite(+mcHub.wickWidthRatio) && Math.abs(+mcHub.wickWidthRatio - 0.1) > 1e-9)
@@ -93987,10 +94187,13 @@ class ChartFactory {
                         '</div>' +
                         '<div class="s-section-div">' +
                             '<div class="s-section-label">Renko (bricks from current TF)</div>' +
-                            '<div class="s-desc" style="font-size:10px;">Replaces the base chart with renko bricks built from THIS timeframe\'s candles. The store holds bricks, so indicators, the editor run and the Lab search all compute on the brick OHLCV — not on the source candles. Size: ATR(period) of the source (frozen per load) or a fixed price step. Turns Heikin-Ashi off while active. Exchange caches are not written in this mode. Axis: bricks are packed edge to edge (one slot per brick), while the labels show each brick\'s REAL completion time — non-uniform dates. Lazy loading fetches older pages automatically until the view is filled, and toggling keeps the right edge in place.</div>' +
+                            '<div class="s-desc" style="font-size:10px;">Replaces the base chart with renko bricks built from THIS timeframe\'s candles. The store holds bricks, so indicators, the editor run and the Lab search all compute on the brick OHLCV — not on the source candles. Size: ATR(period) of the source frozen per load, a per-bar ATR (previous closed bar) or a fixed price step. Backtests on bricks fill at the REAL market price of the completion bar (the brick close is a grid level, the market price is not). Turns Heikin-Ashi off while active. Exchange caches are not written in this mode. Axis: bricks are packed edge to edge (one slot per brick), while the labels show each brick\'s REAL completion time — non-uniform dates. Lazy loading fetches older pages automatically until the view is filled, and toggling keeps the right edge in place.</div>' +
                             '<div class="s-check-row"><input type="checkbox" class="s-check" data-mc-renko' + (mc.renko && mc.renko.on ? ' checked' : '') + '><span class="s-check-label">Renko bricks (indicators & runs on bricks)</span></div>' +
-                            '<div class="s-row"><span class="s-row-label">ATR period (auto size)</span><input type="number" class="s-input" data-mc-renkoatrp value="' + num(mc.renko && mc.renko.atrP, 14) + '" min="2" max="200" step="1"></div>' +
-                            '<div class="s-row"><span class="s-row-label">Fixed size (0 = ATR)</span><input type="number" class="s-input" data-mc-renkofixed value="' + num(mc.renko && mc.renko.fixedSize, 0) + '" min="0" step="any"></div>' +
+                            '<div class="s-row"><span class="s-row-label">Brick size mode</span><div class="s-dd" data-mc-renkomode></div></div>' +
+                            '<div class="s-row"><span class="s-row-label">ATR period</span><input type="number" class="s-input" data-mc-renkoatrp value="' + num(mc.renko && mc.renko.atrP, 14) + '" min="2" max="200" step="1"></div>' +
+                            '<div class="s-row"><span class="s-row-label">Fixed size (used in Fixed mode)</span><input type="number" class="s-input" data-mc-renkofixed value="' + num(mc.renko && mc.renko.fixedSize, 0) + '" min="0" step="any"></div>' +
+                            '<div class="s-check-row"><input type="checkbox" class="s-check" data-mc-renkobatch' + (mc.renkoBatchOutline ? ' checked' : '') + '><span class="s-check-label">Outline bricks minted by one candle (hollow rect)</span></div>' +
+                            '<div class="s-check-row"><input type="checkbox" class="s-check" data-mc-renkowicks' + (mc.renkoWickMode ? ' checked' : '') + '><span class="s-check-label">Brick → candle: real price wicks (lifetime range)</span></div>' +
                         '</div>' +
                         '<div class="s-section-div">' +
                             '<div class="s-section-label">Colors</div>' +
@@ -94088,6 +94291,33 @@ class ChartFactory {
                 });
             }
 
+            // V461 — Renko brick size mode: ATR at the LAST bar (classic,
+            //   frozen per load) / ATR dynamic per bar (the size of the bar's
+            //   bricks = Wilder ATR of the PREVIOUS CLOSED bar — the threshold
+            //   is known before the bar opens, no intrabar float) / Fixed.
+            //   Precedence: a positive Fixed size always wins regardless of
+            //   the mode picked here; picking Fixed without a size keeps the
+            //   current ATR mode until a size is entered.
+            const renkoModeDd = backdrop.querySelector('[data-mc-renkomode]');
+            if (renkoModeDd) {
+                _initCDropdown(renkoModeDd, [{ label: null, items: [
+                    { value: 'atr',     label: 'ATR (last bar, frozen)', tag: 'ATR' },
+                    { value: 'atr-dyn', label: 'ATR dynamic (per bar)',  tag: 'DYN' },
+                    { value: 'fixed',   label: 'Fixed price step',       tag: 'FIX' },
+                ]}], (mc.renko && mc.renko.mode) || 'atr', {
+                    onChange: (v) => {
+                        mc.renko = mc.renko || { on: false, mode: 'atr', atrP: 14, fixedSize: 0 };
+                        if (v === 'fixed' && !(mc.renko.fixedSize > 0)) {
+                            mc.renko.mode = (mc.renko.mode === 'atr-dyn') ? 'atr' : 'atr';   // needs a size first
+                        } else {
+                            mc.renko.mode = (v === 'atr-dyn') ? 'atr-dyn' : (v === 'fixed' ? 'fixed' : 'atr');
+                        }
+                        if (mc.renko.on) { if (typeof window.__renkoApply === 'function') { try { window.__renkoApply(); } catch (_e) {} } else apply(); }
+                        else apply();
+                    },
+                });
+            }
+
             // V129: Line style — Solid / Dashed / Dotted (line chart type).
             const lstyleDd = backdrop.querySelector('[data-mc-lstyle]');
             if (lstyleDd) {
@@ -94135,7 +94365,7 @@ class ChartFactory {
                 const v = parseFloat(e.target.value);
                 if (!(isFinite(v) && v >= 2 && v <= 200)) return;
                 mc.renko = mc.renko || { on: false, mode: 'atr', atrP: 14, fixedSize: 0 };
-                mc.renko.atrP = Math.round(v); mc.renko.mode = (mc.renko.fixedSize > 0) ? 'fixed' : 'atr';
+                mc.renko.atrP = Math.round(v); mc.renko.mode = (mc.renko.fixedSize > 0) ? 'fixed' : ((mc.renko.mode === 'atr-dyn') ? 'atr-dyn' : 'atr');
                 if (mc.renko.on) { if (typeof window.__renkoApply === 'function') { try { window.__renkoApply(); } catch (_e) {} } else apply(); }
                 else apply();
             });
@@ -94143,10 +94373,15 @@ class ChartFactory {
                 const v = parseFloat(e.target.value);
                 mc.renko = mc.renko || { on: false, mode: 'atr', atrP: 14, fixedSize: 0 };
                 mc.renko.fixedSize = (isFinite(v) && v > 0) ? v : 0;
-                mc.renko.mode = (mc.renko.fixedSize > 0) ? 'fixed' : 'atr';
+                // V461 — a positive fixed size still wins; without one the
+                // explicit dyn choice survives (legacy default: 'atr').
+                mc.renko.mode = (isFinite(v) && v > 0) ? 'fixed' : ((mc.renko.mode === 'atr-dyn') ? 'atr-dyn' : 'atr');
                 if (mc.renko.on) { if (typeof window.__renkoApply === 'function') { try { window.__renkoApply(); } catch (_e) {} } else apply(); }
                 else apply();
             });
+            // V461 — renko draw extras (display-only flags on the hub)
+            on('[data-mc-renkobatch]', (e) => { mc.renkoBatchOutline = e.target.checked; apply(); });
+            on('[data-mc-renkowicks]', (e) => { mc.renkoWickMode = e.target.checked; apply(); });
             on('[data-mc-chmark]',  (e) => { mc.chMark = e.target.checked; apply(); });
             on('[data-mc-chlabel]', (e) => { mc.chLabel = e.target.checked; apply(); });
             on('[data-mc-chcross]', (e) => { mc.chCross = e.target.checked; apply(); });
@@ -149019,7 +149254,7 @@ class StrategyRunner {
     // short add is a market SELL (slippage pushes it down). Adds run
     // in the close phase, so fillBase is null even in session mode —
     // they fill at the bar's CLOSE like every close-phase order.
-    const basePrice = this.fillBase != null ? this.fillBase : candle.close;
+    const basePrice = this._renkoRealBase(candle);
     const price = pos.side === 'long'
       ? basePrice * (1 + (this.options.slippage || 0) / 100)
       : basePrice * (1 - (this.options.slippage || 0) / 100);
@@ -149076,6 +149311,40 @@ class StrategyRunner {
     });
   }
 
+  // ── V461 — RENKO real-price execution support ──
+  // A brick's close is a GRID level; the market price at the moment the
+  // brick appeared is _srcClose (the completion bar's close). Market fills
+  // use it when present (regular candles never carry the field → legacy
+  // behavior bit-for-bit). Session @execution open_close fills at the same
+  // real price on bricks: a brick has no open phase — it pops into
+  // existence at the completion moment, and THAT price is what a market
+  // order would get.
+  _renkoRealBase(candle) {
+    const s = +candle._srcClose;
+    if (isFinite(s) && s > 0) return s;
+    return this.fillBase != null ? this.fillBase : candle.close;
+  }
+  // Bricks whose completion bar IS the entry's completion bar: their whole
+  // lifetime (and their grid edges) was traversed BEFORE the fill at that
+  // bar's close — the entry moment IS the end of that range. Protective
+  // checks skip them entirely; the honest first test is the next source
+  // bar's bricks (its lifetime covers every quiet bar in between too).
+  _rkSameEntryBar(candle) {
+    const est = this.position && this.position.entrySrcT;
+    return est != null && isFinite(+candle._srcT) && +candle._srcT === +est;
+  }
+  // Real extremes for trigger checks: _wh/_wl (the brick's lifetime range —
+  // every source bar since the previous brick through the completion bar),
+  // _srcO for gap fills. Regular candles fall back to their own OHLC.
+  _rkRealEx(candle) {
+    const wh = +candle._wh, wl = +candle._wl, so = +candle._srcO;
+    return {
+      high: (isFinite(wh) && wh > 0) ? wh : candle.high,
+      low:  (isFinite(wl) && wl > 0) ? wl : candle.low,
+      open: (isFinite(so) && so > 0) ? so : (candle.open || candle.close),
+    };
+  }
+
   executeBuy(action, ruleName, candle) {
     // Per-order leverage: buy(30%).leverage(4) — applied BEFORE the
     // margin/notional math so THIS entry opens at 4×. It also becomes
@@ -149115,7 +149384,7 @@ class StrategyRunner {
     // Session mode (@execution open_close): entry rules fire at the bar's
     // OPEN moment, so they fill at the OPEN price. Default mode fills at
     // the close price (unchanged).
-    const basePrice = this.fillBase != null ? this.fillBase : candle.close;
+    const basePrice = this._renkoRealBase(candle);
     const price = basePrice * (1 + this.options.slippage / 100);
     this.executeBuyWithAmount(actualSpend, price, ruleName, candle, action);
   }
@@ -149143,6 +149412,7 @@ class StrategyRunner {
       this.position.entryPrice = price;
       this.position.entryBar   = this.realBar();
       this.position.entryTime  = candle.time;
+      this.position.entrySrcT  = isFinite(+candle._srcT) ? +candle._srcT : null;   // V461 — real completion bar of the entry brick
       this.position.entries    = 1;
       this.position.cost       = amountToSpend;
       this.position.partialFired = {};
@@ -149279,7 +149549,7 @@ class StrategyRunner {
     // Session-mode entries fill at the bar's OPEN; default at CLOSE.
     // A short ENTRY is a market SELL — slippage works against it, so
     // the fill is slightly LOWER than the base price.
-    const basePrice = this.fillBase != null ? this.fillBase : candle.close;
+    const basePrice = this._renkoRealBase(candle);
     const price = basePrice * (1 - this.options.slippage / 100);
     this.executeShortWithAmount(actualSpend, price, ruleName, candle, action);
   }
@@ -149303,6 +149573,7 @@ class StrategyRunner {
       this.position.entryPrice = price;
       this.position.entryBar   = this.realBar();
       this.position.entryTime  = candle.time;
+      this.position.entrySrcT  = isFinite(+candle._srcT) ? +candle._srcT : null;   // V461 — real completion bar of the entry brick
       this.position.entries    = 1;
       this.position.cost       = margin;
       // V440 — first move of a fresh short (see executeBuyWithAmount).
@@ -149387,7 +149658,7 @@ class StrategyRunner {
   // Buy back `size` units to close (part of) a short. Market fill.
   executeCoverSize(sizeToCover, ruleName, candle, forced = false) {
     if (this.position.side !== 'short' || this.position.size <= 0) return;
-    const basePrice = this.fillBase != null ? this.fillBase : candle.close;
+    const basePrice = this._renkoRealBase(candle);
     // Covering = a market BUY — slippage pushes the fill UP.
     const price = basePrice * (1 + this.options.slippage / 100);
     this.executeCoverAtPrice(sizeToCover, price, ruleName, candle, forced);
@@ -149531,7 +149802,7 @@ class StrategyRunner {
     // Session mode mixed rules (a rule that both closes and buys) can
     // run in the OPEN phase — they fill at the bar's open price then.
     // The regular CLOSE phase (and default mode) fills at the close.
-    const basePrice = this.fillBase != null ? this.fillBase : candle.close;
+    const basePrice = this._renkoRealBase(candle);
     const price      = basePrice * (1 - this.options.slippage / 100);
     const revenue    = actualSize * price;
     const fee        = revenue * (this.options.feePercent / 100);
@@ -149622,6 +149893,11 @@ class StrategyRunner {
   checkLiquidation(candle) {
     const pos = this.position;
     if ((pos.side !== 'long' && pos.side !== 'short') || pos.size <= 0) return;
+    // V461 — renko: skip the entry's own completion bar (its whole range
+    //   predates the fill at that close) and test the REAL lifetime
+    //   extremes when present; regular candles fall back bit-for-bit.
+    if (this._rkSameEntryBar(candle)) return;
+    const _rkEx = this._rkRealEx(candle);
     // Run off the position's EFFECTIVE leverage: a position that the
     // strategy de-levered to 1× mid-trade is immune to liquidation
     // even if a later order would open at 10×.
@@ -149633,11 +149909,11 @@ class StrategyRunner {
       // loss = notional × (P/entry − 1) ≥ margin = notional / lev
       // ⟺ P = entry × (1 + 1/lev). At 1× that is +100% from entry.
       const liqPrice = pos.avgPrice * (1 + 1 / Math.max(lev, 0.01));
-      if (candle.high >= liqPrice) {
+      if (_rkEx.high >= liqPrice) {
         // V411 — first liquidation's verifiable numbers (stats.liqFirst)
         if (!this.liqFirst) {
           this.liqFirst = { time: candle.time, bar: this.realBar(), side: 'short',
-            entry: pos.avgPrice, lev, level: liqPrice, extreme: candle.high };
+            entry: pos.avgPrice, lev, level: liqPrice, extreme: _rkEx.high };
         }
         // Force-buy-back at the liquidation level; slippage is
         // unfavorable — the fill lands ABOVE the level.
@@ -149650,11 +149926,11 @@ class StrategyRunner {
     const liqPrice = pos.avgPrice * (1 - 1 / lev);
     if (lev <= 1 || liqPrice <= 0) return;
 
-    if (candle.low <= liqPrice) {
+    if (_rkEx.low <= liqPrice) {
       // V411 — first liquidation's verifiable numbers (stats.liqFirst)
       if (!this.liqFirst) {
         this.liqFirst = { time: candle.time, bar: this.realBar(), side: 'long',
-          entry: pos.avgPrice, lev, level: liqPrice, extreme: candle.low };
+          entry: pos.avgPrice, lev, level: liqPrice, extreme: _rkEx.low };
       }
       const fill = Math.max(0, liqPrice * (1 - this.options.slippage / 100));
       this.executeSellAtPrice(pos.size, fill, 'liquidation', candle);
@@ -149702,26 +149978,38 @@ class StrategyRunner {
     const pos = this.position;
     if ((pos.side !== 'long' && pos.side !== 'short') || pos.size <= 0) return;
 
+    // V461 — RENKO: bricks whose completion bar IS the entry's completion
+    //   bar are skipped — their real lifetime range (and their grid edges)
+    //   was traversed BEFORE the fill at that bar's close; the entry moment
+    //   IS the end of that range, so the honest first test is the next
+    //   source bar's bricks. Regular candles: _srcT absent → never skips.
+    if (this._rkSameEntryBar(candle)) return;
+
+    // V461 — real extremes when the bar is a renko brick (_wh/_wl = the
+    //   brick's LIFETIME range, _srcO = the completion bar's open for gap
+    //   fills); regular candles fall back to their own OHLC bit-for-bit.
+    const _rkEx = this._rkRealEx(candle);
+
     // Defensive: synthetic candles may miss `open`.
-    const open = candle.open || candle.close;
+    const open = _rkEx.open;
 
     if (pos.side === 'short') {
       if (pos.tslPct) {
         const peak = pos.tslPeak || pos.avgPrice || candle.close;
         const stop = peak * (1 + pos.tslPct / 100);
-        if (candle.high >= stop) {
+        if (_rkEx.high >= stop) {
           // Gap UP through the stop (open above it): a stop-market
           // buy-back fills at the open — the worst of the two.
           const fill = Math.max(stop, open) * (1 + this.options.slippage / 100);
           this.executeCoverAtPrice(pos.size, fill, 'trailing-stop', candle);
           return;
         }
-        pos.tslPeak = Math.min(peak, candle.low);
+        pos.tslPeak = Math.min(peak, _rkEx.low);
       }
 
       if (pos.slPct) {
         const stop = pos.avgPrice * (1 + pos.slPct / 100);
-        if (candle.high >= stop) {
+        if (_rkEx.high >= stop) {
           const fill = Math.max(stop, open) * (1 + this.options.slippage / 100);
           this.executeCoverAtPrice(pos.size, fill, 'stop-loss', candle);
           return;
@@ -149730,7 +150018,7 @@ class StrategyRunner {
 
       if (pos.tpPct) {
         const target = pos.avgPrice * (1 - pos.tpPct / 100);
-        if (candle.low <= target) {
+        if (_rkEx.low <= target) {
           // A take-profit LIMIT fills at the target price, no slippage —
           // unless the bar gapped DOWN through it, then the limit catches
           // the opening auction (a better price for the short).
@@ -149747,18 +150035,18 @@ class StrategyRunner {
       // advance the trail only when this bar did not trigger it.
       const peak = pos.tslPeak || pos.avgPrice || candle.close;
       const stop = peak * (1 - pos.tslPct / 100);
-      if (candle.low <= stop) {
+      if (_rkEx.low <= stop) {
         // Gap DOWN through the stop (open below it): fill at the open.
         const fill = Math.min(stop, open) * (1 - this.options.slippage / 100);
         this.executeSellAtPrice(pos.size, fill, 'trailing-stop', candle);
         return;
       }
-      pos.tslPeak = Math.max(peak, candle.high);
+      pos.tslPeak = Math.max(peak, _rkEx.high);
     }
 
     if (pos.slPct) {
       const stop = pos.avgPrice * (1 - pos.slPct / 100);
-      if (candle.low <= stop) {
+      if (_rkEx.low <= stop) {
         const fill = Math.min(stop, open) * (1 - this.options.slippage / 100);
         this.executeSellAtPrice(pos.size, fill, 'stop-loss', candle);
         return;
@@ -149767,7 +150055,7 @@ class StrategyRunner {
 
     if (pos.tpPct) {
       const target = pos.avgPrice * (1 + pos.tpPct / 100);
-      if (candle.high >= target) {
+      if (_rkEx.high >= target) {
         // A take-profit LIMIT fills at the target price, no slippage —
         // unless the bar gapped UP through it, then the limit catches
         // the opening auction (a better price for the long).
@@ -165226,7 +165514,8 @@ class DebouncedHighlighter {
 // ============================================================
 // RENKO — brick builder for the base-chart Renko mode.
 // buildRenkoSeries(candles, opts) → array of brick candles:
-//   { _x, time, open, high, low, close, vol, volume }.
+//   { _x, time, open, high, low, close, vol, volume,
+//     _brick, _srcO, _srcH, _srcL, _srcClose, _wl, _wh }.
 // Classic rules (TradingView-style): a same-direction brick is `size`
 // tall from the last brick's close edge; a REVERSAL needs a 2×size move
 // against the last brick's close and opens at the last brick's OPEN
@@ -165242,9 +165531,34 @@ class DebouncedHighlighter {
 // prepend re-grids everything and the UI layer compensates the
 // viewport by the right-edge delta. `time` keeps the REAL completion
 // bar time for anything that wants the honest timestamp.
+// V461 — opts.sizes (per-bar dynamic size, mode 'atr-dyn'): when a sizes
+// array (aligned with candles) is passed, bar bi's threshold uses
+// sizes[bi] (fallback: the scalar `size` for a NaN/≤0 slot). ALL bricks
+// minted by one bar share that bar's size. The scalar path (no sizes)
+// is bit-identical to the pre-V461 algorithm.
+// V461 — every brick also carries the REAL price context of its
+// completion bar and the REAL price range of its whole LIFETIME:
+//   _srcO/_srcH/_srcL/_srcClose — the open/high/low/close of the source
+//     bar that minted the brick (honest market fills / gap-fill checks;
+//     the brick's own close is a GRID level, the market price at the
+//     completion moment is _srcClose, which differs by the absorbed
+//     remainder < 1 size — and by whole sizes when the signal fires on
+//     the FIRST brick of an impulse batch);
+//   _wl/_wh — union of [L,H] of every source bar strictly AFTER the bar
+//     that minted the previous brick, through this brick's completion
+//     bar (quiet bars between bricks belong to the NEXT brick's lifetime;
+//     the seed bar's range predates the staircase and is excluded). The
+//     FIRST brick of a batch takes pend∪completion-bar; its batch
+//     siblings (born inside the completion bar) take just that bar. The
+//     range is unioned with the body edges so the drawn wick is one
+//     connected span even when a gap moved the whole bar beyond the body.
 // renkoBrickSizeATR(candles, atrP) — the Wilder ATR(atrP) at the LAST
 // bar of the source, the standard ATR-Renko brick size; the UI layer
 // freezes it per load so live bars cannot re-grid the whole history.
+// renkoAtrSeries(candles, atrP) — the FULL Wilder ATR chain (per bar);
+// the 'atr-dyn' layer shifts it right by one (sizes[bi] = ATR of the
+// last CLOSED bar — the threshold is known before the bar opens and
+// does not float intrabar) and freezes the array per load.
 // ============================================================
 function renkoBrickSizeATR(candles, atrP) {
     const p = Math.max(2, Math.round(+atrP || 14));
@@ -165271,9 +165585,11 @@ function renkoBrickSizeATR(candles, atrP) {
 
 function buildRenkoSeries(candles, opts) {
     const size = +((opts && opts.size) || 0);
+    const sizes = (opts && opts.sizes && opts.sizes.length > 0) ? opts.sizes : null;
     const stepMs = (opts && +opts.timeStep > 0) ? +opts.timeStep : 0;
     const out = [];
-    if (!Array.isArray(candles) || !candles.length || !(size > 0)) return out;
+    if (!Array.isArray(candles) || !candles.length) return out;
+    if (!(size > 0) && !sizes) return out;
     const anchor = (opts && isFinite(+opts.anchorX) && +opts.anchorX !== 0) ? +opts.anchorX :
         (isFinite(+candles[0]._x) ? +candles[0]._x :
         (isFinite(+candles[0].time) ? +candles[0].time : 0));
@@ -165281,44 +165597,113 @@ function buildRenkoSeries(candles, opts) {
     let dir = 0;        // +1 up-staircase, −1 down-staircase, 0 = no brick yet
     let ref = NaN;      // extension edge = the close of the last brick
     let openRef = NaN;  // the open of the last brick (the reversal anchor)
+    let pendLo = Infinity;   // lifetime-range accumulator: union of [L,H] of
+    let pendHi = -Infinity;  // the bars strictly after the last minting bar
     for (let bi = 0; bi < candles.length; bi++) {
         const c = candles[bi];
         const px = +c.close;
         if (!isFinite(px)) continue;   // gap bar — no brick decisions
+        // V461 — per-bar size: a dynamic sizes array wins over the scalar;
+        // a bad slot (NaN/≤0) falls back to the scalar so it can never kill
+        // the staircase. All bricks minted by ONE bar share that bar's size.
+        let sz = size;
+        if (sizes) { const s = +sizes[bi]; if (isFinite(s) && s > 0) sz = s; }
+        if (!(sz > 0)) continue;
+        const hi = isFinite(+c.high) ? +c.high : px;
+        const lo = isFinite(+c.low) ? +c.low : px;
         const t = isFinite(+c._x) ? +c._x : (isFinite(+c.time) ? +c.time : bi);
         const vol = isFinite(+c.volume) ? +c.volume : (isFinite(+c.vol) ? +c.vol : 0);
         const made = [];
         let guard = 0;
+        let seededThisBar = false;
         while (guard++ < 4096) {
-            if (!isFinite(ref)) { ref = px; openRef = px; break; }   // seed anchor: no brick yet
+            if (!isFinite(ref)) { ref = px; openRef = px; seededThisBar = true; break; }   // seed anchor: no brick yet
             if (dir === 0) {
-                if (px >= ref + size) { made.push({ o: ref, cl: ref + size }); ref += size; openRef = ref - size; dir = 1; continue; }
-                if (px <= ref - size) { made.push({ o: ref, cl: ref - size }); ref -= size; openRef = ref + size; dir = -1; continue; }
+                if (px >= ref + sz) { made.push({ o: ref, cl: ref + sz }); ref += sz; openRef = ref - sz; dir = 1; continue; }
+                if (px <= ref - sz) { made.push({ o: ref, cl: ref - sz }); ref -= sz; openRef = ref + sz; dir = -1; continue; }
                 break;
             }
             if (dir === 1) {
-                if (px >= ref + size) { made.push({ o: ref, cl: ref + size }); ref += size; openRef = ref - size; continue; }
-                if (px <= openRef - size) { made.push({ o: openRef, cl: openRef - size }); ref = openRef - size; dir = -1; continue; }
+                if (px >= ref + sz) { made.push({ o: ref, cl: ref + sz }); ref += sz; openRef = ref - sz; continue; }
+                if (px <= openRef - sz) { made.push({ o: openRef, cl: openRef - sz }); ref = openRef - sz; dir = -1; continue; }
                 break;
             }
             // dir === -1
-            if (px <= ref - size) { made.push({ o: ref, cl: ref - size }); ref -= size; openRef = ref + size; continue; }
-            if (px >= openRef + size) { made.push({ o: openRef, cl: openRef + size }); ref = openRef + size; dir = 1; continue; }
+            if (px <= ref - sz) { made.push({ o: ref, cl: ref - sz }); ref -= sz; openRef = ref + sz; continue; }
+            if (px >= openRef + sz) { made.push({ o: openRef, cl: openRef + sz }); ref = openRef + sz; dir = 1; continue; }
             break;
         }
-        if (!made.length) continue;
-        for (let j = 0; j < made.length; j++) {
-            const b = made[j];
-            const o = b.o, cl = b.cl;
-            const tt = stepMs > 0 ? anchor + brickK * stepMs : t;
-            brickK++;
-            out.push({
-                _x: tt, time: t,
-                open: o, high: Math.max(o, cl), low: Math.min(o, cl), close: cl,
-                vol, volume: vol,
-                _brick: 1,
-            });
+        if (made.length) {
+            // V461 — REAL price context of the completion bar + the brick's
+            // LIFETIME range. B1 (first brick of this mint) lived through
+            // every bar since the previous mint — pend ∪ this bar; its batch
+            // siblings were born inside this bar — just this bar's [L,H].
+            const w1Lo = Math.min(pendLo, lo);
+            const w1Hi = Math.max(pendHi, hi);
+            const srcO = isFinite(+c.open) ? +c.open : px;
+            for (let j = 0; j < made.length; j++) {
+                const b = made[j];
+                const o = b.o, cl = b.cl;
+                const bHi = Math.max(o, cl), bLo = Math.min(o, cl);
+                const wl = (j === 0 ? Math.min(w1Lo, bLo) : Math.min(lo, bLo));
+                const wh = (j === 0 ? Math.max(w1Hi, bHi) : Math.max(hi, bHi));
+                const tt = stepMs > 0 ? anchor + brickK * stepMs : t;
+                brickK++;
+                out.push({
+                    _x: tt, time: t,
+                    open: o, high: bHi, low: bLo, close: cl,
+                    vol, volume: vol,
+                    _brick: 1,
+                    // REAL price context (honest fills / protective exits):
+                    _srcO: srcO, _srcH: hi, _srcL: lo, _srcClose: px,
+                    // REAL lifetime price range (wick mode / real stops):
+                    _wl: wl, _wh: wh,
+                });
+            }
+            pendLo = Infinity; pendHi = -Infinity;
+        } else if (seededThisBar) {
+            // the seed bar's own range predates the staircase — excluded
+            pendLo = Infinity; pendHi = -Infinity;
+        } else {
+            // quiet bar — its range belongs to the NEXT brick's lifetime
+            if (lo < pendLo) pendLo = lo;
+            if (hi > pendHi) pendHi = hi;
         }
+    }
+    return out;
+}
+
+// renkoAtrSeries(candles, atrP) → Float64Array: the FULL Wilder ATR chain
+// (seed = SMA of the first p valid TRs, then the (p−1)/p chain per bar).
+// Bars with an invalid TR carry the previous ATR forward (NaN during
+// warmup); leading NaNs are backfilled with the FIRST finite value so the
+// 'atr-dyn' layer always gets a usable size. The LAST element equals
+// renkoBrickSizeATR() when every TR is valid.
+function renkoAtrSeries(candles, atrP) {
+    const p = Math.max(2, Math.round(+atrP || 14));
+    const out = (Array.isArray(candles) && candles.length) ? new Float64Array(candles.length) : new Float64Array(0);
+    if (!out.length) return out;
+    let sum = 0, nTr = 0, atr = NaN;
+    for (let i = 0; i < candles.length; i++) {
+        const c = candles[i];
+        if (!c || !isFinite(+c.high) || !isFinite(+c.low) || !isFinite(+c.close)) { out[i] = isFinite(atr) ? atr : NaN; continue; }
+        const hi = +c.high, lo = +c.low;
+        const prevClose = (i > 0 && isFinite(+candles[i - 1].close)) ? +candles[i - 1].close : (hi + lo) / 2;
+        const tr = Math.max(hi - lo, Math.abs(hi - prevClose), Math.abs(lo - prevClose));
+        if (!isFinite(tr)) { out[i] = isFinite(atr) ? atr : NaN; continue; }
+        if (nTr < p) {
+            sum += tr;
+            nTr++;
+            if (nTr === p) atr = sum / p;
+        } else {
+            atr = (atr * (p - 1) + tr) / p;
+        }
+        out[i] = isFinite(atr) ? atr : NaN;
+    }
+    if (!isFinite(out[0])) {
+        let first = NaN;
+        for (let i = 0; i < out.length; i++) { if (isFinite(out[i])) { first = out[i]; break; } }
+        if (isFinite(first)) { for (let i = 0; i < out.length && !isFinite(out[i]); i++) out[i] = first; }
     }
     return out;
 }
@@ -165343,6 +165728,7 @@ const __ENGINE_V376 = {
        the editor run and the Lab search all compute on the brick OHLCV). */
     buildRenkoSeries,
     renkoBrickSizeATR,
+    renkoAtrSeries,
     /* V428 — complexity metric of a DSL code (conjunct count across
        entry/exit rules): the Invent "Max complexity" cap measures with it
        and the board cards display it. */
@@ -175336,11 +175722,20 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset, ini
         // and the Lab would then silently keep computing on the OLD series.
         const _rkNow = !!(window.__renkoCtx && typeof window.__renkoCtx.isOn === 'function' && window.__renkoCtx.isOn());
         if (_dataCache && _dataCache.len === arr.length && _dataCache.lastX === (arr.length ? arr[arr.length - 1]._x : 0) && _dataCache.rk === _rkNow) return _dataCache;
-        const ohlcv = arr.map((c) => ({
-            time: Math.floor(c._x / 1000),
-            open: c.open, high: c.high, low: c.low, close: c.close,
-            volume: c.vol || 0,
-        }));
+        const ohlcv = arr.map((c) => {
+            const r = {
+                time: Math.floor(c._x / 1000),
+                open: c.open, high: c.high, low: c.low, close: c.close,
+                volume: c.vol || 0,
+            };
+            // V461 — renko real-price metadata passthrough (Lab/Invent runners)
+            if (isFinite(+c._srcClose) && +c._srcClose > 0) {
+                r._srcO = +c._srcO; r._srcH = +c._srcH; r._srcL = +c._srcL;
+                r._srcClose = +c._srcClose; r._wl = +c._wl; r._wh = +c._wh;
+                r._srcT = +c._srcT;
+            }
+            return r;
+        });
         const yRef = new Map();
         for (const c of arr) yRef.set(c._x, [c.low, c.high]);
         let barMs = 0;
@@ -177331,10 +177726,18 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset, ini
             const x = c._x;
             if (!isFinite(x) || x > x2) continue;
             if (!isFinite(c.open) || !isFinite(c.high) || !isFinite(c.low) || !isFinite(c.close)) continue;
-            candles.push({
+            const rr = {
                 time: Math.floor(x / 1000), open: c.open, high: c.high, low: c.low, close: c.close,
                 volume: (isFinite(c.vol) ? c.vol : 0) || 0,
-            });
+            };
+            // V461 — renko real-price metadata passthrough (StratPnL runner):
+            //   honest fills (_srcClose) + protective-exit extremes (_wl/_wh/_srcO).
+            if (isFinite(+c._srcClose) && +c._srcClose > 0) {
+                rr._srcO = +c._srcO; rr._srcH = +c._srcH; rr._srcL = +c._srcL;
+                rr._srcClose = +c._srcClose; rr._wl = +c._wl; rr._wh = +c._wh;
+                rr._srcT = +c._srcT;
+            }
+            candles.push(rr);
             if (x >= x1Incl) yRef.set(x, [c.low, c.high]);
         }
         if (candles.length < 5) return;
