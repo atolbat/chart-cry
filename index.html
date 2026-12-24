@@ -164226,8 +164226,14 @@ class StrategyLab {
     }
     if (done) this.noteEvent('plateau', `plateau check — ${done} finalists re-tested with ±1-step param neighbors`);
     this.plateauChecked = done;
-    this.leaderboard.sort((a, b) =>
-      (b.finalScore ?? b.rank ?? b.fitness) - (a.finalScore ?? a.rank ?? a.fitness));
+    // V476: same null-sinking order as the rescore publish (see above).
+    this.leaderboard.sort((a, b) => {
+      const av = a.finalScore, bv = b.finalScore;
+      if (av == null && bv == null) return (b.rank ?? b.fitness ?? 0) - (a.rank ?? a.fitness ?? 0);
+      if (av == null) return 1;
+      if (bv == null) return -1;
+      return bv - av;
+    });
     return done;
   }
 
@@ -165014,6 +165020,18 @@ class StrategyLab {
             ? this._holdOnData(entry.code, coin.fullData.slice(coin.fullData.length - fullHoldLen))
             : { score: null, stats: null };
           wSum += coin.weight;
+          // V476: full-period stats are computed for EVERY coin, dead or
+          //   alive — _fullStatsOnData is an independent direct run, so a
+          //   coin whose split eval went dead (the MaxDD gate killed its
+          //   full-history train/test leg, a train leg that stops trading,
+          //   runtime errors on early full-history bars) still gets honest
+          //   full stats. The old flow left perCoin empty for dead coins
+          //   and skipped the WHOLE entry when all coins were dead: it
+          //   kept search-window stats and a null finalScore, evaded the
+          //   final MaxDD gate, and the published sort mixed search-rank
+          //   values with full-history finalScores — cap violators and
+          //   full-history liquidations could top the board.
+          perCoin[coin.name] = this._fullStatsOnData(entry.code, coin.fullData) || full.stats;
           if (full.dead || !Number.isFinite(full.fitness)) {
             fit += -8 * coin.weight; tr += -8 * coin.weight; te += -8 * coin.weight;
             hold += (Number.isFinite(holdRec.score) ? holdRec.score : -8) * coin.weight;
@@ -165031,15 +165049,12 @@ class StrategyLab {
             hold += holdRec.score * coin.weight;
             holdW += coin.weight;
           }
-          // TRUE full-period stats — NOT full.stats (that is the TEST
-          // window, the last ~60% of bars). The published PnL column and
-          // finalScore must equal what a manual re-run on the chart
-          // shows; full.stats here was exactly the reported
-          // "table says one PnL, the chart another" bug. Each per-coin
-          // record now also carries the U11b tail-risk split (t10).
-          perCoin[coin.name] = this._fullStatsOnData(entry.code, coin.fullData) || full.stats;
+          // (perCoin TRUE full-period stats were computed above for every
+          // coin — V476; NOT full.stats, which is the TEST window: the
+          // published PnL column and finalScore must equal a manual
+          // re-run on the chart.)
         }
-        if (wSum <= 0 || dead === this.coins.length) continue;   // keep search-window scores
+        if (wSum <= 0) continue;   // keep search-window scores (dead coins still contributed full stats above — V476)
         entry.fitness = fit / wSum;
         entry.train   = tr / wSum;
         entry.test    = te / wSum;
@@ -165172,8 +165187,16 @@ class StrategyLab {
       }
       const seedLb = this.leaderboard.filter((e) => e.seedRow === true);
       const foundLb = this.leaderboard.filter((e) => e.seedRow !== true);
-      foundLb.sort((a, b) =>
-        (b.finalScore ?? b.rank ?? b.fitness) - (a.finalScore ?? a.rank ?? a.fitness));
+      // V476: rows that never got a finalScore (unparseable code — the
+      //   loop's ast guard) sink BELOW every scored row instead of
+      //   mixing search-rank scale into the full-history order.
+      foundLb.sort((a, b) => {
+        const av = a.finalScore, bv = b.finalScore;
+        if (av == null && bv == null) return (b.rank ?? b.fitness ?? 0) - (a.rank ?? a.fitness ?? 0);
+        if (av == null) return 1;
+        if (bv == null) return -1;
+        return bv - av;
+      });
       this.leaderboard = [...foundLb, ...seedLb];
       }
     }   // end _v440Guard
@@ -172999,8 +173022,15 @@ window.__dslTabsV376 = (function () {
             const _mAll = Array.from(byCode.values());
             const _mSeed = _mAll.filter((e) => e.seedRow === true);
             const _mFound = _mAll.filter((e) => e.seedRow !== true);
-            _mFound.sort((a, b) =>
-                (b.finalScore ?? b.rank ?? b.fitness) - (a.finalScore ?? a.rank ?? a.fitness));
+            // V476: null-finalScore rows sink below every scored row (same
+            //   hardened order as the shard-internal publishes).
+            _mFound.sort((a, b) => {
+                const av = a.finalScore, bv = b.finalScore;
+                if (av == null && bv == null) return (b.rank ?? b.fitness ?? 0) - (a.rank ?? a.fitness ?? 0);
+                if (av == null) return 1;
+                if (bv == null) return -1;
+                return bv - av;
+            });
             const _mFam = {};
             const _mCapped = [];
             for (const _cap of [2, 3, 4, 5]) {
