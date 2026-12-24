@@ -1,4 +1,7 @@
 <!DOCTYPE html>
+<!-- V464 — РЕНКО: ШАГ БРИКОВ vs ОБЪЁМ + ТОЧКИ СДЕЛОК (баги юзера после V463: «бары объёма внизу по ширине залезают друг на друга и шире чем брики; при зуме прочь график прыгает на другой рэндж и объёмы исправляются»; «точки все ещё на закрытиях бриков; сигнал на закрытии ПЕРВОГО красного брика батча из одной дневной свечи — невозможно, брики рождаются одновременно»). ① ПРИЧИНА ОБЪЁМА — рассинхрон шага: адаптеры вызывают loadHistory ДО setIntervalMs (порядок V37), поэтому при буте/смене TF с включённым ренко брики паковались СТАРЫМ store.intervalMs, а BarRenderer считает ширину объёма от config TF intervalMs (getIntervalMs) — объём шире спасинга бриков и налезает; свечи при этом sampled — уже. При зуме прочь лэйзи-препенд перестраивал ряд с актуальным шагом — скачок рэнджа компенсацией якоря (шаг 60000→86400000 = полная перераздача слотов) и «исправляющиеся» объёмы. ФИКС В ДВЕ СТОРОНЫ: (а) ChartAPI.setIntervalMs после синхронизации стора зовёт window.__renkoRepack() — слой перепаковывает лестницу из тени с новым шагом (без сдвига вьюпорта); (б) computeDataInterval при живом ренко игнорирует переданный TF intervalMs и сэмплит фактический спасинг слотов (как CandlestickRenderer через computeBarWidth) — ширина объёма/OhlcBar всегда = 0.8×реального спасинга бриков. ② ТОЧКИ: цепочка филл→signal.price→m.px на месте (проверено; edge-fill V462 только в ПЕРСИСТЕНТНЫХ метках localStorage — рефрешер V447 пересчитывает только риски, не метки). Плюс гейт экспорта all-or-nothing (bk.length >= size): любой путь, где стор длиннее bk хотя бы на 1 (bulk-inject в обход врапперов), молча сносил ВСЮ метадату → все филлы падали на close тела брика. ФИКСЫ: экспорт при несоответствии длин штампует по Map(_x→брик) — точно при любом соотношении; персистентные записи подняты до v2, а v1-записи при живом ренко валидируются при регидратации: px внутри тела брика, но далеко от _srcClose (>0.5%) = артефакт edge-fill модели → точка сбрасывается (перезапуск стратегии перерисует честно). ③ ЗУМ-ПРЫЖОК: якорная компенсация препенда при корректном шаге теперь работает в штатном режиме; корень прыжка (перепаковка шагом ×1440) устранён пунктом ①. РЕГРЕСС: sim_layer +S14 (repack при смене intervalMs), юниты computeDataInterval (ренко→sampled, офф→TF legacy), валидация протухших px (извлечённый блок), node --check 15/15. НЕ ТРОНУТО: филл-модель _srcClose, билдер, якорь препенда, OI-cap DP (при корректном шаге слоты на TF-сетке — капы как раньше). -->
+<!-- V463 — РЕНКО: ТЕНЬ/ЛЭЗИ/ГЭП/ФИЛЛЫ/ЗИГЗАГ (баги, найденные юзером после V462: «однажды не сработал лэйзи лоадинг; другой раз промежуток в бриках, будто батч исходных данных пропал; точка сделки всегда ровно на закрытии брика — почти невозможно; зигзаг триггерит через 1-2 брика от свинга — нужен ли лукэхед; проверь другие индикаторы»). ① ГЭП «ПРОПАВШИЙ БАТЧ» — mergeCandles гварда V462 ВЫБРАСЫВАЛ входящие реальные бары (gap-fill при реконнекте/сне и tail truth slice(-2) шли только через merge → дыра в тени навсегда). Теперь гвард АПСЕРТИТ не-кирпичные строки пейлоада в тень (бинарный поиск по _x, вставка по порядку для серединных gap-fill), кирпичные строки отличены по ключам layer.bk. ② ТОГГЛ OFF СНОСИЛ ТЕНЬ: off-ветка loadHistory не ставила ingesting → внутренний this.clear() стора триггерил врапперный clear и занулял layer.src; тень после любого off-load была пуста, тики при OFF копили лишь хвост, тоггл ON строил брики из огрызка (пропавшие батчи слева). Фикс: ingesting вокруг off-origLoad + сброс bkPrev/provFrom. ③ ЛЭЗИ «ОДИН РАЗ НЕ СРАБОТАЛ»: оркестратор ставил дедуп xMin/xMax ДО вызова; при count==0 (rate-limit _canRequest, stale gen) дедуп не сбрасывался → до следующего пана триггер мёртв. Теперь дедуп сбрасывается всегда (успех/0/ошибка; троттл остаётся на debounce). Плюс отравленный кэш защита: строки-кирпичи (_srcClose) из кэша/препенда при живом ренко отфильтровываются (адаптерный кэш-путь и враппер prependPoints) — иначе пейдж кирпичей игрался билдером как исходники. ④ ФИЛЛЫ ОБРАТНО НА _srcClose (V462 edge-fill отменён): юзер прав — точка всегда на закрытии брика = сделка по сетке, а не по рынку. Брик в этой системе рождается ПО ЗАКРЫТИЮ свечи-донора: реальная цена актива в момент сигнала = close донора (_srcClose), закрытие брика (сетка) с ним почти никогда не совпадает. _renkoRealBase снова _srcClose (обе фазы); защитные скипы — весь бар входа (_srcT), экстремумы — lifetime без «сегментной» урезки сиблингов; добавлен донорно-барный анти-дабл-гард в главном цикле (выход/флип той же свечой-донором на той же цене запрещён в default И session close-фазе — внутрибатчевые раунд-трипы по одной цене были фейком); %pos/currency сайзинг считает по _srcClose. ⑤ ОБЪЁМ БРИКОВ: раньше КАЖДЫЙ брик батча нёс полный объём свечи-донора (5 бриков = 5× дневной объём: OBV/MFI/VWAP-объёмы врали кратно), а тихие бары между бриками теряли объём. Теперь объём донора делится поровну между бриками батча, первому брику прибавляется pend-объём тихих/gap баров с прошлого минта (как _wl/_wh lifetime) — сумма по ряду сохраняется. ⑥ ЗИГЗАГ: аудит — лукэхеда по будущим барам НЕТ (pivot пишется в индекс экстремума, подтверждение — когда ретрэйсмент реально напечатан; DSL getZigPair каузален бит-в-бит по префиксам). Ранний триггер на ренко структурен: разворотный брик проходит ровно 2×size за один шаг, а ATR по брикам ≡ size → порог 1.5×ATR пробивается первым же разворотным бриком. Плюс найден мёртвый параметр: backstep читался, но гард подтверждения был захардкожен `>= 1` — теперь `>= backstep` (дефолт 3) во всех режимах чарт-зигзага: подтверждение не раньше 3 баров от экстремума. Остальные индикаторы: OHLC берётся из стора (getFullOHLCData), wick-mode в расчёты НЕ протекает (проверено); ATR-семейство на бриках вырождается в размер брика (математически честно для ряда бриков); тайм-индикаторы на упакованной оси по построению читают пакованное время. РЕГРЕСС: симуляция слоя (mock DataStore: load/tick/unform/restate/prepend-overlap/merge-heal/gap-fill/toggle/switch — стор == билдер(тени) после каждого шага), node --check 15/15, юниты билдера (паритет + объём), раннера (филлы _srcClose, скип донора), зигзага (префикс-каузальность + задержка подтверждения ≥ backstep). НЕ ТРОНУТО: скалярные режимы atr/fixed, packed-ось, brickTicks, HA-гвард, кэш-скип. -->
+<!-- V462 — РЕНКО: ГЛУБОКИЕ ФИКСЫ ПОСТРОЕНИЯ/ЛЭЗИ/БЭКТЕСТА. Запрос юзера: «ренко очень плохо создаётся из свечей, странные повторяющиеся паттерны будто участок графика скопипастили много раз, баги с лэзи лоадингом, автопан не туда при пересчёте бриков, проверить бэктест в ренко чтобы сделки были по реальной цене актива во время сигнала, учесть множественное порождение бриков одной свечой (внутренние сигналы аккуратно), маркс — маленькой точкой показывать где проведена сделка; проблема построения бриков глубже чем кажется». НАЙДЕНО И ИСПРАВЛЕНО: ① ДУБЛИ СЕГМЕНТОВ (повторяющиеся куски графика): загрузчик истории в ренко спрашивал конец страницы по firstX стора — а это ПАКОВАННОЕ время первого БРИКА (anchor+k·step), не самого раннего исходного бара; после переполнения ring-стора (maxCapacity) первый слот ещё и сдвигается вперёд. Страница перекрывала голову тени слоя, prependPoints слоя конкатенировал её без дедупа → билдер ПРОИГРЫВАЛ тот же сегмент второй раз (и ещё раз на следующем лэйзи). Фикс втроём: адаптеры в ренко берут firstX из layer.src[0]._x; prepend слоя режет всё с _x ≥ головы тени (+дедуп внутри страницы); pushPoint/updateLastPoint слоя больше не аппендят точку не новее хвоста тени (рестэйтмент вместо новой свечи — раньше updateLastPoint с _x < хвоста ПУШИЛ бар в конец тени, ломая порядок времени). ② ПРОВИЖНАЛ-БРИКИ ЖИВОГО БARA: updateLastPoint пушил брику с формирующейся свечи в стор навсегда; откат цены внутри бара «расформировывал» брику при пересчёте, brickCount ужимался, следующая брика пушилась поверх фантома (и т.д.). Теперь сверка по префиксу: пока провизнальный хвост совпадает — только аппенды; изменился/усох — полная перестройка стора из тени (rebuildStore). ③ ТЕНЬ ЗАМИРАЛА ПРИ ВЫКЛЮЧЕННОМ РЕНКО (updateLastPoint при off не обновлял src — тоггл on восстанавливал протухший хвост) + updateBarAt (tail-truth хилы) писал ИСХОДНЫЕ свечи прямо в слоты бриков по упакованной оси (x исходного бара матчил произвольную брику). Теперь тень ведётся в обоих режимах, updateBarAt транслируется в тень + перестройка. ④ mergeCandles пересобирает стор из экспорта (БРИКИ, смешанные с реальными барами по _x) — при живом ренко такой loadHistory игнорируется и стор пересобирается из тени (иначе тень отравлялась брик-строками и билдер играл сам себя). ⑤ ВЫРАВНИВАНИЕ ПРИ RING-TRIM: exportAllCandles и render-slice требовали bk.length === store.size; после переполнения ring (bk длиннее стора) метаданные _src*/_wl/_wh молча отваливались (бэктест на сетке, вики/обводка выкл). Теперь выравнивание по ХВОСТУ (bkOff = bk.length − size). ⑥ АВТОПАН ПРИ PREPEND: компенсация вьюпорта считалась по правому краю (newLastX−oldLastX), но перестройка меняет сетку (сид лестницы другой), и сдвиг слотов старых бриков не константен — экран уезжал не туда. Теперь якорь — та же брика у левого края вьюпорта (по реальному времени завершения + порядковый номер в батче), фолбэк — правый край. ⑦ БИЛДЕР: каждая брика несёт _srcI (индекс свечи-донора), _bIdx/_bCnt (позиция и размер батча) — нужны раннеру и сверке; gap-бары с нефинитным close теперь отдают свой [L,H] в lifetime-аккумулятор pend, а не теряются. ⑧ БЭКТЕСТ (исполнение по реальной цене ВО ВРЕМЯ сигнала): v461 исполнял ВСЕ брики батча по close свечи-донора — сигнал на 1-й брике импульса исполнялся в нескольких размерах от рынка в момент сигнала, все брики батча по одной цене (средняя цена искажена, возможны фейковые раунд-трипы по одной цене). Брике завершается касанием её дальней грани — это и есть реальная цена актива в момент сигнала: филл = дальняя грань брики (в session open-фазе — стартовая грань сегмента), проскальзывание как раньше. end_of_test сеттлится по _srcClose последнего бара (форс-закрытие в конце теста — реальный close). Стопы/ликвидация: пропуск только брик ≤ входной (раньше пропускался весь бар входа целиком, включая сегменты ПОСЛЕ филла), для сиблингов батча (_bIdx>0) триггеры по пройденному сегменту между гранями, а не по полному [L,H] свечи донора (тот включает движение после завершения брики — lookahead внутри бара, повторяющийся на каждый сиблинг). ⑨ МАРКИ: cfg.showExecDot (по умолчанию вкл, тоггл в попапе ⚙) — маленькая точка ровно в месте исполнения сделки (цена филла со проскальзыванием, в ренко — на дальней грани брики, часто вне тела). Цена исполнения персистится в записи марок (индекс 9, старые записи без неё — точки нет, не падаем). РЕГРЕСС: node --check всех script-блоков; юниты билдера (парити лестницы против независимого эталона, _srcI/_bIdx/_bCnt, батчи ≥2, откат провизнала симулируется сверкой префиксов). НЕ ТРОНУТО: скалярные режимы atr/fixed (пути бит-в-бит), packed-ось, brickTicks/realTimeAt, HA-гвард, кэш-скип, вотчер на исходных свечах. -->
 <!-- V461 — РЕНКО: ЧЕСТНЫЕ ЦЕНЫ ИСПОЛНЕНИЯ + ДИНАМИЧЕСКИЙ РАЗМЕР + ОБВОДКА БАТЧЕЙ + РЕЖИМ «КИРПИЧИ → СВЕЧИ». Запрос юзера: «делай все улучшения… И еще сделай особую настройку для ренко: ренко брики, что были сгенерированы одной свечой… отмечай их описанным полым прямоугольником с тонкими полупрозрачными границами, но того же цвета что и брики. И еще один режим, который превращает брики ренко в свечи: для каждого ренко брика рисуй фитили с полным рэнджом цены что прошла за время брика (втч когда цена закрылась дальше чем конец брика, тогда мы эту цену видим как фитиль тоже)». ① БИЛДЕР (buildRenkoSeries, парити скалярного пути бит-в-бит — решения/значения не тронуты, только новые поля): каждый кирпич несёт РЕАЛЬНЫЙ OHLC бара-завершителя _srcO/_srcH/_srcL/_srcClose и РЕАЛЬНЫЙ РЭНДЖ СВОЕЙ ЖИЗНИ _wl/_wh — объединение [L,H] всех исходных баров СТРОГО ПОСЛЕ бара, отчеканившего предыдущий кирпич, через свой бар-завершитель включительно (тихие бары между кирпичами не пропадают — они накапливаются в pend-аккумуляторе и достаются первому кирпичу следующего минта; бар-сид сам в чей-либо lifetime не входит); у кирпичей одного батча первый получает pend∪бар, остальные — только свой бар (их lifetime целиком внутри бара-завершителя); _wl/_wh всегда ⊇ тела (union с краями тела на билде — рендер рисует цельный фитиль). ② РЕЖИМ РАЗМЕРА 'atr-dyn' (третий режим рядом с atr/fixed): размер кирпича = Wilder ATR ПРЕДЫДУЩЕГО ЗАКРЫТОГО бара (sizes[bi]=A[bi−1], sizes[0]=A[0]) — каузально, порог известен до открытия бара и НЕ плавает интрабар (прямой ATR текущего бара в лайве двигал бы порог каждым тиком → мигание подтверждения). Новая renkoAtrSeries(candles, p) — вся цепочка Уайлдера в одном проходе, NaN-warmup забивается первым конечным значением; слой (mode 'atr-dyn') замораживает МАССИВ sizes на загрузку (frozenSizes), prepend его пересобирает (лестница и так re-grid), продолжение/разворот обобщены: порог = ref ± sizes[bi], разворот = openRef ∓ sizes[bi]. ③ ЧЕСТНЫЕ ЦЕНЫ ИСПОЛНЕНИЯ (раннер): пять мест fill (buy/short/sell/cover/retarget-add + end_of_test) берут basePrice из _renkoRealBase: кирпич с конечным _srcClose заполняется по РЕАЛЬНОЙ цене бара-завершителя (уровень сетки ≠ рынок: недобитый остаток < 1 размера, а сигнал на первом кирпиче импульсного батча — в нескольких размерах от исполнимой цены); session @execution open_close на ренко тоже уходит на _srcClose (у кирпича нет фазы открытия — он появляется целиком). Стопы/TP/TSL/ликвидация: триггеры по _wl/_wh (реальный рэндж lifetime), гэп-fill по _srcO, tslPeak от реальных экстремумов; кирпичи СВОЕГО бара входа (candle._srcT === pos.entrySrcT) пропускаются целиком — весь их рэндж предшествует fill на close того же бара. Данные: exportAllCandles приклеивает _src*/_srcT из layer.bk (выравнивание логических индексов проверено длиной), прокинуты в редакторный ран, Lab/Invent getData и StratPnL; вотчер остаётся на ИСХОДНЫХ свечах (граница v1 не тронута). ④ РЕНДЕР: buildRenderSlice (SeriesBackedDataStore) при живом ренко клеит на candlestick-срез _renkoBK/_bkBase (layer.bk, выравнивание длиной store.size) и, если включён режим «кирпичи → свечи», подменяет В СРЕЗЕ highData/lowData на union(тело, _wl/_wh) — store/индикаторы/экспорт остаются телами (паттерн Heikin-Ashi), autofit читает срез → фитили попадают в масштаб бесплатно. CandlestickRenderer рисует ОБВОДКУ БАТЧЕЙ: подряд идущие кирпичи с одинаковым реальным time (одна свеча-мать), группа ≥2 → полый strokeRect вокруг всей группы (от края тела первого до края последнего, от min low до max high видимого рэнджа), тонкая полупрозрачная граница (alpha .45, 1px) в цвете направления первого кирпича группы; одиночные кирпичи не обводятся. Настройки Main Candles → Renko: дропдаун размера (ATR last bar / ATR dynamic / Fixed), чекбоксы «Outline same-candle batches» и «Brick → candle: real price wicks»; sanitize принимает mode 'atr-dyn' и оба флага; meta-bit показывает ATRdyn. РЕГРЕСС: юниты в scripts/test_v461.js — скалярный парити против исходного алгоритма на seeded random walk (OHLCV/x/time бит-в-бит), _srcClose/_srcH/_srcL == OHLC бара-завершителя (симуляция минта), _wl/_wh против поэлементного пересчёта lifetime-окон, renkoAtrSeries против независимого Wilder-эталона (≤1e-12), atr-dyn на синтетике (высоты кирпичей = sizes бара-минта; разворот generalized 2×), ≥2 кирпича за бар, guard 4096; node --check всех script-блоков. НЕ ТРОНУТО: скалярные режимы atr/fixed (размеры/пути бит-в-бит), packed-ось, brickTicks/realTimeAt, HA-гвард, кэш-скип, watcher на исходных свечах, вся остальная поверхность v452-v459. -->
 <!-- V459 — 5 ИНДИКАТОРОВ 2020+ (запрос: «Найди еще 5 похожих линий или осцилляторов с 2020+ годов и имплементируй. Если очень тяжелые — в экспериментальные, иначе в остальные категории»). ЛЁГКИЕ → momentum-панели: reflex — Элерс TASC фев 2020 «Reflex: A New Zero-Lag Indicator»: SuperSmoother(close) декомпозируется на цикловую компоненту Reflex (среднее отклонение линейной проекции наклона назад от фактического сглаженного пути) и трендовую Trendflex (средний сдвиг назад), обе делятся на свой RMS (EMA квадрата суммы, α=.04) — оптимизировано до O(1)/бар: сумма отклонений L·f + slope·L(L+1)/2 − Σfilt через ОДНУ скользящую сумму Filt (наив — O(L)/бар, парити с эталоном ≤2e-14); fmd — Элерс TASC май 2021 «A Technical Description Of Market Data»: FM-демодулятор (жёсткий ограничитель ±1 на 10·(close−open) — снятие AM-шума → SuperSmoother, −1..+1) + AM-детектор (огибающая Highest(|close−open|,4) → SMA(8), прокси волатильности); macdv — Алекс Спироглу, NAAIM 2022 «MACD-V: Volatility Normalised Momentum»: (EMA_fast − EMA_slow)/ATR(Wilder, slow)·100 + EMA-сигнальная + гистограмма — моментум, сопоставимый КРОСС-АССЕТ (семь стадий lifecycle: |x|>150 риск, ±50..150 разгон); tsx — Trend Scanning Маркоса Лопеса-де-Прадо (SSRN 2020) в ЧЕСТНОЙ каузальной инверсии: у статьи регрессия смотрит ВПЕРЁД (лейблы для ML), здесь на каждом баре выбирается длина окна l∈[minL..maxL], максимизирующая |t|-статистику OLS-наклона НАЗАД; t-статистика КАЖДОГО кандидата O(1) через префикс-суммы Σy/Σy²/Σ(i·y) и закрытые формы Σi, Σi² (Var(b)=s²·m/D) — O(maxL)/бар, уровни ±2 = 95% значимость. ТЯЖЁЛЫЙ → experimental ⚗: rtrend — RobustTrend (Вэнь, Гао, Хуо, Линь — ICLR 2020): тренд как решение робастной задачи «Huber-данные + L1-слияние»; объектив статьи решается IRLS: перевзвешивание (u=min(1, 1.345σ/|r|), v=1/(|Δt|+0.1σ)) → трёхдиагональная система → метод Томаса, 6 итераций, σ=MAD-остатков от OLS-старта; полные пересборки ТРОТТЛИРУЮТСЯ раз в step=W/25 баров (как AlbaMA), между ретрейнами — честно каузальная линейная экстраполяция от конца фитта. ПОВЕРХНОСТЬ как у U28: 5 геттеров (паки {reflex,trend}/{fmd,am}/{line,signal,hist}), resolveSeriesValue (simple + member-путь с pack-кэшем: .trend/.am/.signal/.hist), evaluateCallDispatch, скалярное зеркало, KNOWN_FUNCTION_NAMES, 5 кирпичей DSL_SPECS (4 momentum-панели с уровнями + experimental-оверлей), _PICKER_SHORT, DSL-записи, 6 gen_* шаблонов Invent (gen_rtrend_side — experimental:true, гейтится чипом «Experimental ind» v457). РЕГРЕСС: независимые эталонные реализации (наивные формулы статей) — 22 инварианта: парити ≤2e-13 на реальном срезе ETH, no-lookahead (префикс-срез == полный расчёт бит-в-бит), NaN-warmup, NaN-aware детерминизм, tsx против наивной OLS-переборки окна, rtrend всплеск-устойчивость (Huber: spike ×8 сдвигает тренд на <10% — SMA на 40%), reflex/trendflex на плоском ряду → 0. node --check 15/15; юниты ренко, bench, рендер 5 кирпичей на графике без pageerror. НЕ ТРОНУТО: AlbaMA/раздел Experimental/чекбокс «Experimental ind» v457, NS/XS-кэши и лимиты, 20 семей v452, 5 оценок v453, 10 линий v454, инвент-мемоизации v457-v458. -->
 <!-- V457 — ИНВЕНТ: МЕМОИЗАЦИИ ОСНОВНОГО ПУТИ БЕЗ ИЗМЕНЕНИЯ ТРАЕКТОРИИ (бит-в-бит) + ГПУ-ЗОНД + КАРТА ЛИШНЕЙ РАБОТЫ. Запрос юзера: «Проверь и прозондируй отдельно, можно ли использовать ГПУ для инвента… Постоянно вижу restarted, hinted restart и тд» + «улучши основной путь, когда не use fns, flip on, Lev vol target, pnl shape strong, sides both, exits signal only, max complexity 5, chains 7-8… ГПУ может куда больше улучшить результаты, если батчить и сразу много туда. Все еще много лишнего везде». ① ГПУ-ЗОНД (отдельная автономная страница gpu-probe.html, НЕ в этом файле): 5 ядер (EMA/SMA/RSI/ATR-батчи формулами движка + мини-бэктест формы горячего цикла раннера), CPU float64 против WebGL2 float32 и WebGPU, контроль расхождения + цена читбека + авто-вердикт. Замер ЮЗЕРА на его железе: серии ×1.0–2.1, мини-бэктест WebGPU ×2.8 НО расхождение числа сделок 106/256 — ГПУ-путь корректен для СЕРИЙ (расхождение 2.5e-7…4.4e-6), но бит-в-бит невозможен (float32) и ветвистый цикл раннера на ГПУ плывёт; финальные оценки остаются на CPU. Вывод: ГПУ — пре-фильтр на серии/грубый скрин с большим запасом топ-M, основной резерв скорости НЕ там. ② В ФАЙЛЕ — только траектория-нейтральные правки (парити борда бит-в-бит доказано стендом): ②а evalGenome/upgradeScreen/_finishFullEval/_mapPush больше не восстанавливают геном из кода regex+JSON.parse (_genomeFromCode), когда геном уже в руках (новый параметр genome по цепочке вызовов) — минус 2 JSON.parse + регэкс на каждый свежий полный eval; ②б _recordObs — ключ поверхности суррогата по ИДЕНТИЧНОСТИ объекта chain.genome (объект заменяется только в adopt/recall/restart; операторы мутируют клоны) вместо сборки+нормализации кода родителя ДВАЖДЫ за шаг; ②в pushLeaderboard — нормализованный код строки кэшируется (e._nkey) вместо регэкс-нормализации всех 12 строк борда на каждый пуш; ②г честность hint-рестарта: hint.fam может указывать на семью, недоступную каталогу (use-fns и т.п.) — freshGenome тихо откатывался к общему пулу, журнал приписывал прицел; вызов и поток RNG сохранены дословно, в лог добавляется «(family unavailable → pool fallback)» + счётчик _hintFamMiss; ②д мемо normalizeLabCode/codeComplexity (чистые функции: один и тот же код нормализуется 3–4 раза за кандидата и меряется дважды за полный eval) — ограниченные кэши строка→строка/строка→число, выходы бит-в-бит, сняты повторные регэкс-проходы; ②е агрегатная колонка sum/avg/stdev/min/max над чистыми выражениями строится один раз дословным проходом (те же вызовы и порядок накопления) вместо пересборки окна на каждый бар — O(n·w)→O(1) после первого бара, + getRollingExtremum читает raw-массив вместо повторных getRawField в деке; оба выхода бит-в-бит. ②ж горячие диспетчеры интерпретатора (evaluateNode/resolveIdentifier/_buildSeriesVec/evaluateCallDispatch) переведены со строковых switch — линейный перебор до ~217 меток на каждый вызов — на Map→integer jump tables; только разрешение метки O(1), порядок и тела кейсов не тронуты — бит-в-бит. ②з событийная симуляция: пока позиция flat, бары, где ни одно правило не может сработать (оценка планов правил «голым» _evalPlan вперёд по барам, без обвязки цикла), реплеятся bulk-ом с прыжком к следующему «стреляющему» бару (стреляющие бары всегда идут обычным телом), + чистые && -части переставляются по селективности ради раннего короткого замыкания — те же значения на тех же барах. ПАРИТИ (стенд: настоящий StrategyLab из этого файла, профиль юзера, 6000 баров, бюджет 600, chains 8, сиды 12345/42/777): evals/screens/dups/rejects/борд — бит-в-бит равны v456 на всех сидах; ±1 бэктест — wall-clock полный-статс проход, он недетерминирован и в v456. Выигрыш ②а-②в растёт с длиной истории и числом монет (цена JSON.parse/регэксов линейна от кода), на 2-CPU стенде ~1%, на реальных 20к×3+ ожидается заметнее. ③ КАРТА ЛИШНЕЙ РАБОТЫ (стенд, профиль юзера, бюджет 600): 49% бэктестов — полные evalы рестартовых сидов (299 рестартов × train+test, сид почти всегда умирает до первой адаптации); ~300–350 скрин-бэктестов — сверх-кап мутанты (maxComplexity-гейт стоял только на полном пути: скрин платил 1 бэктест за право узнать, что кандидат мёртв); ~1500 дуп-перекаток. ④ ПРОВЕРЕНО И ОТКЛОНЕНО (стенд, честно): ④а complexity-КЛЭМП при генерации (снять combo/фильтры/vote до влезания в кэп) — превращает мёртвых сверх-кап мутантов в легальных ТЯЖЁЛЫХ: кэп перестаёт щадить дорогие сигнальные ядра, на одном multi-coin сиде wall ×8 (121мс/бэктест против 16); ④б complexity пред-гейт на скрине (0 бэктестов на смертника) — рвёт экономику скрина и enum-карты: dups-шторм ×2–7, wall хуже на большинстве сидов; ④в скрин-фёрст сиды рестартов (только multi-coin: 2K→1 бэктест на сид) — экономия бэктестов реальна, но −∞-родитель меняет кредиты бандита (adopt-легкость) и траектория уходит в шторм рестартов; зафиксирован и «нагрузочный» баг v456: откат при −∞-родителе давал кредит +Infinity (Math.max(−1, x−(−∞))) — в v456 НЕ тронут (траектория-нейтральность), чинить только вместе с переподготовкой кредитов. Общий вывод: рестарты/хинты — штатная механика (patience 3 в breadth, 8 в depth), их шторм при сужающих настройках = сжатое пространство; следующие кандидаты на ускорение — R7 (вес fails по стоимости исхода) и скрин-фёрст с переподготовкой кредитов, НО каждый требует A/B на реальных данных юзера (стенд scripts/bench/run_lab.js готов: подставить свои свечи, прогнать до/после на нескольких сидах). НЕ ТРОНУТО: вся арифметика серий/скоринга, NS/XS кэши, patience/breadth/depth, бандит-меню и кредиты, мигранты/law/enum, DSR/Welford, holdout, UI. --><!-- -->
@@ -8171,8 +8174,125 @@ function attachRenkoLayer(engine) {
         return time;
     }
 
+    // V462 — shadow/store reconciliation helpers. The store holds bricks;
+    // the shadow holds source bars. Bricks minted by the LAST (still
+    // forming) source bar are PROVISIONAL: a tick can un-form them when the
+    // forming close retreats back across the edge. The old code pushed them
+    // permanently and then re-pushed overlapping indices after the count
+    // shrank — phantom/duplicated bricks. Now every recompute is reconciled
+    // against the previous brick array: identical prefix → append only the
+    // new tail; any change inside the provisional region (or a shrink) →
+    // full rebuild of the store from the shadow (rare, crossing events only).
+    function shadowFind(x) {
+        if (!isFinite(x)) return null;
+        for (let i = layer.src.length - 1, n = 0; i >= 0 && n < 8; i--, n++) {
+            const b = layer.src[i];
+            if (!b || !isFinite(+b._x)) continue;
+            if (+b._x === x) return b;
+            if (+b._x < x) break;   // ascending shadow — passed the slot
+        }
+        return null;
+    }
+    function shadowTouch(c) {
+        // Mutate the shadow bar with the same _x (searching the tail — the
+        // only region restatements ever target). Returns true when found.
+        const b = shadowFind(+c._x);
+        if (!b) return false;
+        Object.assign(b, c);
+        return true;
+    }
+    // V462 — upsert a source bar into the shadow by _x (binary search):
+    // existing bar → mutate; missing bar → insert in order (gap-fill pages
+    // land in the MIDDLE of the shadow, tail-only search is not enough).
+    function shadowUpsert(c) {
+        if (!c || !isFinite(+c._x)) return false;
+        const x = +c._x, arr = layer.src;
+        let lo = 0, hi = arr.length;
+        while (lo < hi) { const m = (lo + hi) >> 1; if (+arr[m]._x < x) lo = m + 1; else hi = m; }
+        if (lo < arr.length && +arr[lo]._x === x) { Object.assign(arr[lo], c); return true; }
+        arr.splice(lo, 0, c);
+        return true;
+    }
+    function provFromOf(bk) {
+        // first brick index minted by the still-forming last source bar
+        const lastI = layer.src.length - 1;
+        let lo = 0, hi = bk.length;
+        while (lo < hi) { const m = (lo + hi) >> 1; if (((bk[m]._srcI) || 0) < lastI) lo = m + 1; else hi = m; }
+        return lo;
+    }
+    function _brickEq(a, b) {
+        return !!a && !!b && a._x === b._x && a.open === b.open && a.close === b.close &&
+               a.time === b.time && a._srcI === b._srcI && a._wl === b._wl && a._wh === b._wh;
+    }
+    function rebuildStore(bk) {
+        layer.ingesting = true;
+        try { origLoad(bk, store.symbol, store.tf); } finally { layer.ingesting = false; }
+        layer.brickCount = bk.length;
+        layer.bkPrev = bk;
+        layer.provFrom = provFromOf(bk);
+    }
+    function reconcileStore(bk) {
+        const prevBk = layer.bkPrev || null;
+        let ok = !!prevBk && prevBk.length === layer.brickCount && bk.length >= prevBk.length;
+        if (ok) {
+            const from = Math.min((layer.provFrom != null ? layer.provFrom : 0), prevBk.length);
+            for (let i = from; i < prevBk.length; i++) {
+                if (!_brickEq(prevBk[i], bk[i])) { ok = false; break; }
+            }
+        }
+        if (ok) {
+            for (let i = layer.brickCount; i < bk.length; i++) origPush(bk[i]);
+            layer.brickCount = bk.length;
+            layer.bkPrev = bk;
+            layer.provFrom = provFromOf(bk);
+        } else {
+            rebuildStore(bk);
+        }
+        return layer.brickCount;
+    }
+
     const origLoad = store.loadHistory.bind(store);
     store.loadHistory = function (candles, symbol, tf) {
+        // V462 — contamination guard: mergeCandles rebuilds the store from
+        // an EXPORT (bricks, while renko is on) merged by _x with real
+        // incoming bars. Feeding that mix into the shadow would replay
+        // bricks as source bars (the builder feeding on its own output —
+        // duplicated chart segments). When the shadow exists, ignore the
+        // mixed payload and rebuild the store from the shadow instead.
+        // (exported brick rows carry _srcClose metadata, not _brick — both
+        // are detected; a genuine switch to another symbol/TF never matches
+        // because exchange candles carry neither field.)
+        if (renkoIsOn() && layer.src.length && Array.isArray(candles) &&
+            (store.symbol == null || symbol === store.symbol) &&
+            (store.tf == null || tf === store.tf) &&
+            candles.some((cc) => cc && (cc._brick === 1 || isFinite(+cc._srcClose)))) {
+            // V463 — the payload is mergeCandles' export+incoming mix: brick
+            // rows (ours, identified by _x+open+close against layer.bk) are
+            // dropped, but the INCOMING real bars must land in the shadow —
+            // discarding them (V462) lost gap-fill batches forever (a hole
+            // in the source → a hole in the bricks). Upsert in _x order.
+            try {
+                const bkKeys = new Set();
+                const cur = layer.bk || [];
+                for (let i = 0; i < cur.length; i++) bkKeys.add(cur[i]._x + '|' + cur[i].open + '|' + cur[i].close);
+                for (const cc of candles) {
+                    if (!cc || !isFinite(+cc._x)) continue;
+                    if (cc._brick === 1 || isFinite(+cc._srcClose)) continue;
+                    if (bkKeys.has(cc._x + '|' + cc.open + '|' + cc.close)) continue;   // a brick row w/o metadata
+                    shadowUpsert(cc);
+                }
+            } catch (_up) {}
+            if (!(layer.frozenSize > 0)) layer.frozenSize = resolveSize(layer.src);
+            layer.frozenSizes = resolveSizes(layer.src);
+            const bk2 = bricks(layer.src);
+            layer.bkPrev = bk2;
+            layer.provFrom = provFromOf(bk2);
+            layer.brickCount = bk2.length;
+            layer.ingesting = true;
+            let r2;
+            try { r2 = origLoad(bk2, symbol, tf); } finally { layer.ingesting = false; }
+            return r2;
+        }
         const sameCtx = (store.symbol === symbol && store.tf === tf);
         // Re-ingest of the SAME symbol/TF = the ON↔OFF toggle path (and same-
         // context refreshes) — a symbol/TF switch is NOT compensated (the new
@@ -8185,12 +8305,23 @@ function attachRenkoLayer(engine) {
         if (!renkoIsOn()) {
             layer.frozenSize = 0;
             layer.bk = null;
-            res = origLoad(candles, symbol, tf);
+            layer.bkPrev = null;      // V463
+            layer.provFrom = 0;       // V463
+            // V463 — CRITICAL: origLoad internally calls this.clear(), which
+            // routes through the wrapped clear below. Without ingesting=true
+            // that wipe ZEROED layer.src on EVERY renko-off load (the shadow
+            // was installed two lines above!) — toggling renko back on then
+            // rebuilt bricks from an empty/fragment shadow (whole batches
+            // of history vanished from the left side of the chart).
+            layer.ingesting = true;
+            try { res = origLoad(candles, symbol, tf); } finally { layer.ingesting = false; }
         } else {
             layer.frozenSize = resolveSize(layer.src);
             layer.frozenSizes = resolveSizes(layer.src);   // V461 — 'atr-dyn' per-bar array (null in scalar modes)
             const bk = bricks(layer.src);
             layer.brickCount = bk.length;
+            layer.bkPrev = bk;
+            layer.provFrom = provFromOf(bk);
             layer.ingesting = true;
             try { res = origLoad(bk, symbol, tf); } finally { layer.ingesting = false; }
         }
@@ -8208,36 +8339,98 @@ function attachRenkoLayer(engine) {
     const origPush = store.pushPoint.bind(store);
     store.pushPoint = function (c) {
         if (layer.ingesting) return origPush(c);   // bricks flow through during a renko loadHistory
-        if (!renkoIsOn()) { layer.src.push(c); return origPush(c); }
+        // V462 — shadow-order guard: a point not newer than the shadow tail
+        // is a restatement of a tail bar, NOT a new bar. Appending it would
+        // replay the same source segment in the builder (duplicated chunk)
+        // and desync every packed slot after it.
+        if (c && layer.src.length && isFinite(+c._x) &&
+            isFinite(+layer.src[layer.src.length - 1]._x) &&
+            +c._x <= +layer.src[layer.src.length - 1]._x) {
+            shadowTouch(c);
+            if (!renkoIsOn()) return origPush(c);
+            reconcileStore(bricks(layer.src));
+            return;
+        }
         layer.src.push(c);
-        const bk = bricks(layer.src);
-        for (let i = layer.brickCount; i < bk.length; i++) origPush(bk[i]);
-        layer.brickCount = bk.length;
+        if (!renkoIsOn()) return origPush(c);
+        reconcileStore(bricks(layer.src));
     };
 
     const origUpd = store.updateLastPoint.bind(store);
     store.updateLastPoint = function (c) {
         if (layer.ingesting) return origUpd(c);
-        if (!renkoIsOn() || !layer.src.length) return origUpd(c);
+        if (!layer.src.length) return origUpd(c);
+        // V462 — the shadow is maintained in BOTH modes (it used to freeze
+        // while renko was off, so toggling on restored a stale tail), and a
+        // point OLDER than the tail touches the matching tail bar instead
+        // of being pushed onto the shadow end (time-travelling bar).
         const last = layer.src[layer.src.length - 1];
-        if (c && last && isFinite(+c._x) && isFinite(+last._x) && +c._x !== +last._x) {
-            layer.src.push(c);                     // defensive: a new bar arrived via updateLastPoint
+        if (c && last && isFinite(+c._x) && isFinite(+last._x)) {
+            if (+c._x > +last._x) layer.src.push(c);            // a new bar arrived via updateLastPoint
+            else if (+c._x === +last._x) Object.assign(last, c);
+            else shadowTouch(c);
         } else if (c && last) {
             Object.assign(last, c);                // live tick into the forming source bar
         }
-        const bk = bricks(layer.src);
-        const grew = bk.length - layer.brickCount;
-        for (let i = layer.brickCount; i < bk.length; i++) origPush(bk[i]);
-        layer.brickCount = bk.length;
-        return grew > 0;
+        if (!renkoIsOn()) return origUpd(c);
+        const before = layer.brickCount;
+        reconcileStore(bricks(layer.src));
+        return layer.brickCount > before;
     };
+
+    // V462 — targeted tail heals (UPDATE_BAR_AT: the just-closed bar
+    // replaced with exchange truth) must land on the SHADOW. The store's
+    // x axis in renko mode is packed brick slots, so a source bar's _x
+    // matches an arbitrary brick (or none) and the heal would overwrite a
+    // brick with source OHLC. Translate to the shadow + re-grid the store.
+    if (typeof store.updateBarAt === 'function') {
+        const origUpdAt = store.updateBarAt.bind(store);
+        store.updateBarAt = function (x, dataObj) {
+            if (layer.ingesting) return origUpdAt(x, dataObj);
+            const heal = (dataObj && isFinite(+dataObj._x)) ? dataObj
+                : (dataObj && isFinite(+x)) ? Object.assign({}, dataObj, { _x: x }) : null;
+            const bar = heal ? shadowFind(+heal._x) : null;
+            // V462 — heal gate: the 30s poll re-sends the just-closed bar
+            // constantly; a value-identical heal must not rebuild the whole
+            // brick store (indicator recompute storm). Only a REAL change
+            // in the shadow bar re-grids.
+            const before = bar ? [bar.open, bar.high, bar.low, bar.close, bar.volume != null ? bar.volume : bar.vol] : null;
+            if (heal) shadowTouch(heal);
+            if (!renkoIsOn()) return origUpdAt(x, dataObj);
+            if (!bar) return false;
+            const after = [bar.open, bar.high, bar.low, bar.close, bar.volume != null ? bar.volume : bar.vol];
+            let changed = false;
+            for (let i = 0; i < before.length; i++) if (before[i] !== after[i]) { changed = true; break; }
+            if (changed && layer.src.length) rebuildStore(bricks(layer.src));
+            return changed;
+        };
+    }
 
     if (typeof store.prependPoints === 'function') {
         const origPrepend = store.prependPoints.bind(store);
         store.prependPoints = function (points) {
-            const pts = Array.isArray(points) ? points : [];
+            let pts = Array.isArray(points) ? points : [];
+            // V462 — overlap dedup, two layers: (а) drop everything not
+            // strictly older than the shadow head — the loader asks by the
+            // first BRICK slot time (or the ring-trimmed store's first
+            // slot), both later than the shadow's earliest source bar, so
+            // pages routinely overlap the head and concatenation replayed
+            // that segment in the builder (the «copied chunk, many times»
+            // pattern); (б) dedup inside the page itself.
+            if (layer.src.length && isFinite(+layer.src[0]._x)) {
+                const headX = +layer.src[0]._x;
+                // V463 — poisoned-cache defense: rows carrying _srcClose are
+                // exported BRICKS, never source bars; feeding them to the
+                // builder replays the staircase as candles (gaps/garbage).
+                pts = pts.filter((p) => p && isFinite(+p._x) && +p._x < headX &&
+                    !(renkoIsOn() && isFinite(+p._srcClose)));
+            }
+            if (pts.length > 1) {
+                const seen = new Set();
+                pts = pts.filter((p) => { const k = +p._x; if (seen.has(k)) return false; seen.add(k); return true; });
+            }
             layer.src = pts.concat(layer.src);
-            if (!renkoIsOn()) return origPrepend(points);
+            if (!renkoIsOn()) return origPrepend(pts);
             // Re-grid with the SAME frozen size — re-resolving here (ATR over
             // the grown shadow) would resize every brick on each lazy chunk.
             if (!(layer.frozenSize > 0)) layer.frozenSize = resolveSize(layer.src);
@@ -8247,22 +8440,60 @@ function attachRenkoLayer(engine) {
             // misaligned with the new bar order.
             layer.frozenSizes = resolveSizes(layer.src);
             // PACKED axis: a prepend re-grids the whole staircase, moving
-            // every brick slot. Compensate the viewport by the right-edge
-            // delta so the user keeps their place and the fresh bricks
-            // appear to the left, exactly like a time-based prepend.
-            const oldLastX = (store.size > 0) ? store.x[store.getPhysicalIndex(store.size - 1)] : NaN;
+            // every brick slot. Compensate the viewport so the user keeps
+            // their place and the fresh bricks appear to the left, exactly
+            // like a time-based prepend. V462 — the old compensation used
+            // the RIGHT-edge delta, but a re-grid (new seed = the prepended
+            // chunk's first close) shifts old brick slots non-uniformly, so
+            // the right-edge delta panned the left-watching user to the
+            // wrong place. Anchor on the SAME brick sitting at the
+            // viewport's left edge (matched by real completion time +
+            // batch ordinal); fall back to the right-edge delta when that
+            // brick was re-gridded away.
+            const prevBkArr = layer.bk || [];
             const prevBricks = layer.brickCount;
+            let anchorTime = null, anchorX = NaN, anchorOrd = 0;
+            try {
+                const eng = window.__renkoCtx && window.__renkoCtx.engine;
+                const vp = eng && eng.api && eng.api.viewport;
+                const r = vp && typeof vp.getXRange === 'function' ? vp.getXRange() : null;
+                if (r && isFinite(r.min) && prevBkArr.length) {
+                    let lo2 = 0, hi2 = prevBkArr.length - 1, idx = 0;
+                    while (lo2 <= hi2) { const m = (lo2 + hi2) >> 1; if (prevBkArr[m]._x <= r.min) { idx = m; lo2 = m + 1; } else hi2 = m - 1; }
+                    anchorTime = prevBkArr[idx].time; anchorX = prevBkArr[idx]._x;
+                    let f = idx; while (f > 0 && prevBkArr[f - 1].time === anchorTime) f--;
+                    anchorOrd = idx - f;
+                }
+            } catch (_e) {}
             const bk = bricks(layer.src);
             layer.ingesting = true;
             try { origLoad(bk, store.symbol, store.tf); }
             finally { layer.ingesting = false; layer.brickCount = bk.length; }
+            layer.bkPrev = bk;
+            layer.provFrom = provFromOf(bk);
             // Adaptive-loader telemetry: how many bricks this source chunk
             // actually produced (a quiet chunk may produce none).
             layer.lastPrepend = { bars: pts.length, bricks: Math.max(0, bk.length - prevBricks) };
-            const newLastX = bk.length ? bk[bk.length - 1]._x : NaN;
-            if (isFinite(oldLastX) && isFinite(newLastX)) {
-                shiftViewportBy(newLastX - oldLastX);
+            let dShift = NaN;
+            if (anchorTime != null && bk.length) {
+                let lo3 = 0, hi3 = bk.length - 1, first = -1;
+                while (lo3 <= hi3) {
+                    const m = (lo3 + hi3) >> 1;
+                    if (bk[m].time < anchorTime) lo3 = m + 1;
+                    else if (bk[m].time > anchorTime) hi3 = m - 1;
+                    else { first = m; hi3 = m - 1; }
+                }
+                if (first >= 0) {
+                    let last = first;
+                    while (last + 1 < bk.length && bk[last + 1].time === anchorTime) last++;
+                    const ni = Math.min(first + anchorOrd, last);
+                    dShift = bk[ni]._x - anchorX;
+                }
             }
+            if (!isFinite(dShift) && prevBkArr.length && bk.length) {
+                dShift = bk[bk.length - 1]._x - prevBkArr[prevBkArr.length - 1]._x;
+            }
+            if (isFinite(dShift)) shiftViewportBy(dShift);
         };
     }
 
@@ -8279,11 +8510,25 @@ function attachRenkoLayer(engine) {
             layer.frozenSize = 0;
             layer.frozenSizes = null;
             layer.bk = null;
+            layer.bkPrev = null;      // V462
+            layer.provFrom = 0;       // V462
         }
         return origClear();
     };
 
     window.__renkoCtx = { engine, store, layer, isOn: renkoIsOn, brickSize: () => layer.frozenSize };
+    // V464 — repack at the CURRENT store interval (called from
+    // ChartAPI.setIntervalMs): adapters loadHistory before setIntervalMs,
+    // so the staircase can sit at a stale step; rebuilding from the shadow
+    // re-packs the slots in place (epoch bump invalidates tick caches).
+    layer.repack = function () {
+        if (!layer.src.length) return;
+        const bk = bricks(layer.src);
+        if (bk && bk.length) rebuildStore(bk);
+    };
+    window.__renkoRepack = function () {
+        try { const C = window.__renkoCtx; if (C && C.layer && typeof C.layer.repack === 'function' && C.isOn()) C.layer.repack(); } catch (_) {}
+    };
 }
 // scope-safe handle: the Engine class may live in another script scope,
 // so the attach is reachable both lexically and via window.
@@ -17537,7 +17782,27 @@ class DataStore {
         {
             const _lay = this.__renkoLayer || null;
             const _on = (typeof window !== 'undefined' && typeof window.renkoIsOn === 'function' && window.renkoIsOn());
-            if (_lay && _on && _lay.bk && _lay.bk.length === this.size) _rkBk = _lay.bk;
+            // V462 — tail alignment: after the ring store trims its front
+            // (size capped at maxCapacity), layer.bk is LONGER than the
+            // store and the bricks align to its tail. The old strict
+            // equality silently dropped all renko metadata (backtests fell
+            // back to grid prices) once the ring filled.
+            if (_lay && _on && _lay.bk && _lay.bk.length >= this.size) _rkBk = _lay.bk;
+        }
+        const _rkOff = _rkBk ? (_rkBk.length - this.size) : 0;
+        // V464 — the length gate above is all-or-nothing: if the store ever
+        // holds MORE points than layer.bk (bulk-inject appends, any path
+        // bypassing the layer wrappers), renko metadata vanished entirely
+        // and every backtest fill fell back to the brick-body close (the
+        // «dot always on the brick close» symptom on fresh runs). Stamp by
+        // packed-_x identity instead — exact at any length relation.
+        let _rkMap = null;
+        if (!_rkBk && _lay && _on && _lay.bk && _lay.bk.length) {
+            _rkMap = new Map();
+            for (let _bi = 0; _bi < _lay.bk.length; _bi++) {
+                const _bb = _lay.bk[_bi];
+                if (_bb && isFinite(+_bb._x)) _rkMap.set(+_bb._x, _bb);
+            }
         }
         for (let i = 0; i < this.size; i++) {
             const pi = this.getPhysicalIndex(i);
@@ -17550,14 +17815,15 @@ class DataStore {
                 vol:   volSeries ? volSeries.data[pi] : 0,
                 price: cs.data[pi],
             };
-            if (_rkBk) {
-                const b = _rkBk[i];
+            {
+                const b = _rkBk ? _rkBk[_rkOff + i] : (_rkMap ? _rkMap.get(+this.x[pi]) : null);
                 if (b) {
                     const sc = +b._srcClose;
                     if (isFinite(sc) && sc > 0) {
                         r._srcO = +b._srcO; r._srcH = +b._srcH; r._srcL = +b._srcL;
                         r._srcClose = sc; r._wl = +b._wl; r._wh = +b._wh;
                         r._srcT = isFinite(+b.time) ? +b.time : NaN;
+                        r._srcI = +b._srcI; r._bIdx = +b._bIdx; r._bCnt = +b._bCnt;   // V462
                     }
                 }
             }
@@ -17986,21 +18252,24 @@ class SeriesBackedDataStore extends DataStore {
         //     same slice → real wick ranges are included in the Y scale.
         try {
             const RK = (typeof window !== 'undefined') ? window.__renkoCtx : null;
+            // V462 — tail alignment (ring-trimmed store): bk may be longer
+            // than the store; logical index i maps to bk[bkOff + i].
             if (RK && typeof RK.isOn === 'function' && RK.isOn() && RK.layer && RK.layer.bk &&
-                RK.layer.bk.length === this.size && slice.count > 0) {
+                RK.layer.bk.length >= this.size && slice.count > 0) {
                 const bk = RK.layer.bk;
+                const bkOff = bk.length - this.size;
                 const ep = RK.layer.bkEpoch | 0;
                 for (const id in slice.seriesSlices) {
                     const ss = slice.seriesSlices[id];
                     if (!ss || !ss.openData || ss.config?.type !== 'candlestick') continue;
                     ss._renkoBK = bk;
-                    ss._bkBase  = iMin;
+                    ss._bkBase  = iMin + bkOff;   // V462 — tail offset
                     if (ss.config.renkoWickMode === true) {
                         if (!this._renkoWickCache || this._renkoWickCache.epoch !== ep ||
                             this._renkoWickCache.len !== this.size) {
                             const wh = new Float64Array(this.size), wl = new Float64Array(this.size);
                             for (let i = 0; i < this.size; i++) {
-                                const b = bk[i];
+                                const b = bk[bkOff + i];   // V462
                                 const wH = b ? +b._wh : NaN, wL = b ? +b._wl : NaN;
                                 wh[i] = isFinite(wH) ? wH : NaN;
                                 wl[i] = isFinite(wL) ? wL : NaN;
@@ -20217,6 +20486,13 @@ CE.registerModule('ce-data-layer', ['ce-infra', 'ce-math-utils', 'ce-config'], [
  */
 const _diCache = { xMin: NaN, xMax: NaN, intervalMs: null, result: 1 };
 function computeDataInterval(xData, iMin, iMax, intervalMs) {
+    // V464 — RENKO: brick slots are PACKED at the layer step, which can lag
+    // the config TF interval (loadHistory-before-setIntervalMs ordering).
+    // Bar widths must follow the ACTUAL slot spacing (sampled — the same
+    // value CandlestickRenderer effectively uses via computeBarWidth);
+    // sizing volume bars from the TF interval made them dwarf and overlap
+    // the bricks whenever the steps diverged.
+    if (typeof renkoIsOn === 'function' && renkoIsOn()) intervalMs = null;
     // Cache hit: same visible range AND same intervalMs → reuse
     if (xData[iMin] === _diCache.xMin
         && xData[iMax] === _diCache.xMax
@@ -30084,7 +30360,7 @@ class ZigZagBrick extends IndicatorBrick {
                     if (h > extPrice) { extPrice = h; extIdx = i; }
                     // Check for structure break: price made a new low below the
                     // last swing low. This confirms the high pivot.
-                    if (l < lastSwingLow && lastSwingLow !== Infinity && i - extIdx >= 1) {
+                    if (l < lastSwingLow && lastSwingLow !== Infinity && i - extIdx >= backstep) {
                         pivots.push({ idx: extIdx, price: extPrice, isHigh: true });
                         lastSwingHigh = extPrice;
                         trend = -1;
@@ -30097,7 +30373,7 @@ class ZigZagBrick extends IndicatorBrick {
                     if (l < extPrice || extPrice === 0) { extPrice = l; extIdx = i; }
                     // Check for structure break: price made a new high above the
                     // last swing high. This confirms the low pivot.
-                    if (h > lastSwingHigh && lastSwingHigh !== -Infinity && i - extIdx >= 1) {
+                    if (h > lastSwingHigh && lastSwingHigh !== -Infinity && i - extIdx >= backstep) {
                         pivots.push({ idx: extIdx, price: extPrice, isHigh: false });
                         lastSwingLow = extPrice;
                         trend = 1;
@@ -30121,7 +30397,7 @@ class ZigZagBrick extends IndicatorBrick {
                     // For 'atr'/'points' mode, thresh is a price difference — convert to ratio.
                     const threshRatio = (mode === 'percent') ? thresh : (extPrice > 0 ? thresh / extPrice : Infinity);
                     const retracement = extPrice > 0 ? (extPrice - l) / extPrice : 0;
-                    if (retracement >= threshRatio && i - extIdx >= 1) {
+                    if (retracement >= threshRatio && i - extIdx >= backstep) {
                         pivots.push({ idx: extIdx, price: extPrice, isHigh: true });
                         lastPivotIdx = extIdx;
                         lastPivotPrice = extPrice;
@@ -30136,7 +30412,7 @@ class ZigZagBrick extends IndicatorBrick {
                     const denom = Math.max(Math.abs(extPrice), 0.0001);
                     const threshRatio = (mode === 'percent') ? thresh : thresh / denom;
                     const retracement = (h - extPrice) / denom;
-                    if (retracement >= threshRatio && i - extIdx >= 1) {
+                    if (retracement >= threshRatio && i - extIdx >= backstep) {
                         pivots.push({ idx: extIdx, price: extPrice, isHigh: false });
                         lastPivotIdx = extIdx;
                         lastPivotPrice = extPrice;
@@ -58773,6 +59049,17 @@ class SourceAPI {
         // reporting 60000ms — every anchor TF would look "HTF" relative to
         // the stale 1m value, even '5m' (which is now actually LTF).
         if (this._ctx?.dataStore) this._ctx.dataStore.intervalMs = ms;
+        // V464 — RENKO packed-step sync: adapters call loadHistory() BEFORE
+        // setIntervalMs() (the V37 ordering below), so the brick staircase
+        // was packed at the PREVIOUS interval while the renderers size bars
+        // from the config interval — volume bars dwarfed/overlapped the
+        // bricks and the axis mapping drifted until the next rebuild (the
+        // zoom-out "jump" + self-fixing volumes). Repack from the shadow
+        // at the new step (no viewport shift — TF switches/boot reset the
+        // view anyway).
+        try {
+            if (typeof window !== 'undefined' && window.renkoIsOn && window.renkoIsOn() && typeof window.__renkoRepack === 'function') window.__renkoRepack();
+        } catch (_) {}
         // V49n-MTF: update MultiTfDataManager's chart TF so it knows the
         // primary TF and can skip it for anchor fetches. Reverse-lookup the
         // TF string from the interval (e.g. 60000 → '1m', 3600000 → '1h').
@@ -74613,7 +74900,17 @@ class WebSocketExchangeAdapter extends DataSourceAdapter {
         const range = this.chartApi.getDataRange();
         if (range.count === 0) return 0;
 
-        const firstX = range.firstX;
+        let firstX = range.firstX;
+        // V462 — RENKO: the store's first slot is a packed BRICK time, not
+        // the earliest SOURCE bar (and ring trim shifts it further). Asking
+        // the exchange for endTime=firstX-1 against that axis overlaps the
+        // shadow head → duplicated segments on prepend. Use the shadow's
+        // real earliest source bar instead.
+        if (typeof renkoIsOn === 'function' && renkoIsOn() && typeof window !== 'undefined' &&
+            window.__renkoCtx && window.__renkoCtx.layer && window.__renkoCtx.layer.src &&
+            window.__renkoCtx.layer.src.length) {
+            firstX = +window.__renkoCtx.layer.src[0]._x;
+        }
         if (!isFinite(firstX) || firstX <= 0) {
             console.warn(`${this.constructor.name}.loadMoreHistory: invalid firstX=${firstX} — aborting`);
             return 0;
@@ -74669,6 +74966,9 @@ class WebSocketExchangeAdapter extends DataSourceAdapter {
                     // simply not re-trigger for the served range.
                     let olderCandles = [];
                     for (let i = entry.candles.length - 1; i >= 0; i--) {
+                        // V463 — skip brick-export rows (_srcClose) from a
+                        // poisoned cache entry: they are not source candles.
+                        if (isFinite(+entry.candles[i]._srcClose)) continue;
                         if (entry.candles[i]._x < firstX) {
                             olderCandles.unshift(entry.candles[i]);
                             // Take up to 4× the requested limit — gives
@@ -79394,7 +79694,14 @@ class RatioAdapter extends DataSourceAdapter {
         const range = this.chartApi.getDataRange();
         if (range.count === 0) return 0;
 
-        const firstX = range.firstX;
+        let firstX = range.firstX;
+        // V462 — RENKO: see the main adapter — the packed first-brick slot
+        // is not the shadow's earliest source bar; ask by the shadow.
+        if (typeof renkoIsOn === 'function' && renkoIsOn() && typeof window !== 'undefined' &&
+            window.__renkoCtx && window.__renkoCtx.layer && window.__renkoCtx.layer.src &&
+            window.__renkoCtx.layer.src.length) {
+            firstX = +window.__renkoCtx.layer.src[0]._x;
+        }
         if (!isFinite(firstX) || firstX <= 0) {
             console.warn('RatioAdapter.loadMoreHistory: invalid firstX=', firstX);
             return 0;
@@ -87434,6 +87741,16 @@ class DataSourceOrchestrator {
                     this._lastLazyCheckXMin = null;
                     this._lastLazyCheckXMax = null;
                 }
+                // V463 — count===0 must ALSO clear the dedup: it is stamped
+                // BEFORE loadMoreHistory runs, so a rate-limited / stale-gen
+                // 0 left checkLazyLoad deduped forever («lazy однажды не
+                // сработал» — no retry until the user jiggled the pan). The
+                // debounce timer still throttles retries; a truly-exhausted
+                // history sets _allHistoryLoaded and stops the chain above.
+                if (!count) {
+                    this._lastLazyCheckXMin = null;
+                    this._lastLazyCheckXMax = null;
+                }
                 if (count > 0) {
                     if (this._markAllDirty) this._markAllDirty();
                     if (this._requestRender) this._requestRender();
@@ -87448,6 +87765,8 @@ class DataSourceOrchestrator {
                 }
             }).catch(err => {
                 this._lazyLoadSettling = false;
+                this._lastLazyCheckXMin = null;   // V463 — retry next frame (debounce-throttled)
+                this._lastLazyCheckXMax = null;
                 if (__dbg) devLog('[lazy-load] ERROR', { error: err.message });
                 console.warn('Lazy load failed:', err);
             });
@@ -93427,6 +93746,7 @@ class ChartFactory {
                         r._srcO = +c._srcO; r._srcH = +c._srcH; r._srcL = +c._srcL;
                         r._srcClose = +c._srcClose; r._wl = +c._wl; r._wh = +c._wh;
                         r._srcT = +c._srcT;
+                        r._srcI = +c._srcI; r._bIdx = +c._bIdx; r._bCnt = +c._bCnt;   // V462
                     }
                     return r;
                 });
@@ -140942,9 +141262,13 @@ class StrategyRunner {
                 // bar CLOSE is a genuine intrabar round trip.
                 if (
                   this.position.side !== 'flat' &&
-                  !sessionMode &&
-                  this.realBar() === this.position.entryBar &&
-                  this.ruleWouldUndoPosition(rule.action)
+                  this.ruleWouldUndoPosition(rule.action) &&
+                  ((!sessionMode && this.realBar() === this.position.entryBar) ||
+                    // V463 — renko: a position opened by THIS donor bar (all
+                    // its bricks fill at the donor close) cannot be undone
+                    // by a later brick of the SAME donor bar either — that
+                    // would book a same-price round trip inside one candle.
+                    this._rkSameEntryBar(candle))
                 ) {
                   continue;   // skip execution AND rule-state update
                 }
@@ -140971,6 +141295,12 @@ class StrategyRunner {
             if (this.shouldEvaluateRule(rule, candle)) {
               try {
                 if (this.traceRuleCondition(rule, candle)) {
+                  // V463 — renko session mode: fills land on the donor CLOSE,
+                  // so an exit/flip by a later brick of the entry's donor bar
+                  // is the same fake same-price round trip as in default
+                  // mode. Same guard, both phases.
+                  if (this.position.side !== 'flat' && this._rkSameEntryBar(candle) &&
+                      this.ruleWouldUndoPosition(rule.action)) continue;
                   this.executeAction(rule.action, rule.name, candle);
                   this._lastReason = null;
                   this.updateRuleState(rule, candle);
@@ -149215,7 +149545,7 @@ class StrategyRunner {
       pos.size     = (notionalBefore * f) / pos.avgPrice;
       // V440 — silent rescale: no order, but the size grew at THIS close —
       // the honest anchor for the «last move» percent at close.
-      pos.lastFillPrice = candle.close;
+      pos.lastFillPrice = this._renkoRealBase(candle);   // V462 — renko: edge fill basis
       pos.lastFillTime  = candle.time;
       pos.leverage = (pos.size * pos.avgPrice) / pos.cost;
       if (pos.leverage > this.maxPosLev) this.maxPosLev = pos.leverage;
@@ -149321,7 +149651,19 @@ class StrategyRunner {
   // order would get.
   _renkoRealBase(candle) {
     const s = +candle._srcClose;
-    if (isFinite(s) && s > 0) return s;
+    if (isFinite(s) && s > 0) {
+      // V463 — back to the REAL donor-bar close (V462's far-edge fill made
+      // every execution land exactly on the brick's grid close — the user
+      // rightly flagged it as near-impossible: a brick is born when its
+      // donor candle CLOSES, and the asset's real price at that moment is
+      // the donor close, which coincides with the grid edge only by luck
+      // (< 1 size remainder on the batch's LAST brick; whole sizes on
+      // earlier bricks of an impulse batch). Fills use _srcClose in both
+      // phases (a brick has no open phase — it appears at the donor close).
+      // Intra-batch round trips at this single price are blocked by the
+      // donor-bar guards (_rkSkipProtective + the loop's undo guard).
+      return s;
+    }
     return this.fillBase != null ? this.fillBase : candle.close;
   }
   // Bricks whose completion bar IS the entry's completion bar: their whole
@@ -149333,11 +149675,29 @@ class StrategyRunner {
     const est = this.position && this.position.entrySrcT;
     return est != null && isFinite(+candle._srcT) && +candle._srcT === +est;
   }
+  // V463 — protective checks skip the WHOLE entry donor bar again: the
+  // entry fills at that bar's CLOSE (_srcClose), so every brick minted by
+  // it — before, at, and after the entry brick — was traversed BEFORE the
+  // fill. (V462's edge-fill model tested post-entry siblings inside the
+  // entry bar; with _srcClose fills that range predates the fill.) The
+  // first honest test is the next donor bar's first brick, whose lifetime
+  // covers every quiet bar in between too. Regular candles: _srcT absent
+  // → never skips (the loop's own entryBar guard governs them).
+  _rkSkipProtective(candle) {
+    return this._rkSameEntryBar(candle);
+  }
   // Real extremes for trigger checks: _wh/_wl (the brick's lifetime range —
   // every source bar since the previous brick through the completion bar),
   // _srcO for gap fills. Regular candles fall back to their own OHLC.
   _rkRealEx(candle) {
     const wh = +candle._wh, wl = +candle._wl, so = +candle._srcO;
+    // V463 — lifetime extremes for ALL bricks (the V462 sibling-segment
+    // restriction is reverted with the edge-fill model: with _srcClose
+    // fills a brick is only knowable at its donor close, and its lifetime
+    // range — quiet bars since the previous mint through the donor close —
+    // is exactly the real range the market traversed while this brick was
+    // forming; stops tested against it can fire at the donor close, never
+    // before the information existed).
     return {
       high: (isFinite(wh) && wh > 0) ? wh : candle.high,
       low:  (isFinite(wl) && wl > 0) ? wl : candle.low,
@@ -149413,6 +149773,7 @@ class StrategyRunner {
       this.position.entryBar   = this.realBar();
       this.position.entryTime  = candle.time;
       this.position.entrySrcT  = isFinite(+candle._srcT) ? +candle._srcT : null;   // V461 — real completion bar of the entry brick
+      this.position.entryBrickIdx = this.realBar();   // V462 — brick index of the entry (protective-skip boundary)
       this.position.entries    = 1;
       this.position.cost       = amountToSpend;
       this.position.partialFired = {};
@@ -149574,6 +149935,7 @@ class StrategyRunner {
       this.position.entryBar   = this.realBar();
       this.position.entryTime  = candle.time;
       this.position.entrySrcT  = isFinite(+candle._srcT) ? +candle._srcT : null;   // V461 — real completion bar of the entry brick
+      this.position.entryBrickIdx = this.realBar();   // V462
       this.position.entries    = 1;
       this.position.cost       = margin;
       // V440 — first move of a fresh short (see executeBuyWithAmount).
@@ -149658,7 +150020,10 @@ class StrategyRunner {
   // Buy back `size` units to close (part of) a short. Market fill.
   executeCoverSize(sizeToCover, ruleName, candle, forced = false) {
     if (this.position.side !== 'short' || this.position.size <= 0) return;
-    const basePrice = this._renkoRealBase(candle);
+    // V462 — end_of_test settles at the END of the last source bar: its
+    // real close, not a brick edge.
+    const basePrice = (ruleName === 'end_of_test' && isFinite(+candle._srcClose) && +candle._srcClose > 0)
+      ? +candle._srcClose : this._renkoRealBase(candle);
     // Covering = a market BUY — slippage pushes the fill UP.
     const price = basePrice * (1 + this.options.slippage / 100);
     this.executeCoverAtPrice(sizeToCover, price, ruleName, candle, forced);
@@ -149802,7 +150167,9 @@ class StrategyRunner {
     // Session mode mixed rules (a rule that both closes and buys) can
     // run in the OPEN phase — they fill at the bar's open price then.
     // The regular CLOSE phase (and default mode) fills at the close.
-    const basePrice = this._renkoRealBase(candle);
+    // V462 — end_of_test settles at the last source bar's real close.
+    const basePrice = (ruleName === 'end_of_test' && isFinite(+candle._srcClose) && +candle._srcClose > 0)
+      ? +candle._srcClose : this._renkoRealBase(candle);
     const price      = basePrice * (1 - this.options.slippage / 100);
     const revenue    = actualSize * price;
     const fee        = revenue * (this.options.feePercent / 100);
@@ -149893,10 +150260,9 @@ class StrategyRunner {
   checkLiquidation(candle) {
     const pos = this.position;
     if ((pos.side !== 'long' && pos.side !== 'short') || pos.size <= 0) return;
-    // V461 — renko: skip the entry's own completion bar (its whole range
-    //   predates the fill at that close) and test the REAL lifetime
-    //   extremes when present; regular candles fall back bit-for-bit.
-    if (this._rkSameEntryBar(candle)) return;
+    // V462 — renko: skip bricks up to & incl. the entry brick; test the
+    //   REAL ranges after it; regular candles fall back bit-for-bit.
+    if (this._rkSkipProtective(candle)) return;
     const _rkEx = this._rkRealEx(candle);
     // Run off the position's EFFECTIVE leverage: a position that the
     // strategy de-levered to 1× mid-trade is immune to liquidation
@@ -149978,12 +150344,11 @@ class StrategyRunner {
     const pos = this.position;
     if ((pos.side !== 'long' && pos.side !== 'short') || pos.size <= 0) return;
 
-    // V461 — RENKO: bricks whose completion bar IS the entry's completion
-    //   bar are skipped — their real lifetime range (and their grid edges)
-    //   was traversed BEFORE the fill at that bar's close; the entry moment
-    //   IS the end of that range, so the honest first test is the next
-    //   source bar's bricks. Regular candles: _srcT absent → never skips.
-    if (this._rkSameEntryBar(candle)) return;
+    // V462 — RENKO: bricks up to & incl. the entry brick are skipped
+    //   (traversed before/at the fill); later bricks — including the rest
+    //   of the entry's own source candle — are tested on their real
+    //   traversed segments. Regular candles: _srcClose absent → no skip.
+    if (this._rkSkipProtective(candle)) return;
 
     // V461 — real extremes when the bar is a renko brick (_wh/_wl = the
     //   brick's LIFETIME range, _srcO = the completion bar's open for gap
@@ -150226,7 +150591,10 @@ class StrategyRunner {
         case 'percent': {
           const pct = Math.min(100, Math.max(0, amountSpec.value || 0));
           if (amountSpec.target === 'pos') {
-            return this.position.size * candle.close * (pct / 100);
+            // V463 — renko: size %-of-position off the REAL donor close, not
+            // the brick's grid close (they differ by up to whole sizes).
+            const _px = (isFinite(+candle._srcClose) && +candle._srcClose > 0) ? +candle._srcClose : candle.close;
+            return this.position.size * _px * (pct / 100);
           }
           // Default (and explicit %bal): percent of free balance
           return this.balance * (pct / 100);
@@ -150256,8 +150624,11 @@ class StrategyRunner {
           // Clamp to [0, 100] — sell(150%) must not exceed the position
           return this.position.size *
             (Math.min(100, Math.max(0, amountSpec.value || 0)) / 100);
-        case 'currency':
-          return candle.close > 0 ? (amountSpec.value || 0) / candle.close : 0;
+        case 'currency': {
+          // V463 — renko: convert at the real donor close (see above).
+          const _px = (isFinite(+candle._srcClose) && +candle._srcClose > 0) ? +candle._srcClose : candle.close;
+          return _px > 0 ? (amountSpec.value || 0) / _px : 0;
+        }
         default:
           return this.extractNumber(amountSpec) || this.position.size;
       }
@@ -165599,20 +165970,32 @@ function buildRenkoSeries(candles, opts) {
     let openRef = NaN;  // the open of the last brick (the reversal anchor)
     let pendLo = Infinity;   // lifetime-range accumulator: union of [L,H] of
     let pendHi = -Infinity;  // the bars strictly after the last minting bar
+    let pendVol = 0;         // V463 — same lifetime idea for VOLUME: quiet/gap
+    // bars since the last mint accumulate here and land on the next brick
     for (let bi = 0; bi < candles.length; bi++) {
         const c = candles[bi];
+        const vol0 = isFinite(+c.volume) ? +c.volume : (isFinite(+c.vol) ? +c.vol : 0);   // V463
         const px = +c.close;
-        if (!isFinite(px)) continue;   // gap bar — no brick decisions
+        const hi0 = isFinite(+c.high) ? +c.high : NaN;
+        const lo0 = isFinite(+c.low) ? +c.low : NaN;
+        if (!isFinite(px)) {
+            // V462 — gap bar: no brick decision, but its REAL range still
+            // belongs to the next brick's lifetime (it used to vanish).
+            if (isFinite(lo0) && lo0 < pendLo) pendLo = lo0;
+            if (isFinite(hi0) && hi0 > pendHi) pendHi = hi0;
+            pendVol += vol0;   // V463
+            continue;
+        }
         // V461 — per-bar size: a dynamic sizes array wins over the scalar;
         // a bad slot (NaN/≤0) falls back to the scalar so it can never kill
         // the staircase. All bricks minted by ONE bar share that bar's size.
         let sz = size;
         if (sizes) { const s = +sizes[bi]; if (isFinite(s) && s > 0) sz = s; }
         if (!(sz > 0)) continue;
-        const hi = isFinite(+c.high) ? +c.high : px;
-        const lo = isFinite(+c.low) ? +c.low : px;
+        const hi = isFinite(hi0) ? hi0 : px;
+        const lo = isFinite(lo0) ? lo0 : px;
         const t = isFinite(+c._x) ? +c._x : (isFinite(+c.time) ? +c.time : bi);
-        const vol = isFinite(+c.volume) ? +c.volume : (isFinite(+c.vol) ? +c.vol : 0);
+        const vol = vol0;   // V463
         const made = [];
         let guard = 0;
         let seededThisBar = false;
@@ -165641,7 +166024,15 @@ function buildRenkoSeries(candles, opts) {
             const w1Lo = Math.min(pendLo, lo);
             const w1Hi = Math.max(pendHi, hi);
             const srcO = isFinite(+c.open) ? +c.open : px;
+            // V463 — VOLUME PARTITION: the donor bar's volume is split
+            // evenly across the bricks it minted (stamping the full volume
+            // on every brick multiplied a batch day's volume by its brick
+            // count — OBV/MFI/VWAP lied by that factor); the first brick
+            // additionally carries pendVol (quiet/gap bars since the
+            // previous mint, mirroring the _wl/_wh lifetime).
+            const volShare = vol / made.length;
             for (let j = 0; j < made.length; j++) {
+                const bvol = j === 0 ? pendVol + volShare : volShare;
                 const b = made[j];
                 const o = b.o, cl = b.cl;
                 const bHi = Math.max(o, cl), bLo = Math.min(o, cl);
@@ -165652,22 +166043,27 @@ function buildRenkoSeries(candles, opts) {
                 out.push({
                     _x: tt, time: t,
                     open: o, high: bHi, low: bLo, close: cl,
-                    vol, volume: vol,
+                    vol: bvol, volume: bvol,
                     _brick: 1,
                     // REAL price context (honest fills / protective exits):
                     _srcO: srcO, _srcH: hi, _srcL: lo, _srcClose: px,
                     // REAL lifetime price range (wick mode / real stops):
                     _wl: wl, _wh: wh,
+                    // V462 — provenance tags: donor-bar index + position/size
+                    // of this mint batch (provisional reconciliation in the
+                    // UI layer; segment-real stops in the runner).
+                    _srcI: bi, _bIdx: j, _bCnt: made.length,
                 });
             }
-            pendLo = Infinity; pendHi = -Infinity;
+            pendLo = Infinity; pendHi = -Infinity; pendVol = 0;
         } else if (seededThisBar) {
             // the seed bar's own range predates the staircase — excluded
-            pendLo = Infinity; pendHi = -Infinity;
+            pendLo = Infinity; pendHi = -Infinity; pendVol = 0;
         } else {
             // quiet bar — its range belongs to the NEXT brick's lifetime
             if (lo < pendLo) pendLo = lo;
             if (hi > pendHi) pendHi = hi;
+            pendVol += vol;   // V463
         }
     }
     return out;
@@ -166659,6 +167055,9 @@ window.__dslMarksV375 = (function () {
         // inside the recent wick distribution. Falls back to the side word
         // when the strategy has no cross-family conditions.
         showRisk: true,
+        // V462 — small dot at the exact execution price of the trade
+        // (on renko bricks: on the brick's far edge, often outside the body)
+        showExecDot: true,
         colors: {},                        // side → '#rrggbb' override, missing = built-in default
     };
     const _HEX_RE = /^#[0-9a-fA-F]{6}$/;
@@ -166674,6 +167073,7 @@ window.__dslMarksV375 = (function () {
             if (typeof raw.showLev === 'boolean') c.showLev = raw.showLev;
             if (typeof raw.showPnl === 'boolean') c.showPnl = raw.showPnl;
             if (typeof raw.showRisk === 'boolean') c.showRisk = raw.showRisk;   // V447
+            if (typeof raw.showExecDot === 'boolean') c.showExecDot = raw.showExecDot;   // V462
             if (raw.colors && typeof raw.colors === 'object') {
                 for (const k of SIDE_KEYS) {
                     if (typeof raw.colors[k] === 'string' && _HEX_RE.test(raw.colors[k])) c.colors[k] = raw.colors[k];
@@ -166839,6 +167239,9 @@ window.__dslMarksV375 = (function () {
                 from: (isFinite(Number(s.from)) && Number(s.from) > 0) ? Number(s.from) : 0,
                 to: (isFinite(Number(s.to)) && Number(s.to) > 0) ? Number(s.to) : 0,
                 special,
+                // V462 — the exact execution price (fill incl. slippage):
+                // the marks renderer paints a small dot there when enabled.
+                px: (isFinite(Number(s.price)) && Number(s.price) > 0) ? Number(s.price) : null,
                 // V439 — the closed part's realized PnL (quote currency) on
                 // exit marks + the silent-retarget flag for ▲ LEV styling
                 pnl: (isFinite(Number(s.pnl)) ? Number(s.pnl) : null),
@@ -166912,7 +167315,7 @@ window.__dslMarksV375 = (function () {
             if (!state.active) { localStorage.removeItem(LS_DATA); return; }
             const a = state.active;
             const rec = {
-                v: 1,
+                v: 2,   // V464: v2 = renko fills at _srcClose (v1 px may be V462 edge fills)
                 sym: a.sym, tf: a.tf, name: a.name, barMs: a.barMs,
                 savedStamp: a.savedStamp || '', savedAt: Date.now(),
                 // V384: ownership rides along with the record
@@ -166921,7 +167324,7 @@ window.__dslMarksV375 = (function () {
                 risks: a.risks || null, code: a.code ? String(a.code).slice(0, 131072) : null,
                 risksParams: a.risksParams || null,
                 marks: a.marks.slice(0, MAX_MARKS).map((m) =>
-                    [m.tMs, m.lo, m.hi, m.side, String(m.rule || '').slice(0, 40), m.lev || 0, m.special || '', m.from || 0, m.to || 0]),
+                    [m.tMs, m.lo, m.hi, m.side, String(m.rule || '').slice(0, 40), m.lev || 0, m.special || '', m.from || 0, m.to || 0, m.px || 0]),
             };
             localStorage.setItem(LS_DATA, JSON.stringify(rec));
         } catch (_) {}
@@ -166936,7 +167339,7 @@ window.__dslMarksV375 = (function () {
             const raw = localStorage.getItem(LS_DATA);
             if (raw) rec = JSON.parse(raw);
         } catch (_) { rec = null; }
-        if (!rec || rec.v !== 1 || !Array.isArray(rec.marks) || !rec.marks.length) return null;
+        if (!rec || (rec.v !== 1 && rec.v !== 2) || !Array.isArray(rec.marks) || !rec.marks.length) return null;
         const marks = [];
         for (const r of rec.marks) {
             if (!Array.isArray(r) || r.length < 4) continue;
@@ -166945,6 +167348,7 @@ window.__dslMarksV375 = (function () {
                 side: String(r[3] || ''), rule: String(r[4] || ''),
                 lev: Number(r[5]) || 0, special: r[6] ? String(r[6]) : null,
                 from: Number(r[7]) || 0, to: Number(r[8]) || 0,
+                px: (Number(r[9]) > 0 ? Number(r[9]) : null),   // V462 (absent in legacy records)
             };
             if (!isFinite(m.tMs)) continue;
             const st = styleOf(m);
@@ -166953,7 +167357,34 @@ window.__dslMarksV375 = (function () {
             marks.push(m);
         }
         if (!marks.length) return null;
-        marks.sort((a, b) => a.tMs - b.tMs);
+            // V464 — stale-dot purge: v1 records persisted by V462-era runs
+            // carry EDGE fills (px == brick close/open) from the reverted
+            // edge-fill model, and the V447 refresher only recomputes risks
+            // — never the marks — so those dots would sit on brick closes
+            // forever. While renko is live, a px inside the brick body but
+            // far from the donor close (_srcClose) is such an artifact:
+            // drop the dot (re-running the strategy repaints honest fills).
+            try {
+                if (rec.v < 2 && ((typeof renkoIsOn === 'function' && renkoIsOn()) || (typeof window !== 'undefined' && typeof window.renkoIsOn === 'function' && window.renkoIsOn()))) {
+                    const _rkC = (typeof window !== 'undefined') ? window.__renkoCtx : null;
+                    const _bk = _rkC && _rkC.layer && _rkC.layer.bk;
+                    if (_bk && _bk.length) {
+                        const _byX = new Map();
+                        for (const _b of _bk) if (_b && isFinite(+_b._x)) _byX.set(+_b._x, _b);
+                        for (const m of marks) {
+                            if (!(m.px > 0)) continue;
+                            const b = _byX.get(m.tMs);
+                            if (!b) continue;
+                            const sc = +b._srcClose;
+                            if (!(isFinite(sc) && sc > 0)) continue;
+                            if (Math.abs(m.px - sc) / sc <= 0.005) continue;   // honest _srcClose fill (±slippage)
+                            const lo = Math.min(+b.open, +b.close), hi = Math.max(+b.open, +b.close);
+                            if (m.px >= lo * 0.995 && m.px <= hi * 1.005) m.px = null;   // edge-fill artifact
+                        }
+                    }
+                }
+            } catch (_) {}
+            marks.sort((a, b) => a.tMs - b.tMs);
         state.active = {
             sym: String(rec.sym || '').toUpperCase(),
             tf: String(rec.tf || '').toLowerCase(),
@@ -167342,6 +167773,8 @@ window.__dslMarksV375 = (function () {
                 '<label title="Write the ×leverage tag on entries and lev dots"><input type="checkbox" data-k="showLev">×lev</label>' +
                 // V447 — flip risk on the newest entry of each side
                 '<label title="V447 — on the newest entry of each side write the FLIP RISK instead of BUY/SHORT: the exact adverse price move (in %) that flips the entry cross back at the next bar + its percentile among the recent wicks. Recomputed on every new candle. Non-crossing strategies keep the side word"><input type="checkbox" data-k="showRisk">risk</label>' +
+                // V462 — exec dot toggle
+                '<label title="V462 — draw a small dot at the exact execution price of every trade (the fill price incl. slippage; on Renko bricks it sits on the brick edge where the trade fired)"><input type="checkbox" data-k="showExecDot">exec●</label>' +
             '</div>' +
             '<div class="mp-slider"><span>Text</span><input type="range" data-k="textAlpha" min="30" max="100" step="2" title="Label text transparency">' +
                 '<span class="mp-val"></span><input type="color" data-k="textColor" title="Label text color"></div>' +
@@ -167646,6 +168079,27 @@ window.__dslMarksV375 = (function () {
                 octx.lineTo(x + 5, y + 4);
                 octx.closePath();
                 octx.fill();
+            }
+            // V462 — execution dot: a small point exactly where the trade
+            // filled (signal.price — the real fill, slippage included; on
+            // renko bricks that is the donor candle's real close, usually
+            // OFF the brick body — V463 restored _srcClose fills).
+            // Drawn under the text lanes, above the triangle.
+            if (state.cfg.showExecDot !== false && isFinite(+m.px) && +m.px > 0) {
+                try {
+                    const yPx = yS.valToPix(+m.px);
+                    if (yPx >= top - 4 && yPx <= bot + 4) {
+                        octx.beginPath();
+                        octx.arc(x, yPx, 2.3, 0, 6.2832);
+                        octx.fillStyle = mcol;
+                        octx.fill();
+                        octx.lineWidth = 1;
+                        octx.strokeStyle = 'rgba(10,12,16,0.85)';
+                        octx.stroke();
+                        octx.fillStyle = mcol;
+                        octx.strokeStyle = mcol;
+                    }
+                } catch (_) {}
             }
             // V395 label — THE ZOOM GATE IS GONE. The live zoom sweep proved the
             // real root cause: at the user's working view (the whole 1000-bar
@@ -175733,6 +176187,7 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset, ini
                 r._srcO = +c._srcO; r._srcH = +c._srcH; r._srcL = +c._srcL;
                 r._srcClose = +c._srcClose; r._wl = +c._wl; r._wh = +c._wh;
                 r._srcT = +c._srcT;
+                r._srcI = +c._srcI; r._bIdx = +c._bIdx; r._bCnt = +c._bCnt;   // V462
             }
             return r;
         });
@@ -177736,6 +178191,7 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset, ini
                 rr._srcO = +c._srcO; rr._srcH = +c._srcH; rr._srcL = +c._srcL;
                 rr._srcClose = +c._srcClose; rr._wl = +c._wl; rr._wh = +c._wh;
                 rr._srcT = +c._srcT;
+                rr._srcI = +c._srcI; rr._bIdx = +c._bIdx; rr._bCnt = +c._bCnt;   // V462
             }
             candles.push(rr);
             if (x >= x1Incl) yRef.set(x, [c.low, c.high]);
@@ -180286,5 +180742,6 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset, ini
     };
 })();
 </script>
+<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a6eff21fedfd09b3',t:'MTc5ODExODg3MQ=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a6eff21fedfd09b3',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script><script type="module" src="https://static.cloudflareinsights.com/beacon.min.js/vce701823e78c4301a35b7e07294d87301792088814092" integrity="sha512-UKNk8GbxkABxKcXYuLkO16EleLGUkcvJWtpSNmExE0Too3ZaFAxTscNWEc1OdAv5/BikHawapSCaiD2XCmp+Bw==" data-cf-beacon='{"version":"2024.11.0","token":"1954b47c125f43f8b4338b3c4f804e4f","spa":2}' crossorigin="anonymous"></script>
 </body>
 </html>
