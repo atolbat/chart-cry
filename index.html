@@ -1,4 +1,6 @@
 <!DOCTYPE html>
+<!-- V473 — ФИКС ЛИМИТНОГО РЕЖИМА (юзер: «в инвенте лимиткам все вешают намертво, а вручную точки не там где лимитки сыграли»). Зонды на реальном движке доказали: Lab(light) ≡ редактор(full) сделка-в-сделку — движок не виноват, дефекты были вокруг режима. ① ДОСТИЖИМОСТЬ ФЛАГА: getOpts() читал только DOM-чекбокс редактора; тоггл «Limit entry» в Main Candles → Renko (хаб, где настройки бриков) НЕ доходил ни до ручного запуска, ни до Invent — лимитки там молча были выключены (немедленные филлы по донору, точки на гранях бриков). Теперь хаб CE_MAIN_CANDLES.renko.limitEntry — единый источник правды: getOpts() = хаб || чекбокс; чекбокс редактора пишет хаб своим листенером (saveOpts больше не зеркалит на каждом изменении настроек и не затирает внешний тоггл); чекбокс хаба синхронизирует DOM редактора. ② ДЕТЕКТ ФИЛЛА: _checkRenkoLimit смотрел signals[-1], но в light-режиме сигналы не пишутся — Lab считал каждый филл отменой (limitStats врёт). Теперь детект — дельта массива trades (не зависит от режима); сигнал филла дополнительно несёт rkSrcT/rkBIdx — ТОЧНУЮ брику-триггер; setResult предпочитает эту идентичность donorRef-лукапу, поэтому лимитные метки резолвятся в брику триггера на всех путях запуска (worker/sync/борд/проекция). Плейсмент-сигналы в light больше не пушатся (churn в пуле Lab). ③ СКАН: гейт V472 отключал flat-scan V460, пока стоит лимитка; теперь скан приземляется и на барах триггера (чистый рид — сравнение реального рэнджа; сам филл по-прежнему в теле цикла) — Invent не теряет ускорение. РЕГРЕСС: test_v473 (L6–L9 + light≡full на продакшен-форме бриков), test_v472, все сьюты, 15/15. -->
+<!-- V472 — ТРИ ЗАПРОСА. ① ИНВЕНТ: «список созданных стратегий часто пропадает во время процесса (то 11, то 1)». Строки борда не пропадали — V440-группировка параметрических вариантов сворачивала их в одну карточку, когда hill-climb сходился к одному скелету кода (различия только в числах): карточек становилось 1 при тех же строках. Лайв-борд больше не сворачивает варианты (только финальный), а шапка финального честно пишет «N shown (parameter variants merged)». ② ЛИМИТНЫЙ РЕЖИМ БЭКТЕСТА НА РЕНКО («после сигнала — лимитка на закрытии брика, что выставил сигнал; если триггерит — хорошо, если нет — стоит до следующего сигнала; работает на инвенте и на ручном бэке»): опция раннера renkoLimit. Входной сигнал на брике не филлится по донору, а ставит LIMIT на close сигнального брика (маржа/плечо фиксируются при выставлении); триггер — поздний брик, чей РЕАЛЬНЫЙ lifetime-range (_wl/_wh) торгует сквозь лимит (филл ровно по лимиту, без проскальзывания); брики собственного донор-бара сигнала не триггерят (их диапазон предшествует ордеру). Невыстрелившая лимитка заменяется следующим ордерным сигналом (executeAction cancel→place). Работает везде, где ран получает брики с метадантой: редактор (чекбокс «Renko limit», worker+sync), Invent (getOpts → runnerOptions; ключ кэша _optsSig включает флаг), вотчер (хаб CE_MAIN_CANDLES.renko.limitEntry — чекбокс в Main Candles → Renko + зеркало из редактора; postMessage в bg_eval + фолбэк-раннер; dsig вотчера включает флаг). Обычные свечи — легаси-филлы бит-в-бит. Марксы: плейсменты не рисуются, филлы с флагом limit и суффиксом «·limit» в rule (персистится, резолвер не снапит честную лимитную цену). Статистика limitStats {placed,filled,cancelled} в результатах. ③ КРОССХЕЙРTUЛТИП НА РЕНКО: % дельты считалась от предыдущего close — у разворотного брика тело 2 размера и open ≠ prevClose, поэтому % читалась вдвое меньше реальной дельты брика. Теперь на Renko % = close vs OPEN самого брика. РЕГРЕСС: test_v472 (L1–L5 на реальном движке: плейсмент/скип донора/филл-по-лимиту/замена/шорт/паритет), все сьюты, 15/15. -->
 <!-- V471 — «иногда при переключении тикера свечи не меняются» + «при загрузке старые марки, даже с другого тикера» (воспроизведено на реальных классах, test_v471.js). ① Первая загрузка истории умирала от одного транзиентного фетча (429/прокси): loadHistory([]) штамповал НОВЫЙ символ на ПУСТОЙ стор, ретраев не было. Фикс: до 3 попыток с бэкоффом + пост-свич верификация идентичности стора в switchAsset (не совпал/пусто → инвалидация кэша и одна принудительная перезагрузка). ② Ленивая догрузка, пересекающаяся со свичем, мерджила старые бары в кэш-энтри НОВОГО символа (saveSymbol захватывался ПОСЛЕ await препенда вопреки комментарию) — отравленный кэш потом отдавал чужую монету. Фикс: gen-гарды перед каждым prepend и перед кэш-записью, захват символа ДО препенда. ③ _dataSymbol присваивался из this.symbol после await — при свиче во время await штамповал чужой символ. ④ Марки: кэш curSymTf ключировался только size@lastX стора — две монеты на одном ТФ делят этот штамп (одинаковое число баров, один формирующийся бар), кэш отвечал СТАРЫМ символом, symTfMatch пропускал чужую запись на новый график (и после reload+restore). Фикс: живой getSourceInfo в ключе. ⑤ _onParam сохранял экспорт (при Renko — брики) в кэш свечей без renko-гарда. РЕГРЕССИЯ: test_v471 (T1/T2a/T2b/T3), все сьюты, 15/15. -->
 <!-- V470 — ЛОКАЛЬНО ТОЧКИ НА ЗАКРЫТИЯХ, В ПРЕВЬЮ ПРАВИЛЬНО (доказано диагностикой V468 из обоих окружений: кирпичи/экспорт/тень идентичны, но локальные входы = close×1.0005 и 34 сигнала против 30). ПРИЧИНА: редакторский ▶ и вотчер гоняют бэктест в eval-Worker; упаковка свечей в Float64Array несла только t/o/h/l/c/v и МОЛЧА ТЕРЯЛА всю Renko-метадату — раннер в воркере филлил по брикам. В превью Worker недоступен → синхронный путь с полными строками → было правильно. ФИКС: 10 метаданнных колонок в трансфере обоих воркеров + ре-аттач в glue; вотчеру добавлен passthrough в _chartCandles. Заодно резолвер больше не снапит защитные филлы (stop-loss/take-profit внутри тела — честные цены срабатывания). РЕГРЕСС: test_v470 (round-trip упаковки), все сьюты, 15/15. -->
 <!-- V469 — ДИАГНОСТИКА ПЕРЕЕХАЛА В DEV: кнопка «Marks Diag» в Debug Log panel (Dev-кнопка тулбара; панель сама предлагает её при включении Dev). Пишет дамп в лог панели + копирует в буфер через штатный copyText. Поповер-меток кнопка оставлена как дубль. -->
@@ -7815,7 +7817,7 @@ const CE_MAIN_CANDLES_DEFAULTS = {
     //   mode 'atr'  → brick size = Wilder ATR(atrP) of the source, frozen
     //                  per load so live bars cannot re-grid the history;
     //   mode 'fixed'→ brick size = fixedSize price units (fixedSize > 0).
-    renko: { on: false, mode: 'atr', atrP: 14, fixedSize: 0 },
+    renko: { on: false, mode: 'atr', atrP: 14, fixedSize: 0, limitEntry: false },   // V472 limitEntry: Renko limit-order backtest mode (shared by editor + watcher)
     // V461 — renko draw extras. Both are DISPLAY-ONLY (the store keeps the
     // body-edge OHLC; indicators/exports never see them):
     //   renkoBatchOutline — bricks minted by ONE source candle (same real
@@ -7903,6 +7905,7 @@ function sanitizeMainCandlesState(obj) {
             // otherwise a saved 'atr-dyn' survives (legacy saves default to 'atr').
             mode: fixedSize > 0 ? 'fixed' : (r.mode === 'atr-dyn' ? 'atr-dyn' : 'atr'),
             atrP: (isFinite(+r.atrP) && +r.atrP >= 2 && +r.atrP <= 200) ? Math.round(+r.atrP) : 14,
+            limitEntry: r.limitEntry === true,   // V472
             fixedSize,
         };
     }
@@ -38924,6 +38927,7 @@ class AuxSeriesBrick extends IndicatorBrick {
 
     /** V49n-pr3a: Fetch JSON via injectable network adapter (no direct fetch()). */
     async _fetchJson(url, timeoutMs = 10000) {
+        url = _binanceVisionUrl(url); // V474: Binance spot host -> vision (geo-block bypass)
         // V50: reverted to original simple fetch — Binance IS accessible
         //   (klines load fine), so CORS is NOT the issue. The real problem
         //   was log scale on indicator panels (defaultMode: 'log').
@@ -40989,7 +40993,7 @@ class RelPerfBrick extends AuxSeriesBrick {
     async _fetchRefKlines(refSymbol, interval, startTime, endTime, limit) {
         // Fetch a page of klines between [startTime, endTime].
         // Returns array of {x, open, close} (we need open for per-bar % change).
-        let url = `https://api.binance.com/api/v3/klines?symbol=${encodeURIComponent(refSymbol)}`
+        let url = `https://data-api.binance.vision/api/v3/klines?symbol=${encodeURIComponent(refSymbol)}`
                   + `&interval=${encodeURIComponent(interval)}&limit=${limit}`;
         if (startTime) url += `&startTime=${Math.round(startTime)}`;
         if (endTime)   url += `&endTime=${Math.round(endTime)}`;
@@ -48298,6 +48302,16 @@ class OverlayRenderer {
             if (Array.isArray(recentCloses) && recentCloses.length >= 2) {
                 prevClose = recentCloses[recentCloses.length - 2];
             }
+            // V472 — Renko: the tooltip % is the BRICK's own delta (close vs
+            //   its OPEN). A reversal brick's body spans 2 sizes and its open
+            //   is NOT the previous brick's close, so the vs-prev-close
+            //   percent read ~half the brick's real move («неправильная
+            //   процентная дельта брика»). Continuation bricks: open == prev
+            //   close, so both formulas coincide there.
+            try {
+                const _rkCtx = (typeof window !== 'undefined') ? window.__renkoCtx : null;
+                if (_rkCtx && typeof _rkCtx.isOn === 'function' && _rkCtx.isOn() && isFinite(o) && o > 0) prevClose = o;
+            } catch (_) {}
             // V37: anchor the tooltip to the candle's close price (same Y as
             // the snap dot for the candlestick series) — not at the cursor Y.
             // For mode='x', snap.snappedY === cursor Y, which is visually
@@ -62817,7 +62831,7 @@ const _AP_SERIES_FRESH_MS = 60000;   // повторная активация н
 const _AP_SERIES_LIMIT = 1000;
 const _AP_SERIES_BASES = [
     ['https://fapi.binance.com', '/fapi/v1/klines'],   // USDT-M perp
-    ['https://api.binance.com', '/api/v3/klines'],     // spot fallback
+    ['https://data-api.binance.vision', '/api/v3/klines'],     // spot fallback
 ];
 
 /** ТФ графика (ms) → строка интервала Binance. null = неизвестный ТФ. */
@@ -62944,7 +62958,7 @@ async function _apFxCloseAt(base, path, symbol, t, iv) {
 async function _apFxPct(symbol, t1, t2, iv) {
     const bases = [
         ['https://fapi.binance.com', '/fapi/v1/klines'],   // USDT-M perp
-        ['https://api.binance.com', '/api/v3/klines'],     // spot fallback
+        ['https://data-api.binance.vision', '/api/v3/klines'],     // spot fallback
     ];
     for (let bi = 0; bi < bases.length; bi++) {
         const b = bases[bi][0], p = bases[bi][1];
@@ -74809,6 +74823,7 @@ class WebSocketExchangeAdapter extends DataSourceAdapter {
      *  clear error explaining how to enable proxies if desired. */
     async _fetchJson(url, timeoutMs = 10000) {
         const name = this.constructor.name;
+        url = _binanceVisionUrl(url); // V474: Binance spot host -> vision (geo-block bypass)
         // V201: (timeoutOverrideMs, extCtrl) — the proxy race below fires all
         //   attempts in parallel, each with its own longer timeout and an
         //   externally abortable controller so the losers can be cancelled
@@ -76519,7 +76534,7 @@ class BinanceAdapter extends WebSocketExchangeAdapter {
     constructor(config = {}) {
         super(config);
         // Binance has two parallel API surfaces:
-        //   • Spot  — https://api.binance.com   / wss://stream.binance.com:9443/ws
+        //   • Spot  — https://data-api.binance.vision   / wss://stream.binance.com:9443/ws
         //   • Futures (USD-M perp) — https://fapi.binance.com / wss://fstream.binance.com/ws
         // The adapter defaults to spot. switchAsset({ isPerp: true }) flips
         // restBase/wsBase to the futures endpoints so perp-only symbols
@@ -76528,7 +76543,7 @@ class BinanceAdapter extends WebSocketExchangeAdapter {
         // the adapter would still hit the spot endpoint — which 404s for
         // perp-only symbols → chart hangs on the dimmed overlay, then falls
         // back to the previous ticker's candles.
-        this.restBase = config.restBase || 'https://api.binance.com';
+        this.restBase = config.restBase || 'https://data-api.binance.vision';
         this.wsBase   = config.wsBase   || 'wss://stream.binance.com:9443/ws';
         this.isPerp   = !!config.isPerp;
         if (this.isPerp) this._applyPerpEndpoints(true);
@@ -76560,7 +76575,7 @@ class BinanceAdapter extends WebSocketExchangeAdapter {
             this.restBase = 'https://fapi.binance.com';
             this.wsBase   = 'wss://fstream.binance.com/ws';
         } else {
-            this.restBase = 'https://api.binance.com';
+            this.restBase = 'https://data-api.binance.vision';
             this.wsBase   = 'wss://stream.binance.com:9443/ws';
         }
     }
@@ -76579,7 +76594,7 @@ class BinanceAdapter extends WebSocketExchangeAdapter {
     async _primaryHistoryFallback(limit) {
         const perp = !this.isPerp;  // flip
         const path = perp ? '/fapi/v1/klines' : '/api/v3/klines';
-        const base = perp ? 'https://fapi.binance.com' : 'https://api.binance.com';
+        const base = perp ? 'https://fapi.binance.com' : 'https://data-api.binance.vision';
         // V55-tf-aggregate: use native sub-TF + factor for non-native TFs
         //   (e.g. '2w' → fetch '1w' with limit*2, _transformKlines aggregates).
         const { nativeTf, factor } = this._nativeTfFor(this.timeframe);
@@ -76602,7 +76617,7 @@ class BinanceAdapter extends WebSocketExchangeAdapter {
     async _loadMoreHistoryFallback(limit, firstX) {
         const perp = !this.isPerp;  // flip
         const path = perp ? '/fapi/v1/klines' : '/api/v3/klines';
-        const base = perp ? 'https://fapi.binance.com' : 'https://api.binance.com';
+        const base = perp ? 'https://fapi.binance.com' : 'https://data-api.binance.vision';
         // V55-tf-aggregate: use native sub-TF + factor for non-native TFs
         const { nativeTf, factor } = this._nativeTfFor(this.timeframe);
         const effLimit = limit * factor;
@@ -76743,7 +76758,7 @@ class BinanceAdapter extends WebSocketExchangeAdapter {
         //     request just resolves to an empty array and is discarded.
         const buildUrl = (perp) => {
             const path = perp ? '/fapi/v1/klines' : '/api/v3/klines';
-            const base = perp ? 'https://fapi.binance.com' : 'https://api.binance.com';
+            const base = perp ? 'https://fapi.binance.com' : 'https://data-api.binance.vision';
             let u = `${base}${path}?symbol=${encodeURIComponent(this.symbol)}&interval=${encodeURIComponent(tf)}&limit=${limit}`;
             if (startTime) u += `&startTime=${Math.round(startTime)}`;
             return u;
@@ -77786,6 +77801,15 @@ class CoinbaseAdapter extends WebSocketExchangeAdapter {
 // every ~3s (10s while "healthy"), which keeps the forming candle live.
 // ═══════════════════════════════════════════════════════════════════════════════
 
+// V474: Binance spot REST host rewrite. api.binance.com is geo-restricted
+//   (HTTP 451) in many regions; data-api.binance.vision serves the identical
+//   spot API without the block. Futures (fapi.binance.com) is untouched.
+function _binanceVisionUrl(u) {
+    return (typeof u === 'string' && u.indexOf('https://api.binance.com') === 0)
+        ? 'https://data-api.binance.vision' + u.slice(23)
+        : u;
+}
+
 /** Split a Binance-style symbol ("BTCUSDT") into [base, quote]. */
 function _splitQuoteCurrency(symbol) {
     if (!symbol || typeof symbol !== 'string') return [symbol || '', ''];
@@ -77980,13 +78004,23 @@ class KrakenAdapter extends WebSocketExchangeAdapter {
         return meta;
     }
 
-    _ohlcUrl() {
-        return `${this.restBase}/0/public/OHLC?pair=${encodeURIComponent(this._toKrakenRestSymbol(this.symbol))}&interval=${this._krakenInterval()}`;
+    _ohlcUrl(sinceSec) {
+        return `${this.restBase}/0/public/OHLC?pair=${encodeURIComponent(this._toKrakenRestSymbol(this.symbol))}&interval=${this._krakenInterval()}${sinceSec > 0 ? `&since=${sinceSec}` : ''}`;
     }
     // Kraken OHLC always returns the most recent ≤720 candles — history URL,
     // refresh, poll and gap-fill all share it (merges are _x-deduped).
     _buildHistoryUrl() { return this._ohlcUrl(); }
-    _buildLoadMoreUrl() { return this._ohlcUrl(); }   // dupes → allHistoryLoaded
+    _buildLoadMoreUrl(limit, firstX) {
+        // V474: Kraken `since` (unix SECONDS) windows the OHLC response.
+        //   Without it every loadMore returned the latest <=720 candles
+        //   (all dupes) and history-walking stopped at the first window.
+        //   Ask for the window ENDING at the oldest loaded candle, so
+        //   repeated calls keep paging backwards.
+        if (firstX == null) return this._ohlcUrl();
+        const barMs = this._krakenInterval() * 60000;
+        const sinceSec = Math.max(0, Math.floor((firstX - Math.min(limit || this.fetchLimit, 1000) * barMs) / 1000));
+        return this._ohlcUrl(sinceSec);
+    }
     _buildRefreshUrl() { return this._ohlcUrl(); }
     _buildPollUrl() { return this._ohlcUrl(); }
     _buildGapFillUrl() { return this._ohlcUrl(); }
@@ -78102,7 +78136,10 @@ class GateAdapter extends WebSocketExchangeAdapter {
     }
     _buildLoadMoreUrl(limit, firstX) {
         const to = Math.floor((firstX - 1) / 1000);
-        const from = to - Math.min(limit || this.fetchLimit, 1000) * this._gateIntervalSec();
+        // V474: Gate rejects ranges spanning >1000 POINTS (HTTP 400
+        //   "Candlestick range too broad"). A limit-interval span is up to
+        //   limit+1 points (both ends inclusive) -> clamp to limit-1.
+        const from = to - (Math.min(limit || this.fetchLimit, 1000) - 1) * this._gateIntervalSec();
         return `${this.restBase}/spot/candlesticks?currency_pair=${encodeURIComponent(this._toGateSymbol(this.symbol))}&interval=${this._gateInterval()}&from=${from}&to=${to}&limit=${Math.min(limit || this.fetchLimit, 1000)}`;
     }
     _buildRefreshUrl(startTime) {
@@ -78113,7 +78150,9 @@ class GateAdapter extends WebSocketExchangeAdapter {
     }
     _buildGapFillUrl(afterX, beforeX) {
         const from = Math.floor((afterX + 1) / 1000);
-        const to = Math.floor(beforeX / 1000);
+        // V474: clamp the window to 999 intervals (Gate 1000-point cap);
+        //   wider gaps fill partially instead of erroring out entirely.
+        const to = Math.min(Math.floor(beforeX / 1000), from + 999 * this._gateIntervalSec());
         return `${this.restBase}/spot/candlesticks?currency_pair=${encodeURIComponent(this._toGateSymbol(this.symbol))}&interval=${this._gateInterval()}&from=${from}&to=${to}&limit=1000`;
     }
 
@@ -78171,10 +78210,10 @@ class BitgetAdapter extends WebSocketExchangeAdapter {
         return `${this.restBase}/api/v2/spot/market/candles?symbol=${encodeURIComponent(this.symbol)}&granularity=${this._bitgetGranularity()}${extra}`;
     }
     _buildHistoryUrl(limit) { return this._candlesUrl(`&limit=${Math.min(limit || this.fetchLimit, 1000)}`); }
-    _buildLoadMoreUrl(limit, firstX) { return this._candlesUrl(`&before=${firstX}&limit=${Math.min(limit || this.fetchLimit, 1000)}`); }
-    _buildRefreshUrl(startTime) { return this._candlesUrl(`&after=${startTime}&limit=100`); }
+    _buildLoadMoreUrl(limit, firstX) { return this._candlesUrl(`&endTime=${firstX - 1}&limit=${Math.min(limit || this.fetchLimit, 1000)}`); }
+    _buildRefreshUrl(startTime) { return this._candlesUrl(`&startTime=${startTime}&limit=100`); }
     _buildPollUrl() { return this._candlesUrl('&limit=2'); }
-    _buildGapFillUrl(afterX, beforeX) { return this._candlesUrl(`&after=${afterX + 1}&before=${beforeX}&limit=1000`); }
+    _buildGapFillUrl(afterX, beforeX) { return this._candlesUrl(`&startTime=${afterX + 1}&endTime=${beforeX}&limit=1000`); }
 
     _validateFetchResponse(json) {
         if (json === null || typeof json !== 'object') throw new Error('Bitget API: empty response');
@@ -79225,7 +79264,7 @@ class RatioAdapter extends DataSourceAdapter {
         super(config);
         this.numerator   = config.numerator   || 'DOGEUSDT';
         this.denominator = config.denominator || 'ETHUSDT';
-        this.restBase    = config.restBase    || 'https://api.binance.com';
+        this.restBase    = config.restBase    || 'https://data-api.binance.vision';
         this.fetchLimit  = config.fetchLimit  || 1000;
         this.minRequestInterval = (config.minRequestInterval || 500);
         this.sourceId    = 'ratio';
@@ -79431,6 +79470,7 @@ class RatioAdapter extends DataSourceAdapter {
 
     /** Fetch JSON with timeout + CORS proxy fallback (same as BinanceAdapter). */
     async _fetchJson(url, timeoutMs = 10000) {
+        url = _binanceVisionUrl(url); // V474: Binance spot host -> vision (geo-block bypass)
         // V201: (timeoutOverrideMs, extCtrl) — see _raceDirectAndProxies.
         const fetchWithTimeout = async (u, timeoutOverrideMs, extCtrl) => {
             const ctrl = extCtrl || new AbortController();
@@ -81462,6 +81502,7 @@ class CoinListService {
     //   website (non-iframe) causes ByBit/Binance API calls to fail
     //   silently due to CORS restrictions.
     async _fetchJsonWithCors(url, timeoutMs = 10000) {
+        url = _binanceVisionUrl(url); // V474: Binance spot host -> vision (geo-block bypass)
         // V201: (timeoutOverrideMs, extCtrl) — see _raceDirectAndProxies.
         const fetchWithTimeout = async (fetchUrl, timeoutOverrideMs, extCtrl) => {
             const ctrl = extCtrl || new AbortController();
@@ -81849,7 +81890,7 @@ class CoinListService {
         //   website (not iframe) where direct API calls are blocked.
         try {
             // Spot 24h tickers
-            const tickers = await this._fetchJsonWithCors('https://api.binance.com/api/v3/ticker/24hr');
+            const tickers = await this._fetchJsonWithCors('https://data-api.binance.vision/api/v3/ticker/24hr');
             if (Array.isArray(tickers)) {
                 for (const t of tickers) {
                     const symbol = t.symbol;
@@ -81995,13 +82036,22 @@ class CoinListService {
         const launchTimeMap = new Map();
         {
             try {
-                const infoData = await this._fetchJsonWithCors('https://api.bybit.com/v5/market/instruments-info?category=linear');
-                const infoList = infoData?.result?.list || [];
-                for (const item of infoList) {
-                    if (item.symbol && item.launchTime) {
-                        const ms = parseInt(item.launchTime, 10);
-                        if (isFinite(ms) && ms > 0) launchTimeMap.set(item.symbol, ms);
+                // V474: paginate instruments-info (nextPageCursor). A single
+                //   page caps at ~500 symbols — coins beyond that (e.g.
+                //   TUTUSDT) silently lost their launchTime. limit=1000 is
+                //   the API max per page.
+                let cursor = '';
+                for (let page = 0; page < 10; page++) {
+                    const infoData = await this._fetchJsonWithCors('https://api.bybit.com/v5/market/instruments-info?category=linear&limit=1000' + (cursor ? '&cursor=' + encodeURIComponent(cursor) : ''));
+                    const infoList = infoData?.result?.list || [];
+                    for (const item of infoList) {
+                        if (item.symbol && item.launchTime) {
+                            const ms = parseInt(item.launchTime, 10);
+                            if (isFinite(ms) && ms > 0) launchTimeMap.set(item.symbol, ms);
+                        }
                     }
+                    cursor = infoData?.result?.nextPageCursor || '';
+                    if (!cursor || !infoList.length) break;
                 }
             } catch (e) { /* CORS or timeout — skip launchTime enrichment */ }
         }
@@ -82764,7 +82814,7 @@ class CoinListService {
                 if (isPerp) {
                     url = `https://fapi.binance.com/fapi/v1/klines?symbol=${symbol}&interval=${binanceInterval}&limit=${limit}`;
                 } else {
-                    url = `https://api.binance.com/api/v3/klines?symbol=${symbol}&interval=${binanceInterval}&limit=${limit}`;
+                    url = `https://data-api.binance.vision/api/v3/klines?symbol=${symbol}&interval=${binanceInterval}&limit=${limit}`;
                 }
                 if (startTime) url += `&startTime=${Math.round(startTime)}`;
                 if (endTime) url += `&endTime=${Math.round(endTime)}`;
@@ -85961,7 +86011,7 @@ class ToolbarController {
             if (!chart.api) return;
             const adapter = chart.engine._apiCtx?.dataAdapterManager?.()?.dataAdapter;
             const timeframe = adapter?.timeframe || '1m';
-            const base = isPerp ? 'https://fapi.binance.com' : 'https://api.binance.com';
+            const base = isPerp ? 'https://fapi.binance.com' : 'https://data-api.binance.vision';
             const path = isPerp ? '/fapi/v1/klines' : '/api/v3/klines';
 
             // V38: Initial fetch — get most recent 1000 klines
@@ -86072,7 +86122,7 @@ class ToolbarController {
                     // Unregister old key, register new
                     if (cc.mgrKey) AuxDataManager.unregister(cc.mgrKey);
                     const newMgrKey = `compare:${cc.symbol}:${currentTf}`;
-                    const base = cc.isPerp ? 'https://fapi.binance.com' : 'https://api.binance.com';
+                    const base = cc.isPerp ? 'https://fapi.binance.com' : 'https://data-api.binance.vision';
                     const path = cc.isPerp ? '/fapi/v1/klines' : '/api/v3/klines';
                     const newFetchFn = async (fxStart, fxEnd) => {
                         let url = `${base}${path}?symbol=${encodeURIComponent(cc.symbol)}&interval=${encodeURIComponent(currentTf)}&limit=1000`;
@@ -86772,7 +86822,7 @@ class DataSourceOrchestrator {
         });
         this._adapters.kraken = new KrakenAdapter({
             symbol: this.symbol, timeframe: this.timeframe,
-            fetchLimit: 720, minRequestInterval: 1200, sourceId: 'kraken'
+            fetchLimit: 1000, minRequestInterval: 1200, sourceId: 'kraken'
         });
         this._adapters.gate = new GateAdapter({
             symbol: this.symbol, timeframe: this.timeframe,
@@ -86784,7 +86834,7 @@ class DataSourceOrchestrator {
         });
         this._adapters.htx = new HtxAdapter({
             symbol: this.symbol, timeframe: this.timeframe,
-            fetchLimit: 1000, minRequestInterval: 300, sourceId: 'htx'
+            fetchLimit: 2000, minRequestInterval: 300, sourceId: 'htx'
         });
         // ── V159: three more exchanges (all CORS-probed before implementation) ──
         this._adapters.hyperliquid = new HyperliquidAdapter({
@@ -88700,7 +88750,7 @@ class SourceUIController {
                         //   of direct assignment — switchAsset calls _applyPerpEndpoints
                         //   which swaps restBase between api.binance.com (spot)
                         //   and fapi.binance.com (perp). Without this, isPerp=true
-                        //   would build URL like https://api.binance.com/fapi/v1/klines
+                        //   would build URL like https://data-api.binance.vision/fapi/v1/klines
                         //   which doesn't exist → fetch hangs → populate stalls.
                         adapter.symbol = market.symbol;
                         if (!!market.isPerp !== adapter.isPerp) {
@@ -94718,6 +94768,7 @@ class ChartFactory {
                             '<div class="s-row"><span class="s-row-label">Fixed size (used in Fixed mode)</span><input type="number" class="s-input" data-mc-renkofixed value="' + num(mc.renko && mc.renko.fixedSize, 0) + '" min="0" step="any"></div>' +
                             '<div class="s-check-row"><input type="checkbox" class="s-check" data-mc-renkobatch' + (mc.renkoBatchOutline ? ' checked' : '') + '><span class="s-check-label">Outline bricks minted by one candle (hollow rect)</span></div>' +
                             '<div class="s-check-row"><input type="checkbox" class="s-check" data-mc-renkowicks' + (mc.renkoWickMode ? ' checked' : '') + '><span class="s-check-label">Brick → candle: real price wicks (lifetime range)</span></div>' +
+                            '<div class="s-check-row"><input type="checkbox" class="s-check" data-mc-renkolimit' + (mc.renko && mc.renko.limitEntry ? ' checked' : '') + '><span class="s-check-label">Limit entry: signal → standing limit at the signal brick close (backtests + watcher)</span></div>' +   // V472
                         '</div>' +
                         '<div class="s-section-div">' +
                             '<div class="s-section-label">Colors</div>' +
@@ -94906,6 +94957,7 @@ class ChartFactory {
             // V461 — renko draw extras (display-only flags on the hub)
             on('[data-mc-renkobatch]', (e) => { mc.renkoBatchOutline = e.target.checked; apply(); });
             on('[data-mc-renkowicks]', (e) => { mc.renkoWickMode = e.target.checked; apply(); });
+            on('[data-mc-renkolimit]', (e) => { if (mc.renko) mc.renko.limitEntry = e.target.checked; try { const _rlb = document.querySelector('#dsl-o-renkolimit'); if (_rlb) _rlb.checked = e.target.checked; } catch (_) {} apply(); });   // V472/V473 — hub = single source; keep the editor checkbox in step
             on('[data-mc-chmark]',  (e) => { mc.chMark = e.target.checked; apply(); });
             on('[data-mc-chlabel]', (e) => { mc.chLabel = e.target.checked; apply(); });
             on('[data-mc-chcross]', (e) => { mc.chCross = e.target.checked; apply(); });
@@ -106720,7 +106772,7 @@ class CoinPicker {
 
         // V108b: fetch klines for a single coin at both timestamps.
         const fetchCandleAt = async (symbol, ts, isPerp) => {
-            const base = isPerp ? 'https://fapi.binance.com' : 'https://api.binance.com';
+            const base = isPerp ? 'https://fapi.binance.com' : 'https://data-api.binance.vision';
             const path = isPerp ? '/fapi/v1/klines' : '/api/v3/klines';
             const url = `${base}${path}?symbol=${encodeURIComponent(symbol)}&interval=${tf}&startTime=${ts}&limit=1`;
             try {
@@ -109172,10 +109224,10 @@ window.__wpModuleV247 = (function () {
             //   perp chips go per-symbol from the start.
             const oneSpot = async (syms) => {
                 try {
-                    grab(await wpJson('https://api.binance.com/api/v3/ticker/24hr?symbols=' + encodeURIComponent(JSON.stringify(syms))));
+                    grab(await wpJson('https://data-api.binance.vision/api/v3/ticker/24hr?symbols=' + encodeURIComponent(JSON.stringify(syms))));
                 } catch (e) {
                     await Promise.all(syms.map(async (s) => {
-                        try { grab(await wpJson('https://api.binance.com/api/v3/ticker/24hr?symbol=' + encodeURIComponent(s))); } catch (_) {}
+                        try { grab(await wpJson('https://data-api.binance.vision/api/v3/ticker/24hr?symbol=' + encodeURIComponent(s))); } catch (_) {}
                     }));
                 }
             };
@@ -120356,7 +120408,7 @@ function _pfWantSet(syms) {
 }
 // Binance spot — batched when every pair is verified, full sweep otherwise
 function _fetchBinanceSpot(syms) {
-    var base = 'https://api.binance.com/api/v3/ticker/price';
+    var base = 'https://data-api.binance.vision/api/v3/ticker/price';
     var pairs = _bnCandidatePairs(syms);
     var needFull = _bnFullNeeded || !_bnVerified;
     if (!needFull) {
@@ -131643,7 +131695,7 @@ async function rebuildCoins() {
     if (wantQuote !== 'USDT') {
         try {
             const svc = window._coinListService;
-            const url = 'https://api.binance.com/api/v3/ticker/24hr';
+            const url = 'https://data-api.binance.vision/api/v3/ticker/24hr';
             const arr = (svc && typeof svc._fetchJsonWithCors === 'function')
                 ? await svc._fetchJsonWithCors(url)
                 : await fetch(url).then(r => r.json());
@@ -135262,6 +135314,13 @@ class StrategyRunner {
       every: this.options.retargetEvery,
     };
     this._applyRetargetDirective();
+    // V472 — RENKO LIMIT ENTRY (opt-in): entry signals on bricks place a
+    // standing LIMIT at the signal brick's close instead of filling at the
+    // donor close (see _rkPlaceLimit/_checkRenkoLimit). OFF by default —
+    // every existing result is bit-identical.
+    this.options.renkoLimit = this.options.renkoLimit === true;
+    this._rkPendingLimit = null;
+    this._limitStats = { placed: 0, filled: 0, cancelled: 0 };
 
     // LEVERAGE — a buy(x%) spends x% of balance as MARGIN; the position
     // notional is margin × leverage. At leverage 1 this is plain spot:
@@ -141349,6 +141408,8 @@ class StrategyRunner {
   run() {
     const n = this.data.length;
     if (n === 0) return this.getResults();
+    this._rkPendingLimit = null;   // V472 — pooled rebind() reuse starts clean
+    this._limitStats = { placed: 0, filled: 0, cancelled: 0 };
 
     const sessionMode = this.executionMode === 'open_close';
     const startPrice  = this.data[0].close || 1;
@@ -141386,7 +141447,7 @@ class StrategyRunner {
       // occur between quiet bars), and 'x' leaves keep their per-bar
       // order and side effects — the scan only skips the SHELL.
       if (this.__fsScan && this.position.size === 0 &&
-          this.balance === this._eqFlatBal) {
+          this.balance === this._eqFlatBal) {   // V473 — a standing Renko limit no longer disables the scan: the scan lands on trigger bars (below)
         const plans = this.__fsPlans;
         let j = -1, ks = i;
         try {
@@ -141397,6 +141458,18 @@ class StrategyRunner {
             // read OHLCV/fields through this.currentBar.
             this.currentBar = ks;
             this.barCache = null;
+            // V473 — a standing Renko limit lands the scan exactly like a
+            //   firing rule. The trigger test is a pure read (donor guard +
+            //   real-range compare on this bar); the fill itself happens in
+            //   the normal body at the landing bar, before the rule pass —
+            //   bit-identical to the per-bar path.
+            if (this._rkPendingLimit) {
+              const _pl = this._rkPendingLimit, _pc = this.data[ks];
+              if (!(_pl.srcT != null && isFinite(+_pc._srcT) && +_pc._srcT === _pl.srcT)) {
+                const _pex = this._rkRealEx(_pc);
+                if (_pl.side === 'buy' ? (_pex.low <= _pl.price) : (_pex.high >= _pl.price)) { j = ks; break scan; }
+              }
+            }
             for (let r = 0; r < plans.length; r++) {
               if (this._evalPlan(plans[r], ks)) { j = ks; break scan; }
             }
@@ -141440,6 +141513,14 @@ class StrategyRunner {
         ) {
           this.checkLiquidation(candle);
         }
+      }
+
+      // V472 — RENKO LIMIT ENTRY trigger: a standing limit fills when this
+      //   brick's real lifetime range trades through it — BEFORE the rules,
+      //   so the fresh position is entryBar/donor-guarded below exactly
+      //   like an immediate fill.
+      if (this._rkPendingLimit) {
+        try { this._checkRenkoLimit(candle); } catch (_le) { this.noteRuntimeError(_le, 'renko-limit', i); }
       }
 
       if (!sessionMode) {
@@ -149321,16 +149402,20 @@ class StrategyRunner {
     switch (action.type) {
       case 'Buy':
       case 'Long':
+        this._rkCancelLimit();   // V472 — the next order signal replaces a standing limit
         this.executeBuy(action, ruleName, candle);
         break;
       case 'Sell':
+        this._rkCancelLimit();   // V472
         this.executeSell(action, ruleName, candle);
         break;
       case 'Short':
       case 'SellShort':
+        this._rkCancelLimit();   // V472
         this.executeShort(action, ruleName, candle);
         break;
       case 'Close':
+        this._rkCancelLimit();   // V472
         this.executeClose(action, ruleName, candle);
         break;
       case 'Block':
@@ -149909,6 +149994,80 @@ class StrategyRunner {
     };
   }
 
+  // ── V472 — RENKO LIMIT ENTRY ──
+  // With options.renkoLimit, an ENTRY signal on a brick does not fill at
+  // the donor close: it places a LIMIT order at the SIGNAL BRICK'S CLOSE
+  // and the limit STANDS until the next order signal replaces/cancels it
+  // («после сигнала выставляешь лимитку на закрытии брика, что выставил
+  // сигнал … если триггерит — хорошо, а если нет, то лимитка стоит до
+  // след сигнала»). Emulation on the brick data alone: a later brick
+  // triggers when its REAL lifetime range (_rkRealEx: _wl/_wh) trades
+  // through the limit; the fill lands AT the limit price (a limit order
+  // fills at its price; a gap through improves it — the data cannot tell,
+  // and the limit is the honest bound). Bricks of the SIGNAL's own donor
+  // bar never trigger: their whole range closed before the order existed.
+  // Margin and leverage are captured at placement (order terms are fixed
+  // when an order is placed). Inactive on plain candles (no _srcClose) —
+  // the legacy immediate fill, bit-for-bit.
+  _rkLimitActive(candle) {
+    return this.options.renkoLimit === true && !!candle &&
+      isFinite(+candle._srcClose) && +candle._srcClose > 0;
+  }
+  _rkPlaceLimit(side, amount, ruleName, candle, action) {
+    if (this._rkPendingLimit) this._limitStats.cancelled++;
+    this._rkPendingLimit = {
+      side, amount, ruleName, action,
+      leverage: this.leverage,
+      price: candle.close,
+      srcT: isFinite(+candle._srcT) ? +candle._srcT : null,
+      time: candle.time,
+    };
+    this._limitStats.placed++;
+    // V473 — display signal only: light runs (Lab) discard signals anyway,
+    //   and pushing per signal was pure array churn across thousands of
+    //   pooled evals.
+    if (!this.light) this.signals.push({
+      time: candle.time, side, price: candle.close,
+      amount: (amount / this.options.initialBalance) * 100,
+      rule: ruleName, lev: this.leverage, pendingLimit: true,
+    });
+  }
+  _rkCancelLimit() {
+    if (this._rkPendingLimit) { this._rkPendingLimit = null; this._limitStats.cancelled++; }
+  }
+  _checkRenkoLimit(candle) {
+    const p = this._rkPendingLimit;
+    if (!p) return;
+    if (p.srcT != null && isFinite(+candle._srcT) && +candle._srcT === p.srcT) return;   // same donor bar as the signal — predates the order
+    const ex = this._rkRealEx(candle);
+    const hit = p.side === 'buy' ? (ex.low <= p.price) : (ex.high >= p.price);
+    if (!hit) return;
+    this._rkPendingLimit = null;
+    this.leverage = p.leverage;
+    const _tBefore = this.trades.length;
+    if (p.side === 'buy') this.executeBuyWithAmount(p.amount, p.price, p.ruleName, candle, p.action);
+    else this.executeShortWithAmount(p.amount, p.price, p.ruleName, candle, p.action);
+    // V473 — fill detection via the TRADES delta (mode-independent): the
+    //   old signals[-1] check never fired in light runs (no signals
+    //   recorded — Lab counted every fill as a cancel). The annotation
+    //   names the EXACT trigger brick (rkSrcT/rkBIdx) so marks resolve to
+    //   it in every run path, independent of donorRef keying.
+    if (this.trades.length > _tBefore) {
+      this._limitStats.filled++;
+      if (!this.light) {
+        for (let k = this.signals.length - 1; k >= 0; k--) {
+          const s = this.signals[k];
+          if (s && !s.pendingLimit && s.time === candle.time && s.side === p.side) {
+            s.limit = true;
+            if (isFinite(+candle._srcT)) s.rkSrcT = +candle._srcT;
+            s.rkBIdx = +candle._bIdx || 0;
+            break;
+          }
+        }
+      }
+    } else this._limitStats.cancelled++;   // fill rejected (balance/opposite side) — the order dies unfilled
+  }
+
   executeBuy(action, ruleName, candle) {
     // Per-order leverage: buy(30%).leverage(4) — applied BEFORE the
     // margin/notional math so THIS entry opens at 4×. It also becomes
@@ -149948,6 +150107,13 @@ class StrategyRunner {
     // Session mode (@execution open_close): entry rules fire at the bar's
     // OPEN moment, so they fill at the OPEN price. Default mode fills at
     // the close price (unchanged).
+    // V472 — Renko limit entry: stand a limit at THIS brick's close
+    //   instead of filling now (a buy against an open short keeps the
+    //   legacy refund path below untouched).
+    if (this._rkLimitActive(candle) && this.position.side !== 'short') {
+      this._rkPlaceLimit('buy', actualSpend, ruleName, candle, action);
+      return;
+    }
     const basePrice = this._renkoRealBase(candle);
     const price = basePrice * (1 + this.options.slippage / 100);
     this.executeBuyWithAmount(actualSpend, price, ruleName, candle, action);
@@ -150114,6 +150280,11 @@ class StrategyRunner {
     // Session-mode entries fill at the bar's OPEN; default at CLOSE.
     // A short ENTRY is a market SELL — slippage works against it, so
     // the fill is slightly LOWER than the base price.
+    // V472 — Renko limit entry (long-open already returned above).
+    if (this._rkLimitActive(candle)) {
+      this._rkPlaceLimit('short', actualSpend, ruleName, candle, action);
+      return;
+    }
     const basePrice = this._renkoRealBase(candle);
     const price = basePrice * (1 - this.options.slippage / 100);
     this.executeShortWithAmount(actualSpend, price, ruleName, candle, action);
@@ -150941,6 +151112,7 @@ class StrategyRunner {
 
     return {
       signals:     this.light ? [] : this.signals,
+      limitStats:  this._limitStats || { placed: 0, filled: 0, cancelled: 0 },   // V472
       // V446 — the replay's end-of-run position AS OF THE LAST BAR (captured
       // before the U27 end_of_test settle above): side 'flat' | 'long' |
       // 'short' + entry avg price / pyramid count / effective leverage.
@@ -161351,6 +161523,7 @@ class StrategyLab {
       // be served to a run with them on (and vice versa).
       ro.retargetLev === true ? 1 : 0, ro.retargetThr || 0, ro.retargetEvery || 0,
       ro.retargetMode === 'silent' ? 's' : 'r',   // V439 — the mode changes every backtest
+      ro.renkoLimit === true ? 1 : 0,         // V472 — limit-entry changes every backtest
     ].join(',');
     // MULTI-COIN: the fingerprint covers EVERY coin (length + first/last
     // bar time per coin) so cached evals can never mix datasets.
@@ -167416,6 +167589,7 @@ window.__dslMarksV375 = (function () {
         const marks = [];
         for (const s of sigs) {
             if (!s || typeof s.time !== 'number' || !isFinite(s.time)) continue;
+            if (s.pendingLimit) continue;   // V472 — a standing Renko limit is not a fill; marks paint executions only
             // V394: special is detected BY RULE first — liquidation / end_of_test signals
             // arrive with side 'sell'/'buy' (which DO have a STYLE), so the old !st check
             // never fired: ⚠ LIQ / ⏹ END were painted as ordinary red sell triangles and
@@ -167439,7 +167613,7 @@ window.__dslMarksV375 = (function () {
             }
             const tMs = Math.round(s.time * 1000);
             const ref = meta.yRef && meta.yRef.get(tMs);
-            const _dnr = (meta.donorRef && meta.donorRef.get(tMs)) || null;   // V466
+            const _dnr = isFinite(+s.rkSrcT) ? [+s.rkSrcT, +s.rkBIdx || 0] : ((meta.donorRef && meta.donorRef.get(tMs)) || null);   // V466/V473 — a limit fill names its exact trigger brick; else the donorRef lookup
             const _donor1 = _dnr ? +_dnr[0] : null;
             const _donor2 = _dnr ? (+_dnr[1] || 0) : null;
             marks.push({
@@ -167448,7 +167622,7 @@ window.__dslMarksV375 = (function () {
                 hi: ref ? ref[1] : s.price,
                 color: st.color, dir: st.dir,
                 side: s.side,
-                rule: s.rule ? String(s.rule) : '',
+                rule: s.rule ? String(s.rule) + (s.limit ? ' ·limit' : '') : (s.limit ? '·limit' : ''),   // V472 — suffix persists (v3 rows) so the resolver exempts limit fills
                 lev: (s.lev && Number(s.lev) > 0) ? Number(s.lev) : 0,
                 // V394: leverage-change signals (vol-target etc.) keep the from→to pair —
                 // the ×Lev mode renders the dot as «2×→4×».
@@ -167458,6 +167632,7 @@ window.__dslMarksV375 = (function () {
                 // V462 — the exact execution price (fill incl. slippage):
                 // the marks renderer paints a small dot there when enabled.
                 px: (isFinite(Number(s.price)) && Number(s.price) > 0) ? Number(s.price) : null,
+                limit: s.limit === true,              // V472 — Renko limit fill at its honest px
                 dT: _donor1, dO: _donor2,   // V466 — donor identity (renko)
                 // V439 — the closed part's realized PnL (quote currency) on
                 // exit marks + the silent-retarget flag for ▲ LEV styling
@@ -168219,7 +168394,7 @@ window.__dslMarksV375 = (function () {
     function _rkResolveMark(m, res) {
         let drawT = m.tMs, drawPx = (isFinite(+m.px) && +m.px > 0) ? +m.px : null;
         const donorKey = (m.dT != null) ? (m.dT + '|' + (m.dO || 0)) : null;
-        const _prot = /stop-loss|take-profit|trailing|liquidat/i.test(String(m.rule || ''));   // V470: protective fills legitimately sit inside the body — never snap/re-home
+        const _prot = /stop-loss|take-profit|trailing|liquidat|·limit/i.test(String(m.rule || ''));   // V470/V472: protective + Renko-limit fills legitimately sit inside the body/far from donor close — never snap/re-home
         let b = donorKey ? (res.byDonor.get(donorKey) || null) : null;
         let bi = -1;
         if (b) { bi = res.idxOf.get(+b._x); drawT = +b._x; }
@@ -169121,7 +169296,7 @@ window.__dslMarksV375 = (function () {
         const bybit = { url: 'https://api.bybit.com/v5/market/kline', kind: 'bybit', cat: 'linear' };
         const bybitSpot = { url: 'https://api.bybit.com/v5/market/kline', kind: 'bybit', cat: 'spot' };
         const bFapi = { url: 'https://fapi.binance.com/fapi/v1/klines', kind: 'binance' };
-        const bSpot = { url: 'https://api.binance.com/api/v3/klines', kind: 'binance' };
+        const bSpot = { url: 'https://data-api.binance.vision/api/v3/klines', kind: 'binance' };
         const src = String(r.src || '').toUpperCase();
         if (src === 'BINANCE') return [bFapi, bSpot, bybit, bybitSpot];
         // the app's primary chart source is Bybit → Bybit linear first for
@@ -169389,7 +169564,8 @@ window.__dslMarksV375 = (function () {
                 '    if (!ast) { self.postMessage({ type: "bg_eval_res", seq: m.seq, err: "parse" }); return; }',
                 '    var res = new __eng.StrategyRunner(ast, ohlcv, {',
                 '      initialBalance: 10000, feePercent: 0, slippage: 0,',
-                '      leverage: Math.max(1, Math.min(50, m.lev || 1))',
+                '      leverage: Math.max(1, Math.min(50, m.lev || 1)),',
+                '      renkoLimit: m.renkoLimit === true,   // V472',
                 '    }).run();',
                 '    var sigs = (res && res.signals) || [], out = [], evts = [], s;',
                 '    for (i = 0; i < sigs.length; i++) {',
@@ -169473,7 +169649,12 @@ window.__dslMarksV375 = (function () {
         }
         return { t, o, h, l, c, v, sc, so, sh, sl, wl, wh, st, si, bi, bc };
     }
-    function _evalInWorker(ohlcv, code, lev) {
+    // V472 — Renko limit-entry mode from the hub (single source with the
+    //   editor checkbox; plain candles ignore it in the runner).
+    function _rkLimitOn() {
+        try { return !!(typeof CE_MAIN_CANDLES !== 'undefined' && CE_MAIN_CANDLES.renko && CE_MAIN_CANDLES.renko.limitEntry === true); } catch (_) { return false; }
+    }
+    function _evalInWorker(ohlcv, code, lev, renkoLimit) {
         const w = _wkEnsure();
         if (!w) return null;   // caller falls back to the main thread
         const arrays = _taFromOhlcv(ohlcv);
@@ -169484,7 +169665,7 @@ window.__dslMarksV375 = (function () {
         const p = new Promise((resolve) => {
             _wkPending.set(seq, resolve);
             try {
-                w.postMessage({ type: 'bg_eval', seq, code: String(code || ''), lev: Number(lev) || 1,
+                w.postMessage({ type: 'bg_eval', seq, code: String(code || ''), lev: Number(lev) || 1, renkoLimit: renkoLimit === true,   // V472
                     n: ohlcv.length, t: arrays.t, o: arrays.o, h: arrays.h, l: arrays.l, c: arrays.c, v: arrays.v,
                     sc: arrays.sc, so: arrays.so, sh: arrays.sh, sl: arrays.sl, wl: arrays.wl, wh: arrays.wh,
                     st: arrays.st, si: arrays.si, bi: arrays.bi, bc: arrays.bc }, transfer);   // V470
@@ -169565,7 +169746,7 @@ window.__dslMarksV375 = (function () {
         // Exactness: identical inputs ⇒ identical signals — nothing is
         // approximated, the run is just not repeated.
         const lastC = ohlcv[ohlcv.length - 1];
-        const dsig = ohlcv.length + '|' + barT + '|' + lastC.open + '|' + lastC.high + '|' + lastC.low + '|' + lastC.close;
+        const dsig = ohlcv.length + '|' + barT + '|' + lastC.open + '|' + lastC.high + '|' + lastC.low + '|' + lastC.close + '|' + (_rkLimitOn() ? 'L1' : 'L0');   // V472 — toggling the mode re-evaluates even on an unchanged dataset
         if (!hard && !st0.err && st0.dsig === dsig) {
             st0.checkedAt = Date.now();        // freshness refresh — no re-run
             return false;
@@ -169581,7 +169762,7 @@ window.__dslMarksV375 = (function () {
         // captured before the U27 end_of_test settle).
         if (!_wkFailed) {
             try {
-                const wr = await _evalInWorker(ohlcv, r.code, Number(r.lev) || 1);
+                const wr = await _evalInWorker(ohlcv, r.code, Number(r.lev) || 1, _rkLimitOn());   // V472
                 if (wr && !wr.err) { sigs = wr.sigs; evts = wr.evts || null; pos = wr.pos || null; risks = wr.risks || null; prox = wr.prox || null; _wkToStreak = 0; }
                 else if (wr && wr.err === 'parse') { return _setErr(r, st0, 'parse error — fix the strategy code'); }
                 else if (wr && wr.err === 'worker timeout') {
@@ -169615,6 +169796,7 @@ window.__dslMarksV375 = (function () {
                     feePercent: 0,
                     slippage: 0,
                     leverage: Math.max(1, Math.min(50, Number(r.lev) || 1)),
+                    renkoLimit: _rkLimitOn(),   // V472
                 }).run();
             } catch (e) {
                 const msg = runErr ? (runErr + ' / run: ' + String((e && e.message) || e)) : String((e && e.message) || e);
@@ -170706,7 +170888,7 @@ window.__dslTabsV376 = (function () {
             if (interval === '2w') { native = '1w'; factor = 2; }
             if (!_SW_BINANCE_TFS.includes(native)) throw new Error('unsupported timeframe "' + interval + '"');
             const eps = [
-                { base: 'https://api.binance.com', path: '/api/v3/klines' },
+                { base: 'https://data-api.binance.vision', path: '/api/v3/klines' },
                 { base: 'https://fapi.binance.com', path: '/fapi/v1/klines' },
             ];
             let lastErr = null;
@@ -171929,10 +172111,18 @@ window.__dslTabsV376 = (function () {
             const groups = [];
             const _gByKey = new Map();
             for (const e of _disp) {
-                const k = _skelOf(e.code);
+                // V472 — the LIVE board never collapses parameter variants:
+                //   mid-run the hill-climb converges onto one skeleton and
+                //   the list visually shrank 11 → 1 card («стратегии
+                //   пропадают во время процесса») while every row was still
+                //   on the board. Collapsing is a final-board declutter.
+                const k = live ? (_skelOf(e.code) + '|' + groups.length + '|' + e.code) : _skelOf(e.code);
                 let g = _gByKey.get(k);
                 if (!g) { g = { skel: k, head: e, rest: [] }; _gByKey.set(k, g); groups.push(g); }
                 else g.rest.push(e);
+            }
+            if (!live && groups.length < _disp.length) {
+                h = h.replace(' strategies found', ' strategies found · ' + groups.length + ' shown (parameter variants merged)');   // V472
             }
             _dispRows = [];   // rebuilt below — the click delegation reads it
             const _openVars = new Set();
@@ -174132,7 +174322,7 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset, ini
         L.stamp = Date.now();
     } catch (_) {}
     // V438 — ret = dynamic-leverage retarget (докупки) + its threshold/interval
-    let opts = { bal: 10000, fee: 0.1, slip: 0.05, lev: 1, from: '', to: '', ret: false, retThr: 10, retEv: 1, retMode: 'rebuy' };
+    let opts = { bal: 10000, fee: 0.1, slip: 0.05, lev: 1, from: '', to: '', ret: false, retThr: 10, retEv: 1, retMode: 'rebuy', renkoLimit: false };   // V472
     try {
         const s = JSON.parse(_readKeyVal(LS_OPTS) || 'null');
         if (s && typeof s === 'object') {
@@ -174144,6 +174334,7 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset, ini
             if (isFinite(Number(s.retEv))) opts.retEv = Math.min(200, Math.max(1, Math.round(Number(s.retEv))));
             // V439 — retarget mode persists too
             if (s.retMode === 'rebuy' || s.retMode === 'silent') opts.retMode = s.retMode;
+            if (typeof s.renkoLimit === 'boolean') opts.renkoLimit = s.renkoLimit;   // V472
         }
     } catch (_) {}
     // V379: opened from the Range PnL band's ⚡ — preset From/To to the
@@ -174269,6 +174460,7 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset, ini
                             '<label class="ind-dsl-set" title="V439 — retarget MODE. Rebuy = real top-up orders (extra margin, fee + slippage, blended avg price; ▲ ADD marks; «докупка»/«перезаход»). Silent = NO re-pricing: the position\'s size is rescaled so its effective leverage lands exactly on the target — no order, no fee, no slippage, entry price untouched (▲ LEV marks)"><span>Mode</span><select id="dsl-o-retmode"><option value="rebuy"' + (opts.retMode !== 'silent' ? ' selected' : '') + '>Rebuy</option><option value="silent"' + (opts.retMode === 'silent' ? ' selected' : '') + '>Silent</option></select></label>' +
                             '<label class="ind-dsl-set" title="How much ABOVE the current effective leverage the target must be before a top-up fires (percent). Small = frequent small adds; big = rare, decisive adds"><span>Thr %</span><input type="number" id="dsl-o-retthr" min="0.5" max="200" step="1" value="' + opts.retThr + '" /></label>' +
                             '<label class="ind-dsl-set" title="Re-evaluate the leverage formula every N bars while the position is open (1 = every bar)"><span>Every</span><input type="number" id="dsl-o-retev" min="1" max="200" step="1" value="' + opts.retEv + '" /></label>' +
+                            '<label class="ind-dsl-set" title="V472 — Renko LIMIT entry: an entry signal on a brick places a LIMIT order at that brick close instead of filling at the donor close. It fills AT the limit only if a later brick real range trades through it; untriggered it stands until the next order signal replaces it. Renko rows only. The same switch (Main Candles Renko settings) drives the watcher"><span>Renko limit</span><input type="checkbox" id="dsl-o-renkolimit"' + ((opts.renkoLimit || (typeof CE_MAIN_CANDLES !== 'undefined' && CE_MAIN_CANDLES.renko && CE_MAIN_CANDLES.renko.limitEntry)) ? ' checked' : '') + ' /></label>' +
                             '<label class="ind-dsl-set"><span>From · UTC</span><input type="date" id="dsl-o-from" value="' + escH(opts.from || '') + '" title="test only data from this date (UTC)" /></label>' +
                             '<label class="ind-dsl-set"><span>To · UTC</span><input type="date" id="dsl-o-to" value="' + escH(opts.to || '') + '" title="test only data up to this date (UTC)" /></label>' +
                             '<div class="ind-dsl-set"><span>Range</span><button class="ind-dsl-btn tiny" id="dsl-o-cleardates" type="button" title="Clear the range — test the whole loaded history">All data</button></div>' +
@@ -176712,10 +176904,20 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset, ini
             retargetEvery: Math.max(1, Math.round(Number(q('#dsl-o-retev') ? q('#dsl-o-retev').value : 1) || 1)),
             // V439 — 'rebuy' (real top-up orders) | 'silent' (no re-pricing)
             retargetMode: q('#dsl-o-retmode') ? (q('#dsl-o-retmode').value === 'silent' ? 'silent' : 'rebuy') : 'rebuy',
+            // V472/V473 — Renko limit-entry: the renko HUB is the single
+            //   source of truth (Main Candles → Renko checkbox); the editor
+            //   checkbox mirrors it and writes it on change. Reading only
+            //   the editor DOM made a hub-only toggle silently inert in
+            //   the editor run AND in Invent.
+            renkoLimit: ((typeof CE_MAIN_CANDLES !== 'undefined' && CE_MAIN_CANDLES.renko && CE_MAIN_CANDLES.renko.limitEntry === true) ||
+                (q('#dsl-o-renkolimit') ? q('#dsl-o-renkolimit').checked === true : false)),
         };
     }
     const saveOpts = () => {
         opts = getOpts();
+        // V473 — hub sync for the limit switch lives in the checkbox's own
+        //   change listener (below): saveOpts fires on EVERY settings change
+        //   and must not clobber a hub toggle made in Main Candles settings.
         try { updateSetSummary(); } catch (_) {}
         // V382: publish to the live slot — the Range PnL ▶ runs the modal's
         // CURRENT balance/fee/slip/leverage even if LS writes hit the quota.
@@ -176728,7 +176930,10 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset, ini
     let _dateRerunT = null;
     // V438 — the retarget switches persist + re-run the last backtest like
     // the other risk knobs
-    for (const id of ['#dsl-o-bal', '#dsl-o-fee', '#dsl-o-slip', '#dsl-o-lev', '#dsl-o-ret', '#dsl-o-retmode', '#dsl-o-retthr', '#dsl-o-retev']) q(id).addEventListener('change', saveOpts);
+    for (const id of ['#dsl-o-bal', '#dsl-o-fee', '#dsl-o-slip', '#dsl-o-lev', '#dsl-o-ret', '#dsl-o-retmode', '#dsl-o-retthr', '#dsl-o-retev', '#dsl-o-renkolimit']) q(id).addEventListener('change', saveOpts);   // V472 +renkolimit
+    // V473 — the editor «Renko limit» checkbox WRITES the hub (single
+    //   source); getOpts() ORs hub||DOM so either toggle drives every run.
+    try { const _rlEl = q('#dsl-o-renkolimit'); if (_rlEl) _rlEl.addEventListener('change', () => { try { if (typeof CE_MAIN_CANDLES !== 'undefined' && CE_MAIN_CANDLES.renko) { CE_MAIN_CANDLES.renko.limitEntry = _rlEl.checked === true; if (typeof saveMainCandlesCfg === 'function') saveMainCandlesCfg(); } } catch (_) {} }); } catch (_) {}
     // v377: From/To — test on data from a date to a date; changing the
     // range re-runs the last backtest automatically (if one was made)
     for (const id of ['#dsl-o-from', '#dsl-o-to']) q(id).addEventListener('change', () => {
@@ -179148,7 +179353,7 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset, ini
             if (!base) return null;
             return { sym: base + 'USDT', approx: true,
                      bases: [{ url: 'https://fapi.binance.com/fapi/v1/klines', kind: 'binance' },
-                             { url: 'https://api.binance.com/api/v3/klines', kind: 'binance' }] };
+                             { url: 'https://data-api.binance.vision/api/v3/klines', kind: 'binance' }] };
         }
         if (name.indexOf('ByBit') >= 0 || name.indexOf('Bybit') >= 0) {
             var perp = adapter.isPerp !== false;   // the chart's active market first
@@ -179163,14 +179368,14 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset, ini
             var fapiFirst = (String(adapter.restBase || '').indexOf('fapi') >= 0) || adapter.isPerp === true;
             return { sym: sym, bases: fapiFirst
                 ? [{ url: 'https://fapi.binance.com/fapi/v1/klines', kind: 'binance' },
-                   { url: 'https://api.binance.com/api/v3/klines', kind: 'binance' }]
-                : [{ url: 'https://api.binance.com/api/v3/klines', kind: 'binance' },
+                   { url: 'https://data-api.binance.vision/api/v3/klines', kind: 'binance' }]
+                : [{ url: 'https://data-api.binance.vision/api/v3/klines', kind: 'binance' },
                    { url: 'https://fapi.binance.com/fapi/v1/klines', kind: 'binance' }] };
         }
         // Any other exchange: Binance perp→spot with the raw symbol.
         return { sym: sym, approx: name !== '',
                  bases: [{ url: 'https://fapi.binance.com/fapi/v1/klines', kind: 'binance' },
-                         { url: 'https://api.binance.com/api/v3/klines', kind: 'binance' }] };
+                         { url: 'https://data-api.binance.vision/api/v3/klines', kind: 'binance' }] };
     }
 
     /** Parse one kline page → [{_x, open, high, low, close, vol}] (ascending).
@@ -181230,5 +181435,5 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset, ini
 })();
 </script>
 <script type="module" src="https://static.cloudflareinsights.com/beacon.min.js/vce701823e78c4301a35b7e07294d87301792088814092" integrity="sha512-UKNk8GbxkABxKcXYuLkO16EleLGUkcvJWtpSNmExE0Too3ZaFAxTscNWEc1OdAv5/BikHawapSCaiD2XCmp+Bw==" data-cf-beacon='{"version":"2024.11.0","token":"1954b47c125f43f8b4338b3c4f804e4f","spa":2}' crossorigin="anonymous"></script>
-</body>
+<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a6f1693aab350a39',t:'MTc5ODEzNDIzNQ=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a6f1693aab350a39',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
 </html>
