@@ -141442,6 +141442,7 @@ class StrategyRunner {
     const n = this.data.length;
     if (n === 0) return this.getResults();
     this._rkPendingLimit = null;   // V472 — pooled rebind() reuse starts clean
+    this._rkFlipBar = -1; this._rkFlipSide = null;   // V477 — flip-leg stamp reset
     this._limitStats = { placed: 0, filled: 0, cancelled: 0 };
 
     const sessionMode = this.executionMode === 'open_close';
@@ -150068,6 +150069,23 @@ class StrategyRunner {
   _rkCancelLimit() {
     if (this._rkPendingLimit) { this._rkPendingLimit = null; this._limitStats.cancelled++; }
   }
+  // ── V477 — RENKO FLIP LEG IDENTITY ──
+  // A signal-driven FULL close (close()/sell(100%) via executeSell /
+  // executeClose) stamps the bar + closed side. An opposite entry on
+  // the SAME bar is the second leg of a FLIP — a reversal at one
+  // moment, not a fresh flat entry — so it market-fills at the same
+  // real base (_renkoRealBase = donor close) the closing leg just
+  // filled at, instead of standing as a limit at the signal brick's
+  // grid close. Partial closes and protective/liquidation closes
+  // never stamp (they don't route through executeSell/executeClose).
+  _rkStampFlipClose(side) {
+    this._rkFlipBar  = this.realBar();
+    this._rkFlipSide = side;
+  }
+  _rkFlipJustClosed(wantBuy) {
+    if (!this._rkFlipSide || this._rkFlipBar !== this.realBar()) return false;
+    return wantBuy ? this._rkFlipSide === 'short' : this._rkFlipSide === 'long';
+  }
   _checkRenkoLimit(candle) {
     const p = this._rkPendingLimit;
     if (!p) return;
@@ -150143,7 +150161,7 @@ class StrategyRunner {
     // V472 — Renko limit entry: stand a limit at THIS brick's close
     //   instead of filling now (a buy against an open short keeps the
     //   legacy refund path below untouched).
-    if (this._rkLimitActive(candle) && this.position.side !== 'short') {
+    if (this._rkLimitActive(candle) && this.position.side !== 'short' && !this._rkFlipJustClosed(true)) {
       this._rkPlaceLimit('buy', actualSpend, ruleName, candle, action);
       return;
     }
@@ -150314,7 +150332,7 @@ class StrategyRunner {
     // A short ENTRY is a market SELL — slippage works against it, so
     // the fill is slightly LOWER than the base price.
     // V472 — Renko limit entry (long-open already returned above).
-    if (this._rkLimitActive(candle)) {
+    if (this._rkLimitActive(candle) && !this._rkFlipJustClosed(false)) {
       this._rkPlaceLimit('short', actualSpend, ruleName, candle, action);
       return;
     }
@@ -150534,6 +150552,10 @@ class StrategyRunner {
     }
 
     this.executeSellSize(sizeToSell, ruleName, candle);
+    // V477 — a FULL signal sell stamps the flip: an opposite entry
+    // later on this same bar is the flip's opening leg and must fill
+    // at this same real base, not stand as a brick-close limit.
+    if (this.position.side === 'flat') this._rkStampFlipClose('long');
   }
 
   executeClose(action, ruleName, candle) {
@@ -150559,11 +150581,14 @@ class StrategyRunner {
     }
 
     // A short is closed by BUYING BACK, not by selling.
-    if (this.position.side === 'short') {
+    const _openSide = this.position.side;   // V477 — for the flip stamp below
+    if (_openSide === 'short') {
       this.executeCoverSize(sizeToClose, ruleName, candle);
     } else {
       this.executeSellSize(sizeToClose, ruleName, candle);
     }
+    // V477 — a FULL signal close stamps the flip (see _rkStampFlipClose).
+    if (this.position.side === 'flat') this._rkStampFlipClose(_openSide);
   }
 
   executeSellSize(sizeToSell, ruleName, candle, forced = false) {
@@ -168786,7 +168811,14 @@ window.__dslMarksV375 = (function () {
             try { x = xS.valToPix(drawT); } catch (_) { continue; }
             if (!(x >= plotLeft - 8 && x <= plotRight + 8)) continue;
             let yAnchor;
-            try { yAnchor = yS.valToPix(m.dir === 'up' ? m.lo : m.hi); } catch (_) { continue; }
+            // V479 — Renko: anchor the triangle at the resolved execution
+            // price (drawPx = donor close), not the stored brick edge
+            // (lo/hi). On a reversal brick that edge is a borrowed grid
+            // level the market already passed — painting the flip's
+            // opening triangle there reads as a phantom fill at the new
+            // brick's open, while the exec dot sits at the honest donor
+            // price. At drawPx both flip legs (triangles + dots) coincide.
+            try { yAnchor = yS.valToPix((_rr && isFinite(+_rr.drawPx) && +_rr.drawPx > 0) ? +_rr.drawPx : (m.dir === 'up' ? m.lo : m.hi)); } catch (_) { continue; }
             if (yAnchor < top - 20 || yAnchor > bot + 20) continue;
             const above = m.dir === 'down';          // arrow hangs above the bar
             const y = above ? yAnchor - 13 : yAnchor + 13;
