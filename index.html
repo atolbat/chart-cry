@@ -1,4 +1,5 @@
 <!DOCTYPE html>
+<!-- V459 — 5 ИНДИКАТОРОВ 2020+ (запрос: «Найди еще 5 похожих линий или осцилляторов с 2020+ годов и имплементируй. Если очень тяжелые — в экспериментальные, иначе в остальные категории»). ЛЁГКИЕ → momentum-панели: reflex — Элерс TASC фев 2020 «Reflex: A New Zero-Lag Indicator»: SuperSmoother(close) декомпозируется на цикловую компоненту Reflex (среднее отклонение линейной проекции наклона назад от фактического сглаженного пути) и трендовую Trendflex (средний сдвиг назад), обе делятся на свой RMS (EMA квадрата суммы, α=.04) — оптимизировано до O(1)/бар: сумма отклонений L·f + slope·L(L+1)/2 − Σfilt через ОДНУ скользящую сумму Filt (наив — O(L)/бар, парити с эталоном ≤2e-14); fmd — Элерс TASC май 2021 «A Technical Description Of Market Data»: FM-демодулятор (жёсткий ограничитель ±1 на 10·(close−open) — снятие AM-шума → SuperSmoother, −1..+1) + AM-детектор (огибающая Highest(|close−open|,4) → SMA(8), прокси волатильности); macdv — Алекс Спироглу, NAAIM 2022 «MACD-V: Volatility Normalised Momentum»: (EMA_fast − EMA_slow)/ATR(Wilder, slow)·100 + EMA-сигнальная + гистограмма — моментум, сопоставимый КРОСС-АССЕТ (семь стадий lifecycle: |x|>150 риск, ±50..150 разгон); tsx — Trend Scanning Маркоса Лопеса-де-Прадо (SSRN 2020) в ЧЕСТНОЙ каузальной инверсии: у статьи регрессия смотрит ВПЕРЁД (лейблы для ML), здесь на каждом баре выбирается длина окна l∈[minL..maxL], максимизирующая |t|-статистику OLS-наклона НАЗАД; t-статистика КАЖДОГО кандидата O(1) через префикс-суммы Σy/Σy²/Σ(i·y) и закрытые формы Σi, Σi² (Var(b)=s²·m/D) — O(maxL)/бар, уровни ±2 = 95% значимость. ТЯЖЁЛЫЙ → experimental ⚗: rtrend — RobustTrend (Вэнь, Гао, Хуо, Линь — ICLR 2020): тренд как решение робастной задачи «Huber-данные + L1-слияние»; объектив статьи решается IRLS: перевзвешивание (u=min(1, 1.345σ/|r|), v=1/(|Δt|+0.1σ)) → трёхдиагональная система → метод Томаса, 6 итераций, σ=MAD-остатков от OLS-старта; полные пересборки ТРОТТЛИРУЮТСЯ раз в step=W/25 баров (как AlbaMA), между ретрейнами — честно каузальная линейная экстраполяция от конца фитта. ПОВЕРХНОСТЬ как у U28: 5 геттеров (паки {reflex,trend}/{fmd,am}/{line,signal,hist}), resolveSeriesValue (simple + member-путь с pack-кэшем: .trend/.am/.signal/.hist), evaluateCallDispatch, скалярное зеркало, KNOWN_FUNCTION_NAMES, 5 кирпичей DSL_SPECS (4 momentum-панели с уровнями + experimental-оверлей), _PICKER_SHORT, DSL-записи, 6 gen_* шаблонов Invent (gen_rtrend_side — experimental:true, гейтится чипом «Experimental ind» v457). РЕГРЕСС: независимые эталонные реализации (наивные формулы статей) — 22 инварианта: парити ≤2e-13 на реальном срезе ETH, no-lookahead (префикс-срез == полный расчёт бит-в-бит), NaN-warmup, NaN-aware детерминизм, tsx против наивной OLS-переборки окна, rtrend всплеск-устойчивость (Huber: spike ×8 сдвигает тренд на <10% — SMA на 40%), reflex/trendflex на плоском ряду → 0. node --check 15/15; юниты ренко, bench, рендер 5 кирпичей на графике без pageerror. НЕ ТРОНУТО: AlbaMA/раздел Experimental/чекбокс «Experimental ind» v457, NS/XS-кэши и лимиты, 20 семей v452, 5 оценок v453, 10 линий v454, инвент-мемоизации v457-v458. -->
 <!-- V457 — ИНВЕНТ: МЕМОИЗАЦИИ ОСНОВНОГО ПУТИ БЕЗ ИЗМЕНЕНИЯ ТРАЕКТОРИИ (бит-в-бит) + ГПУ-ЗОНД + КАРТА ЛИШНЕЙ РАБОТЫ. Запрос юзера: «Проверь и прозондируй отдельно, можно ли использовать ГПУ для инвента… Постоянно вижу restarted, hinted restart и тд» + «улучши основной путь, когда не use fns, flip on, Lev vol target, pnl shape strong, sides both, exits signal only, max complexity 5, chains 7-8… ГПУ может куда больше улучшить результаты, если батчить и сразу много туда. Все еще много лишнего везде». ① ГПУ-ЗОНД (отдельная автономная страница gpu-probe.html, НЕ в этом файле): 5 ядер (EMA/SMA/RSI/ATR-батчи формулами движка + мини-бэктест формы горячего цикла раннера), CPU float64 против WebGL2 float32 и WebGPU, контроль расхождения + цена читбека + авто-вердикт. Замер ЮЗЕРА на его железе: серии ×1.0–2.1, мини-бэктест WebGPU ×2.8 НО расхождение числа сделок 106/256 — ГПУ-путь корректен для СЕРИЙ (расхождение 2.5e-7…4.4e-6), но бит-в-бит невозможен (float32) и ветвистый цикл раннера на ГПУ плывёт; финальные оценки остаются на CPU. Вывод: ГПУ — пре-фильтр на серии/грубый скрин с большим запасом топ-M, основной резерв скорости НЕ там. ② В ФАЙЛЕ — только траектория-нейтральные правки (парити борда бит-в-бит доказано стендом): ②а evalGenome/upgradeScreen/_finishFullEval/_mapPush больше не восстанавливают геном из кода regex+JSON.parse (_genomeFromCode), когда геном уже в руках (новый параметр genome по цепочке вызовов) — минус 2 JSON.parse + регэкс на каждый свежий полный eval; ②б _recordObs — ключ поверхности суррогата по ИДЕНТИЧНОСТИ объекта chain.genome (объект заменяется только в adopt/recall/restart; операторы мутируют клоны) вместо сборки+нормализации кода родителя ДВАЖДЫ за шаг; ②в pushLeaderboard — нормализованный код строки кэшируется (e._nkey) вместо регэкс-нормализации всех 12 строк борда на каждый пуш; ②г честность hint-рестарта: hint.fam может указывать на семью, недоступную каталогу (use-fns и т.п.) — freshGenome тихо откатывался к общему пулу, журнал приписывал прицел; вызов и поток RNG сохранены дословно, в лог добавляется «(family unavailable → pool fallback)» + счётчик _hintFamMiss; ②д мемо normalizeLabCode/codeComplexity (чистые функции: один и тот же код нормализуется 3–4 раза за кандидата и меряется дважды за полный eval) — ограниченные кэши строка→строка/строка→число, выходы бит-в-бит, сняты повторные регэкс-проходы; ②е агрегатная колонка sum/avg/stdev/min/max над чистыми выражениями строится один раз дословным проходом (те же вызовы и порядок накопления) вместо пересборки окна на каждый бар — O(n·w)→O(1) после первого бара, + getRollingExtremum читает raw-массив вместо повторных getRawField в деке; оба выхода бит-в-бит. ②ж горячие диспетчеры интерпретатора (evaluateNode/resolveIdentifier/_buildSeriesVec/evaluateCallDispatch) переведены со строковых switch — линейный перебор до ~217 меток на каждый вызов — на Map→integer jump tables; только разрешение метки O(1), порядок и тела кейсов не тронуты — бит-в-бит. ②з событийная симуляция: пока позиция flat, бары, где ни одно правило не может сработать (оценка планов правил «голым» _evalPlan вперёд по барам, без обвязки цикла), реплеятся bulk-ом с прыжком к следующему «стреляющему» бару (стреляющие бары всегда идут обычным телом), + чистые && -части переставляются по селективности ради раннего короткого замыкания — те же значения на тех же барах. ПАРИТИ (стенд: настоящий StrategyLab из этого файла, профиль юзера, 6000 баров, бюджет 600, chains 8, сиды 12345/42/777): evals/screens/dups/rejects/борд — бит-в-бит равны v456 на всех сидах; ±1 бэктест — wall-clock полный-статс проход, он недетерминирован и в v456. Выигрыш ②а-②в растёт с длиной истории и числом монет (цена JSON.parse/регэксов линейна от кода), на 2-CPU стенде ~1%, на реальных 20к×3+ ожидается заметнее. ③ КАРТА ЛИШНЕЙ РАБОТЫ (стенд, профиль юзера, бюджет 600): 49% бэктестов — полные evalы рестартовых сидов (299 рестартов × train+test, сид почти всегда умирает до первой адаптации); ~300–350 скрин-бэктестов — сверх-кап мутанты (maxComplexity-гейт стоял только на полном пути: скрин платил 1 бэктест за право узнать, что кандидат мёртв); ~1500 дуп-перекаток. ④ ПРОВЕРЕНО И ОТКЛОНЕНО (стенд, честно): ④а complexity-КЛЭМП при генерации (снять combo/фильтры/vote до влезания в кэп) — превращает мёртвых сверх-кап мутантов в легальных ТЯЖЁЛЫХ: кэп перестаёт щадить дорогие сигнальные ядра, на одном multi-coin сиде wall ×8 (121мс/бэктест против 16); ④б complexity пред-гейт на скрине (0 бэктестов на смертника) — рвёт экономику скрина и enum-карты: dups-шторм ×2–7, wall хуже на большинстве сидов; ④в скрин-фёрст сиды рестартов (только multi-coin: 2K→1 бэктест на сид) — экономия бэктестов реальна, но −∞-родитель меняет кредиты бандита (adopt-легкость) и траектория уходит в шторм рестартов; зафиксирован и «нагрузочный» баг v456: откат при −∞-родителе давал кредит +Infinity (Math.max(−1, x−(−∞))) — в v456 НЕ тронут (траектория-нейтральность), чинить только вместе с переподготовкой кредитов. Общий вывод: рестарты/хинты — штатная механика (patience 3 в breadth, 8 в depth), их шторм при сужающих настройках = сжатое пространство; следующие кандидаты на ускорение — R7 (вес fails по стоимости исхода) и скрин-фёрст с переподготовкой кредитов, НО каждый требует A/B на реальных данных юзера (стенд scripts/bench/run_lab.js готов: подставить свои свечи, прогнать до/после на нескольких сидах). НЕ ТРОНУТО: вся арифметика серий/скоринга, NS/XS кэши, patience/breadth/depth, бандит-меню и кредиты, мигранты/law/enum, DSR/Welford, holdout, UI. --><!-- -->
 <!-- V456 — ИНВЕНТ ЕЩЁ БЫСТРЕЕ (бит-в-бит) + ГОНКА «ЛИНИИ ТИПА ЕМА НЕ ВИДНЫ» + ОДИН ЦВЕТ НА РАЗНУЮ ЛИНИЮ. Запрос юзера: «Надо еще в 2 раза. И да, косяк когда запускаю стратегию вместе с временным индикаторным Лэй аутом. Линии типа ема на графике могут быть не видны, хотя в списке индикаторов они есть. Не всегда так. Ещё могут быть две разные линии, но назначатся одного цвета, это надо пофиксить тоже». ① СКОРОСТЬ ИНВЕНТА — 16 точных правок движка, вся математика бит-в-бит (парити 39/39 против независимых эталонов + борд поиска ЭКЗАКТНО совпал с v455 на фиксированном бюджете): ①а ДЕВЯТЬ базовых геттеров (ema/sma/atr/rsi/wma/vwma/hma/dema/tema) имели _xsPut ПОСЛЕ return — мёртвый код с самого появления XS-кэша: кросс-кандидатный слой никогда не хранил самые частые серии, каждый сброс instance-кэшей (каждый 40-й rebind × число рунеров пула) пересобирал их с нуля. Store перенесён перед return — XS теперь реально держит эти семьи.<!-- V456 — ИНВЕНТ ЕЩЁ БЫСТРЕЕ (бит-в-бит) + ГОНКА «ЛИНИИ ТИПА ЕМА НЕ ВИДНЫ» + ОДИН ЦВЕТ НА РАЗНУЮ ЛИНИЮ. Запрос юзера: «Надо еще в 2 раза. И да, косяк когда запускаю стратегию вместе с временным индикаторным Лэй аутом. Линии типа ема на графике могут быть не видны, хотя в списке индикаторов они есть. Не всегда так. Ещё могут быть две разные линии, но назначатся одного цвета, это надо пофиксить тоже». ① СКОРОСТЬ ИНВЕНТА — 16 точных правок движка, вся математика бит-в-бит (парити 39/39 против независимых эталонов + борд поиска ЭКЗАКТНО совпал с v455 на фиксированном бюджете): ①а ДЕВЯТЬ базовых геттеров (ema/sma/atr/rsi/wma/vwma/hma/dema/tema) имели _xsPut ПОСЛЕ return — мёртвый код с самого появления XS-кэша: кросс-кандидатный слой никогда не хранил самые частые серии, каждый сброс instance-кэшей (каждый 40-й rebind × число рунеров пула) пересобирал их с нуля. Store перенесён перед return — XS теперь реально держит эти семьи. ①б MK (Mann-Kendall, 6.4% профиля) — O(p²) на бар → скользящий инкремент S: S — ЦЕЛОЧИСЛЕННАЯ сумма знаков по парам, сдвиг окна снимает ровно пары (oldest, j) и добавляет (newest, a) — целочисленное сложение беспорядкобезопасно, инкремент бит-в-бит равен полному пересчёту (доказано парити на clean/ties-данных, p=5..100); tie-группы ведутся инкрементально в том же Map; окна с NaN помечаются dirty и пересчитываются с нуля как раньше. ①в LVS — медиана |resid| за полный sort O(w·log w) → точный k-й порядок (Hoare quickselect, median-of-3): выбранное значение РАВНО значению из сортировки (та же мультимножество, выбор точен). ①г is_sideways — кэш серии на (period, pctRange): окно max/min через монотонные деки (max/min той же мультимножества — те же ЧИСЛА), окна с NaN — дословный оригинальный перескан (Math.max/min тянут NaN, гейт lowest>0 решает вердикт по-значению — воспроизведено точно). ①д CCI — кэш серии на период, однопроходная сборка сохраняет ТОЧНЫЙ порядок суммирования окна (возрастающий, тот же ряд tp через кольцевой буфер). ①е fmtNum — мемо чистой функции (генератор кода генома зовёт её ~30 раз на кандидата с повторяющимися значениями). ①ж pack-свойства chandelier/fisher/vi/rvi (?? — NaN проходит) и pvo/elderray (isNaN→0) подняты на быстрый путь _packPropFast с XS-кэшем — как скалярные кейсы, бит-в-бит. Замер (одиночный шард, те же семена, 3000 баров): 65.8 → 72.6 weighted-evals/с (×1.10), raw steps 76→82/с; на длинных прогонах эффект ①а больше (каждый 40-й rebind больше не пересобирает базовые серии). ② ГОНКА «ЛИНИИ ЕСТЬ В СПИСКЕ, НО НЕ ВИДНЫ»: ready-check рана из Актива сравнивал ТФ АДАПТЕРА (флипается синхронно в начале свитча) и длину СТАРОГО датасета — при смене только ТФ (та же монета) готовность проходила на первом же опросе 300мс, темп-лейаут ложился на СТАРЫЕ данные, а бэктест гонялся по ним же; Stamp tf у DataStore флипается только когда НОВЫЕ свечи реально легли (loadHistory) — теперь ready требует: штамп датасета = нужной паре sym|tf + стабильность экспорта два опроса подряд (длина + время последнего бара) — середина преpеpend'а истории больше не считается готовностью. Плюс САМОВОССТАНОВЛЕНИЕ: ~5с после наложения лейаута вотчер проверяет видимые кирпичи — у которых кэш пуст (count 0) или MA-хвост весь NaN при живом датасете — сбрасывает per-brick кэши (+derived-серии) и форсит один пересчёт + invalidateCache + перерисовка; честно: пересчёт из тех же данных, ничего не выдумывается, лимит 14 тиков. ③ ЦВЕТА: у РАЗНЫХ типов совпадают META-цвета (ema/hma/atr/dpo/roc = #d29922; sma/dema/edsma/kijun/mfi/chop = #58a6ff; wma/tema/tma/vama/alma = #bc8cff…) — старый проход красил только дубликаты ОДНОГО типа, стратегия ema+hma рисовала две неразличимые линии. Теперь один глобальный проход по cfg темп-лейаута: первый заявленный цвет держится (канонический META остаётся), каждый ПОСЛЕДУЮЩИЙ cfg, чей первый line-выход повторяет занятый цвет, перекрашивается из палитры; ЯВНЫЙ выбор пользователя (outputStyles из сохранённого пресета) уважается и не трогается. Модальный путь: палитра CP_PALETTE очищена от дубликатов, случайный fallback заменён детерминированным поиском неиспользуемого hue. НЕ ТРОНУТО: per-candle POC, vol(x)-семантика v444, все 20 семей v452, 5 оценок v453, 10 линий v454, NS/XS лимиты, зелёная пилюля, риски/близость v450, watcher-механика. Регресс: reg_v456.js 39/39 (mk/lvs/cci/sideways против независимых эталонов на clean+ties+NaN-данных; XS-хиты ema/sma/atr/rsi между рунерами — тот же объект массива; pack-пропсы fast==generic бит-в-бит); парити борда поиска v455↔v456 — EXACT MATCH; node --check. --><!-- -->
 <!-- V455 — ИНВЕНТ УСКОРЕН В НЕСКОЛЬКО РАЗ (бит-в-бит та же математика). Запрос юзера: «Инвент стал очень медленным. 50 в сек где-то. Надо улучшить кратно». Профиль CPU одиночного шарда (411 полных evals + 1372 скрина за 21.8с = ровно те самые ~50/с) показал ДВА корня: ① ~45% времени — свежие сборы серий академических U28-геттеров, добавленных в v451-v454: один промах кэша стоил 100-500мс (tsn 534мс, nw 289мс, lvs 162мс, pe 141мс на прогон), потому что TSN пересортировывала НОВУЮ копию O(w²) массива склонов на КАЖДОМ баре (~120МБ мусора на прогон), PE заводила Map + ~p строк String.fromCharCode на бар, HPT пересобирала LDLᵀ-факторизацию всей pentadiagonal системы на каждом баре (внутренние факторы НЕ зависят от длины окна), NW пересчитывала exp() для каждого сдвига каждого бара (веса зависят только от сдвига), LVS аллоцировала+сортировала новый массив |resid| на бар и пересчитывала константные tricube-степени, YZ пересчитывала 4 логарифма на элемент окна на бар, PSR аллоцировала Float64Array(p) на бар. ВСЁ переписано с точным сохранением арифметики (те же выражения, те же порядки суммирования, те же ветки классификации): TSN — скользящее мультмножество склонов (значение склона живёт при сдвиге окна, т.к. знаменатель относительный; bucket-очередь списывает ровно w−1 слотов за шаг — доказано) + точный k-й порядок (3-way partition, median-of-3) вместо полной сортировки копии на каждом баре; PE — упаковка ординал-паттерна в одно base-6 число + плоские счётчики (порядок первого входа сохранён — сумма H идёт по той же последовательности, что и Map); HPT — внутренняя факторизация считается ОДИН раз на λ, на бар решаются только 2 граничные строки + forward/tau/back; NW — таблица гауссовых весов строится один раз (те же входы exp → те же биты) + константная сумма весов внутреннего окна в том же порядке накопления; LVS — обе tricube-формы (u*u*u и Math.pow — в оригинале РАЗНЫЕ выражения!) предвычислены дословно, медиана в переиспользуемом буфере; YZ — логи считаются один раз на бар + префикс-валидность O(1) на окно; MK/PSR — типированные закрытия и поднятые буферы. Парити-снапшот 105 случаев × 3 датасета (130 795 элементов, точное сравнение экспоненциальных строк) — 0 расхождений; микробенчмарк сборов: tsn(100) 1005→182мс, nw(40) 477→6мс, lvs(200) 519→195мс, pe(100,5) 219→87мс, yz 32→8мс, hpt 56→30мс. ② NS-кэш серий узлов: LRU вместо FIFO + булевы серии (&&, ||, сравнения, RangeCheck, !) исключены из кэша — они пересобираются за один O(n) проход (~0.1мс), но занимали ТОТ ЖЕ слот бюджета, что и дорогой индикаторный лист, и вымывали его: было 35% puts вытеснялось, hit rate 43% → стало 0 вытеснений, дорогие серии живут. Скорость инвента (одиночный шард, те же семена): 3000 баров 50→67-69/с (×1.4), 10 000 баров 18→38/с (×2.1), 20 000 баров 16→39/с (×2.4) — чем больше история, тем больше выигрыш; в браузере выигрыш дополнительно умножается на число шардов воркер-пула. НЕ ТРОНУТО: per-candle POC, vol(x)-семантика v444, все 20 семей v452, 5 оценок v453, 10 линий v454, фикс «пары сотен» v454 (LAB_SIGNALS/бюджет резюме), зелёная пилюля, риски/близость v450, темп-лейаут, watcher-механика, NS/XS лимиты памяти (64МБ/48МБ — расход не вырос). --><!-- V453 — EOM/FORCE «ПНЛ ДО НУЛЯ» НАЙДЕН И УБИТ + 5 АКАДЕМИЧЕСКИХ ОЦЕНОК + СУХОСТЬ. Запрос юзера: «eom и force index в инвенте показывают отличный пнд, а как я их запустил на том же промежутке на том же асете и тф, то сразу жропнулись до нуля. Такого не может быть — остальные работают ок, только некоторые как-то не то»; «Еще добавь 5 новых кривых. Поищи научные работы с новыми индикаторами, обскурные, но с претензией. Такие работы что не на слуху, но с результатами»; «просмотри код файла и постарайся уменьшить его. Dry. Но смотри, чтобы ничего не сломать». ① КОРЕНЬ БАГА — КЭШ-СИГНАТУРА БЕЗ VOLUME: gsSig (сигнатура датасета для NS/GS кэшей серий движка) хэшировала ТОЛЬКО close+time — два датасета с одинаковыми close, но РАЗНЫМ VOLUME делили ВСЕ записи кэша: серии eom/force_index/vwls/kvo/mfi/obv/vwma/vwap…, построенные на одном объёме, отдавались рунерам на другом. Реальный сценарий: экспорт графика несёт vol=0, пока серия volume не дофетчилась (ватчер Active / boot-кики стартуют раньше), и каждый последующий ран редактора видел eom/force ≡ 0 → кроссы нуля не стреляют → 0 сделок → PnL РОВНО 0; инвент же искал при живом volume — «в инвенте отличный пнд». Price-only семьи (rsi/macd/ema/linreg…) иммунны — «остальные работают ок, только некоторые». Подтверждено тестом на реальном ETH 12h: до фикса прогон «real → zero» отдавал zero-рунеру 1728 сигнала real-данных (отравление кэша), после фикса zero-рунер честно даёт 0 сигналов, а real-рунер после zero НЕ отравлен (bit-в-bit 1728). Фикс: сигнатура покрывает open/high/low/close/volume (страта 96 баров + хвост 3 — V447 tail-fix сохранён). ЧЕСТНАЯ ДИАГНОСТИКА: VOLUME_FNS редактора дополнен eom/kvo/vwls/vwlr/pvt/rvol/nvi/pvi — датасет без volume теперь предупреждает «volume crosses never trigger → 0 trades / PnL 0. Wait for the volume bars to load…» для ВСЕХ объёмных семей, не только mfi/obv/vwap. ② 5 АКАДЕМИЧЕСКИХ ОЦЕНОК (научные работы, вся поверхность как у U28: геттеры с XS-кэшем, resolveSeriesValue, _buildSeriesVec, evaluateCallDispatch, KNOWN_FUNCTION_NAMES, кирпичи-панели в DSL_SPECS, _PICKER_SHORT, tmap темп-лейаута, gen_* шаблоны Invent: 5 фильтров + 3 сигнала): yz(p) — Yang & Zhang 2000 «Drift-independent volatility estimation based on high, low, open and close prices»: σ²_overnight + k·σ²_open-to-close + (1−k)·σ²_Rogers-Satchell, k = 0.34/(1.34+(N+1)/(N−1)), вывод %/бар — переживает гэпы, которые close-оценки пропускают; psr(p, sr*) — Probabilistic Sharpe Ratio Bailey & López de Prado 2012 (The Sharpe Ratio Efficient Frontier, J.Risk): Φ((SR̂−SR*)·√(n−1)/√(1−γ3·SR̂+(γ4−1)/4·SR̂²)), SR̂ пер-барный, γ4 НЕ-избыточный, Φ через erfc — ряд (|x|≤1.5) + DLMF 7.9 S-дробь (модифицированный Ленц) — машинная точность ≤1.1e-16 на 12 эталонах против libm, БЕЗ табличных аппроксимаций (правило точных значений); vr(p,q) — Variance Ratio Lo & MacKinlay 1988 с оверлап-дебиасом m=q(p−q+1)(1−q/p): >1 моментум, <1 mean reversion, ≈1 случайное блуждание; pe(p,m) — Permutation Entropy Bandt & Pompe 2002 (PRL 88(17)): ординальные паттерны m последовательных close (задержка 1), ничьи — по индексу (конвенция ≤ статьи), H/ln(m!)·100, низкая = упорядоченный/трендовый рынок; mk(p) — Mann-Kendall trend-test Z (Mann 1945/Kendall 1975) с tie-поправкой (n(n−1)(2n+5)−Σt(t−1)(2t+5))/18, (S∓1)/√Var, ±2 = 95% значимость, p кап 100 (O(p²)). РЕГРЕСС reg_v453.js 54/54: каждый геттер против НЕЗАВИСИМОЙ эталонной реализации (свежий код в тесте) на синтетике + real ETH 12h (макс. ошибка 6.9e-14; vr/pe/mk — 0.0e+0); каждая семья ТОРГУЕТ на real ETH (yz +34.7%, psr +10.0%, mk −28.5% — конечные); геном юзера и MASS/KVO/MACD-стратегии — v452↔v453 bit-в-bit по сигналам/PnL (смена сигнатуры не трогает значения, только ключи кэша); валидатор принимает 5 новых имён. ③ СУХОСТЬ (юзер: «постарайся уменьшить его. Dry»): 112 старых баннеров версий ≤V444 (359KB = 3.8% файла) сжаты до однострочников; ПОЛНЫЕ тексты заархивированы в scripts/v453/banner_archive.txt; файл −337KB (−3.5%) при нулевых поведенческих изменениях. node --check 15/15 блоков; browser smoke: boot 0 pageerror, 5 геттеров живы на 600 барах в-странице, Lab-модалка открывается, bgWatch version v453. НЕ ТРОНУТО: per-candle POC, зелёная «✓ done» пилюля инвента, vol(x)-семантика v444, все 20 семей v452, риски/близость v450, темп-лейаут, watcher-механика v448-v450.
@@ -1103,6 +1104,9 @@
         .ind-dsl-exren:hover { color: #58a6ff; background: rgba(88,166,255,.12); }
         /* V405: coin badge on a strategy saved for the current symbol only */
         .ind-dsl-excoin { flex-shrink: 0; font-size: 8.5px; font-weight: 700; color: #d29922; background: rgba(210,153,34,.14); border: 1px solid rgba(210,153,34,.45); border-radius: 3px; padding: 0 4px; line-height: 14px; font-family: ui-monospace, Menlo, monospace; }
+        /* RENKO — badge on a strategy saved «only for Renko mode»; mirrors the
+         * coin/tf scope tags but in the renko accent (alert red). */
+        .ind-dsl-exrenko { flex-shrink: 0; font-size: 8.5px; font-weight: 700; color: #f85149; background: rgba(248,81,73,.14); border: 1px solid rgba(248,81,73,.45); border-radius: 3px; padding: 0 4px; line-height: 14px; font-family: ui-monospace, Menlo, monospace; }
         /* V428: tf-scope chip in the Custom examples list — teal, reads as a
            timeframe (distinct from the amber coin chip next to it) */
         .ind-dsl-extf { flex-shrink: 0; font-size: 8.5px; font-weight: 700; color: #39c2cf; background: rgba(57,194,207,.13); border: 1px solid rgba(57,194,207,.45); border-radius: 3px; padding: 0 4px; line-height: 14px; font-family: ui-monospace, Menlo, monospace; }
@@ -2014,6 +2018,9 @@
         .ind-card-system:hover { background: rgba(88,166,255,0.1); }
         .ind-sys-lock { display: inline-flex; align-items: center; color: #d29922; margin-left: 5px; vertical-align: -1px; }
         .ind-sys-lock svg { display: block; }
+        /* RENKO — badge on the Main Candles system card while brick mode is
+         * active; mirrors .ind-sys-badge styling in the alert color. */
+        .ind-mc-renko { display: inline-block; flex-shrink: 0; font-size: 8px; font-weight: 700; color: #f85149; background: rgba(248,81,73,0.12); border: 1px solid rgba(248,81,73,0.4); border-radius: 3px; padding: 0 4px; line-height: 14px; letter-spacing: 0.5px; vertical-align: 1px; margin-left: 5px; }
         /* V130: main-chart overlays live in the SAME system section as the
          *   base Main Candles card. Tiny sub-label separates base from the
          *   user's overlay lines; cards get a slightly stronger background
@@ -7788,6 +7795,15 @@ const CE_MAIN_CANDLES_DEFAULTS = {
     chMark: true,
     chLabel: false,
     chCross: true,
+    // RENKO MODE — the base chart's candles are replaced by renko bricks
+    // built from the CURRENT timeframe. The store holds bricks, so the
+    // chart, every indicator overlay/panel, the editor run and the Lab
+    // search all compute on the brick OHLCV (indicators run on renko
+    // bricks, not on the source candles — that is the point of the mode).
+    //   mode 'atr'  → brick size = Wilder ATR(atrP) of the source, frozen
+    //                  per load so live bars cannot re-grid the history;
+    //   mode 'fixed'→ brick size = fixedSize price units (fixedSize > 0).
+    renko: { on: false, mode: 'atr', atrP: 14, fixedSize: 0 },
     // V360: the LAST (forming) candle of the chart renders HOLLOW and starts
     //   filling with its direction color only near the end of its timeframe
     //   window (user: «последнюю свечу делать полой. Филлиться внутри цветом
@@ -7854,6 +7870,17 @@ function sanitizeMainCandlesState(obj) {
     if (isFinite(+obj.lineWidth) && +obj.lineWidth > 0 && +obj.lineWidth <= 12) out.lineWidth = +obj.lineWidth;
     if (obj.lineStyle === 'solid' || obj.lineStyle === 'dashed' || obj.lineStyle === 'dotted') out.lineStyle = obj.lineStyle;
     if (obj.gapConnectors === true || obj.gapConnectors === false) out.gapConnectors = obj.gapConnectors;
+    // RENKO — always emitted: legacy saves without the key get the defaults.
+    {
+        const r = (obj.renko && typeof obj.renko === 'object') ? obj.renko : {};
+        const fixedSize = (isFinite(+r.fixedSize) && +r.fixedSize > 0) ? +r.fixedSize : 0;
+        out.renko = {
+            on: r.on === true,
+            mode: fixedSize > 0 ? 'fixed' : 'atr',
+            atrP: (isFinite(+r.atrP) && +r.atrP >= 2 && +r.atrP <= 200) ? Math.round(+r.atrP) : 14,
+            fixedSize,
+        };
+    }
     // V136/V137: crosshair opt-ins. Since v137 (chMark/chCross default ON)
     //   both true AND false are explicit choices and persist; v136 legacy
     //   input is pre-stripped by the callers via the chv marker.
@@ -7873,6 +7900,9 @@ function sanitizeMainCandlesState(obj) {
 function applyMainCandlesState(obj) {
     Object.assign(CE_MAIN_CANDLES, CE_MAIN_CANDLES_DEFAULTS, sanitizeMainCandlesState(obj));
     saveMainCandlesCfg();
+    // RENKO — a preset restore can flip the mode; the store must re-ingest
+    // (bricks ↔ source) for the new state to take effect.
+    if (typeof window.__renkoApply === 'function') { try { window.__renkoApply(); } catch (e) {} }
 }
 // V137/V141: one-shot legacy migration for saved crosshair flags.
 //   • v136 (no chv): shipped chMark/chLabel/chCross with default FALSE and
@@ -7924,6 +7954,327 @@ function resetMainCandlesCfg() {
     Object.assign(CE_MAIN_CANDLES, CE_MAIN_CANDLES_DEFAULTS);
     saveMainCandlesCfg();
 }
+
+// ═══════════════════════════════════════════════════════════════════════
+// RENKO LAYER — replaces the candles the MAIN store receives with renko
+// bricks built from the current timeframe. The layer keeps the RAW source
+// candles in a shadow buffer; every store mutation goes through it:
+//   loadHistory    → stash source, re-resolve brick size, ingest bricks
+//   pushPoint      → stash bar, push only the newly-CONFIRMED bricks
+//   updateLastPoint→ mutate the shadow's last bar (live tick); push bricks
+//                    that closed since the last tick; quiet ticks are no-ops
+//   prependPoints  → lazy history prepends the SOURCE side and re-grids
+//                    (brick state is path-dependent — a prepend chunk built
+//                    in isolation would misalign the whole staircase)
+//   clear          → drop the shadow
+// Because the STORE itself holds bricks, the chart render, every indicator
+// overlay/panel (DSLB bricks read the frame), the editor ▶ Run (which runs
+// the strategy ON chart data) and the Lab data export all see the brick
+// OHLCV — indicators compute on renko bricks, not on the source candles.
+// Guards: exchange-cache saves are skipped while the mode is on (bricks
+// must never poison the candle caches); Heikin-Ashi is force-disabled
+// while Renko is on (double-transform). The watcher and the node bench
+// keep evaluating SOURCE candles (documented boundary, v1).
+// ═══════════════════════════════════════════════════════════════════════
+function renkoIsOn() {
+    return !!(typeof CE_MAIN_CANDLES !== 'undefined' && CE_MAIN_CANDLES.renko && CE_MAIN_CANDLES.renko.on === true);
+}
+// Window export — the monolith executes in a closed scope: gates OUTSIDE
+// this scope (axis scale-cache, OverlayRenderer crosshair) resolve the bare
+// identifier through the global object and would silently stay dead.
+window.renkoIsOn = renkoIsOn;
+
+function attachRenkoLayer(engine) {
+    const ctx = engine && engine.dataContext;
+    const store = ctx && ctx.dataStore;
+    if (!store || store.__renkoLayer) return;   // single attach per store
+    const BRK = () => (typeof window.__DSLEngineV376 === 'object' && window.__DSLEngineV376 &&
+        typeof window.__DSLEngineV376.buildRenkoSeries === 'function') ? window.__DSLEngineV376.buildRenkoSeries : null;
+    // lazy lookup — the engine script may execute after this UI script; the
+    // layer stays inert (renkoIsOn() gate) until everything is available.
+
+    const layer = { src: [], brickCount: 0, frozenSize: 0, ingesting: false };
+    store.__renkoLayer = layer;
+
+    const cfg = () => (typeof CE_MAIN_CANDLES !== 'undefined' && CE_MAIN_CANDLES.renko) ? CE_MAIN_CANDLES.renko : null;
+    const stepMs = () => { const v = +store.intervalMs; return (isFinite(v) && v > 0) ? v : 60000; };
+    function resolveSize(src) {
+        const c = cfg() || {};
+        if (c.mode === 'fixed' && isFinite(+c.fixedSize) && +c.fixedSize > 0) return +c.fixedSize;
+        const p = (isFinite(+c.atrP) && +c.atrP >= 2) ? Math.round(+c.atrP) : 14;
+        const E = window.__DSLEngineV376;
+        const sz = (E && typeof E.renkoBrickSizeATR === 'function') ? E.renkoBrickSizeATR(src, p) : 0;
+        return (isFinite(sz) && sz > 0) ? sz : 0;
+    }
+    function bricks(src) {
+        const brk = BRK();
+        const sz = layer.frozenSize;
+        if (!brk || !(sz > 0) || !src.length) { layer.bk = null; return []; }
+        // anchorX = the FIRST source bar's time — live appends extend the
+        // staircase and never move the x of already-drawn bricks.
+        const ax = isFinite(+src[0]._x) ? +src[0]._x : undefined;
+        const out = brk(src, { size: sz, timeStep: stepMs(), anchorX: ax });
+        layer.bk = out;                              // honest-axis lookup (brickTicks)
+        layer.bkEpoch = (layer.bkEpoch || 0) + 1;    // tick-cache invalidation
+        return out;
+    }
+
+    // Viewport shift by a value delta — shared by the lazy-load prepend
+    // compensation and the toggle right-edge parity below.
+    function shiftViewportBy(d) {
+        if (!isFinite(d) || d === 0) return;
+        try {
+            const eng = window.__renkoCtx && window.__renkoCtx.engine;
+            const vp = eng && eng.api && eng.api.viewport;
+            const r = vp && typeof vp.getXRange === 'function' ? vp.getXRange() : null;
+            if (r && isFinite(r.min) && isFinite(r.max) && typeof vp.setXRange === 'function') {
+                vp.setXRange(r.min + d, r.max + d);
+            }
+        } catch (_vp) {}
+    }
+
+    // Honest brick axis: ticks on packed slots, labels = the brick's REAL
+    // completion time. `fmt(ts, prev)` is the chart's own formatTimeLabel
+    // (injected by the scale-cache patch) — falls back to a UTC formatter.
+    layer.brickTicks = function (xMin, xMax, pixelSpan, fmt) {
+        const bk = layer.bk;
+        if (!bk || !bk.length) return null;
+        const step = stepMs();
+        if (!(step > 0)) return null;
+        const anchor = bk[0]._x;
+        const maxTicks = Math.max(2, Math.floor(pixelSpan / 100));
+        const kMin = Math.max(0, Math.ceil((xMin - anchor) / step - 1e-9));
+        const kMax = Math.min(bk.length - 1, Math.floor((xMax - anchor) / step + 1e-9));
+        if (kMax < kMin) return null;
+        const every = Math.max(1, Math.ceil((kMax - kMin + 1) / maxTicks));
+        // V3d — ONE consistent format for the whole visible range (user:
+        // «лэйблы то дату, то время... на дневном тф ренко вообще нет смысла
+        // показывать время»). Daily+ source TF → dates only; intraday →
+        // HH:MM with dd MMM day markers, flipping to dates past 10 days of
+        // visible span; the [7d, 10d] band is hysteresis — the mode sticks
+        // (layer._brkAxisMode) so panning can't flip-flop the format.
+        const _tf = (typeof store !== 'undefined' && store && isFinite(+store.intervalMs) && +store.intervalMs > 0)
+            ? +store.intervalMs : stepMs();
+        const _DAY = 86400000;
+        const _span = Math.max(0, bk[kMax].time - bk[kMin].time);
+        let mode;
+        if (_tf >= _DAY) mode = 'date';             // daily+ TF: brick times are 00:00
+        else if (_span > 10 * _DAY) mode = 'date';
+        else if (_span < 7 * _DAY) mode = 'time';
+        else mode = layer._brkAxisMode || 'time';   // sticky inside the band
+        layer._brkAxisMode = mode;
+        const _yearSpan = _span > 2.5 * 365 * _DAY; // month-year labels for multi-year views
+        const ticks = [], labels = [];
+        let prevReal = null;
+        for (let k = kMin; k <= kMax; k += every) {
+            const b = bk[k];
+            if (!b) continue;
+            ticks.push(b._x);
+            labels.push(_rkAxisLabel(b.time, prevReal, mode, _yearSpan));
+            prevReal = b.time;
+        }
+        if (!ticks.length) return null;
+        return { ticks, labels, spacing: { type: 'time', unit: mode === 'date' ? 'day' : 'hour', count: 1, ms: 0 } };
+    };
+    // Label of one axis tick: mode-driven, timezone-aware (_tzDate — the
+    // chart timezone, same source as formatTimeLabel). `fmt` from the
+    // scale-cache is no longer used: its fixed hour spacing produced the
+    // date/time alternation the user reported.
+    function _rkAxisLabel(ts, prev, mode, yearSpan) {
+        const d = _tzDate(ts);
+        const pad = (n) => (n < 10 ? '0' : '') + n;
+        const M = _RK_MONTHS[d.getUTCMonth()];
+        if (mode === 'date') {
+            if (yearSpan) return M + " '" + String(d.getUTCFullYear() % 100);
+            let lbl = d.getUTCDate() + ' ' + M;
+            const pd = (prev != null) ? _tzDate(prev) : null;
+            if (pd == null || pd.getUTCFullYear() !== d.getUTCFullYear()) lbl += ' ' + d.getUTCFullYear();
+            return lbl;
+        }
+        // time mode: "dd MMM HH:MM" on the first tick and at day changes
+        // (deterministic day markers), plain "HH:MM" everywhere else.
+        const hhmm = pad(d.getUTCHours()) + ':' + pad(d.getUTCMinutes());
+        if (prev == null) return d.getUTCDate() + ' ' + M + ' ' + hhmm;
+        const pd = _tzDate(prev);
+        if (pd.getUTCDate() !== d.getUTCDate() || pd.getUTCMonth() !== d.getUTCMonth()) {
+            return d.getUTCDate() + ' ' + M;
+        }
+        return hhmm;
+    }
+    // Slot → REAL brick time: the packed slots carry synthetic (constant-step)
+    // times; everything that renders a date under the cursor or on an axis
+    // must read the brick's actual completion time instead (user: «ось икс
+    // врут... дельта изменения времени слишком постоянна»). A hover between
+    // slots resolves to the brick to the left — the one already formed there.
+    layer.realTimeAt = function (slotX) {
+        const bk = layer.bk;
+        if (!bk || !bk.length || !isFinite(+slotX)) return null;
+        let lo = 0, hi = bk.length - 1, ans = -1;
+        while (lo <= hi) {
+            const m = (lo + hi) >> 1;
+            if (bk[m]._x <= slotX) { ans = m; lo = m + 1; } else { hi = m - 1; }
+        }
+        if (ans < 0) ans = 0;   // query before the first slot → first brick
+        return bk[ans].time;
+    };
+
+    const _RK_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    function _rkFallbackFmt(ts, prev) {
+        const d = new Date(ts);
+        const p2 = (n) => (n < 10 ? '0' : '') + n;
+        const time = p2(d.getUTCHours()) + ':' + p2(d.getUTCMinutes());
+        const day = d.getUTCDate() + ' ' + _RK_MONTHS[d.getUTCMonth()];
+        if (!prev) return day + ' ' + time;
+        const p = new Date(prev);
+        if (d.getUTCDate() !== p.getUTCDate() || d.getUTCMonth() !== p.getUTCMonth()) return day + ' ' + time;
+        return time;
+    }
+
+    const origLoad = store.loadHistory.bind(store);
+    store.loadHistory = function (candles, symbol, tf) {
+        const sameCtx = (store.symbol === symbol && store.tf === tf);
+        // Re-ingest of the SAME symbol/TF = the ON↔OFF toggle path (and same-
+        // context refreshes) — a symbol/TF switch is NOT compensated (the new
+        // series has its own coordinates).
+        const isReIngest = sameCtx && layer.src.length > 0 && store.size > 0;
+        const prevLastX = (store.size > 0) ? store.x[store.getPhysicalIndex(store.size - 1)] : NaN;
+        layer.src = Array.isArray(candles) ? candles.slice() : [];
+        layer.brickCount = 0;
+        let res;
+        if (!renkoIsOn()) {
+            layer.frozenSize = 0;
+            layer.bk = null;
+            res = origLoad(candles, symbol, tf);
+        } else {
+            layer.frozenSize = resolveSize(layer.src);
+            const bk = bricks(layer.src);
+            layer.brickCount = bk.length;
+            layer.ingesting = true;
+            try { res = origLoad(bk, symbol, tf); } finally { layer.ingesting = false; }
+        }
+        // RIGHT-EDGE PARITY (user: «свечи и ренко брики должны правым концом
+        // в одно и то же место упираться»): shift the viewport by the data
+        // right-edge delta so the last bar and the last brick end under the
+        // same pixel — no panning needed after switching modes.
+        if (isReIngest && isFinite(prevLastX) && store.size > 0) {
+            const newLastX = store.x[store.getPhysicalIndex(store.size - 1)];
+            if (isFinite(newLastX)) shiftViewportBy(newLastX - prevLastX);
+        }
+        return res;
+    };
+
+    const origPush = store.pushPoint.bind(store);
+    store.pushPoint = function (c) {
+        if (layer.ingesting) return origPush(c);   // bricks flow through during a renko loadHistory
+        if (!renkoIsOn()) { layer.src.push(c); return origPush(c); }
+        layer.src.push(c);
+        const bk = bricks(layer.src);
+        for (let i = layer.brickCount; i < bk.length; i++) origPush(bk[i]);
+        layer.brickCount = bk.length;
+    };
+
+    const origUpd = store.updateLastPoint.bind(store);
+    store.updateLastPoint = function (c) {
+        if (layer.ingesting) return origUpd(c);
+        if (!renkoIsOn() || !layer.src.length) return origUpd(c);
+        const last = layer.src[layer.src.length - 1];
+        if (c && last && isFinite(+c._x) && isFinite(+last._x) && +c._x !== +last._x) {
+            layer.src.push(c);                     // defensive: a new bar arrived via updateLastPoint
+        } else if (c && last) {
+            Object.assign(last, c);                // live tick into the forming source bar
+        }
+        const bk = bricks(layer.src);
+        const grew = bk.length - layer.brickCount;
+        for (let i = layer.brickCount; i < bk.length; i++) origPush(bk[i]);
+        layer.brickCount = bk.length;
+        return grew > 0;
+    };
+
+    if (typeof store.prependPoints === 'function') {
+        const origPrepend = store.prependPoints.bind(store);
+        store.prependPoints = function (points) {
+            const pts = Array.isArray(points) ? points : [];
+            layer.src = pts.concat(layer.src);
+            if (!renkoIsOn()) return origPrepend(points);
+            // Re-grid with the SAME frozen size — re-resolving here (ATR over
+            // the grown shadow) would resize every brick on each lazy chunk.
+            if (!(layer.frozenSize > 0)) layer.frozenSize = resolveSize(layer.src);
+            // PACKED axis: a prepend re-grids the whole staircase, moving
+            // every brick slot. Compensate the viewport by the right-edge
+            // delta so the user keeps their place and the fresh bricks
+            // appear to the left, exactly like a time-based prepend.
+            const oldLastX = (store.size > 0) ? store.x[store.getPhysicalIndex(store.size - 1)] : NaN;
+            const prevBricks = layer.brickCount;
+            const bk = bricks(layer.src);
+            layer.ingesting = true;
+            try { origLoad(bk, store.symbol, store.tf); }
+            finally { layer.ingesting = false; layer.brickCount = bk.length; }
+            // Adaptive-loader telemetry: how many bricks this source chunk
+            // actually produced (a quiet chunk may produce none).
+            layer.lastPrepend = { bars: pts.length, bricks: Math.max(0, bk.length - prevBricks) };
+            const newLastX = bk.length ? bk[bk.length - 1]._x : NaN;
+            if (isFinite(oldLastX) && isFinite(newLastX)) {
+                shiftViewportBy(newLastX - oldLastX);
+            }
+        };
+    }
+
+    const origClear = store.clear.bind(store);
+    store.clear = function () {
+        // origLoad's internal this.clear() runs AFTER the wrapper has
+        // already installed layer.src — wiping the shadow here would lose
+        // the source mid-ingest and silently kill the next toggle-off.
+        // An EXTERNAL clear (symbol/TF switch) keeps the wipe: ingesting
+        // is false on that path.
+        if (!layer.ingesting) {
+            layer.src = [];
+            layer.brickCount = 0;
+            layer.frozenSize = 0;
+            layer.bk = null;
+        }
+        return origClear();
+    };
+
+    window.__renkoCtx = { engine, store, layer, isOn: renkoIsOn, brickSize: () => layer.frozenSize };
+}
+// scope-safe handle: the Engine class may live in another script scope,
+// so the attach is reachable both lexically and via window.
+window.__renkoAttach = attachRenkoLayer;
+// Console/debug handle: flips the INTERNAL hub (the page's CE_MAIN_CANDLES
+// const lives in this closure — an external assignment cannot reach it).
+window.__renkoSet = function (on, fixedSize) {
+    const hub = (typeof CE_MAIN_CANDLES !== 'undefined') ? CE_MAIN_CANDLES : null;
+    if (!hub || !hub.renko) return false;
+    hub.renko.on = on === true;
+    if (isFinite(+fixedSize) && +fixedSize > 0) {
+        hub.renko.fixedSize = +fixedSize;
+        hub.renko.mode = 'fixed';
+    } else {
+        hub.renko.fixedSize = 0;
+        hub.renko.mode = 'atr';
+    }
+    window.__renkoApply();
+    return true;
+};
+
+// Toggle / re-apply — persists the hub and re-ingests the store from the
+// shadow (bricks when on, source when off). Safe to call any time.
+window.__renkoApply = function () {
+    const C = window.__renkoCtx;
+    const c = (typeof CE_MAIN_CANDLES !== 'undefined' && CE_MAIN_CANDLES.renko) ? CE_MAIN_CANDLES.renko : null;
+    if (c && c.on === true && CE_MAIN_CANDLES.heikinAshi === true) {
+        CE_MAIN_CANDLES.heikinAshi = false;   // HA-on-bricks would double-transform
+    }
+    if (typeof saveMainCandlesCfg === 'function') { try { saveMainCandlesCfg(); } catch (e) {} }
+    if (!C || !C.store) return;
+    const store = C.store, layer = C.layer;
+    if (layer.src.length) {
+        const arr = layer.src.map((x) => (x && typeof x === 'object') ? Object.assign({}, x) : x);
+        store.loadHistory(arr, store.symbol, store.tf);   // routes through the layer
+    }
+    try { if (C.engine && typeof C.engine.markAllDirtyAndRender === 'function') C.engine.markAllDirtyAndRender(); }
+    catch (e) { try { if (C.engine && C.engine._api) C.engine._api.markAllDirtyAndRender(); } catch (_e) {} }
+};
 // Apply the hub to a candle series' config object. Called from
 // buildRenderSlice on the (shared-by-reference) config — allocation-free.
 // NOTE 'bars' keeps type='candlestick' + priceStyle='bars' so every
@@ -18201,6 +18552,13 @@ class DataContext {
     _ticks(xMin, xMax, layout, panelYRanges) {
         // Build a cache key from the inputs that affect tick computation
         let cacheKey = xMin + '|' + xMax + '|' + layout.plotWidth;
+        // RENKO — brick-axis epoch: every re-grid (toggle / lazy prepend /
+        // live brick) changes the REAL times behind the packed slots, so the
+        // tick cache must key on the brick generation, not just the view.
+        if (typeof renkoIsOn === 'function' && renkoIsOn()) {
+            const _rkC = (typeof window !== 'undefined') ? window.__renkoCtx : null;
+            cacheKey += '|rk' + (_rkC && _rkC.layer ? (_rkC.layer.bkEpoch || 0) : -1);
+        }
         for (const pId in layout.panels) {
             const yr = panelYRanges[pId];
             const mode = this._getYScaleMode(pId);
@@ -18223,6 +18581,19 @@ class DataContext {
             result.x = this.xAxisUnitSystem.computeTicks(
                 xMin, xMax, layout.plotWidth, Math.max(2, layout.plotWidth / 100)
             );
+            // RENKO — honest brick axis (user: «лейблы оси икс врут»): ticks
+            // sit on PACKED brick slots and every label shows that brick's
+            // REAL completion time → non-uniform dates, exactly matching the
+            // bricks under them. The formatting goes through the SAME
+            // formatTimeLabel (timezone + day-first logic stay intact).
+            if (typeof renkoIsOn === 'function' && renkoIsOn()) {
+                const _rkC = (typeof window !== 'undefined') ? window.__renkoCtx : null;
+                if (_rkC && _rkC.layer && typeof _rkC.layer.brickTicks === 'function') {
+                    const _rk = _rkC.layer.brickTicks(xMin, xMax, layout.plotWidth,
+                        (ts, prev) => this.xAxisUnitSystem.formatTimeLabel(ts, { unit: 'hour', count: 1 }, prev));
+                    if (_rk && _rk.ticks && _rk.ticks.length) result.x = _rk;
+                }
+            }
         } else {
             const ticks = calculateTicks(xMin, xMax, layout.plotWidth / 100);
             result.x = { ticks, labels: ticks.map(t => formatValue(t)), spacing: { type: 'linear' } };
@@ -46872,6 +47243,18 @@ class OverlayRenderer {
     /** Format an X value for crosshair / snap labels using AxisUnitSystem */
     _formatXLabel(xValue, xAxisUnitSystem) {
         if (!xAxisUnitSystem) return xValue.toFixed(0);
+        // RENKO — real brick time under the cursor (user: «ось икс все еще
+        // показывает неправильно... дельта изменения времени/даты слишком
+        // постоянна»): the packed slots carry synthetic constant-step times,
+        // so the crosshair date pill and the info-box must resolve the slot
+        // to the hovered brick's REAL completion time first.
+        if (typeof renkoIsOn === 'function' && renkoIsOn()) {
+            const _rkC = (typeof window !== 'undefined') ? window.__renkoCtx : null;
+            if (_rkC && _rkC.layer && typeof _rkC.layer.realTimeAt === 'function') {
+                const _rt = _rkC.layer.realTimeAt(xValue);
+                if (_rt != null) xValue = _rt;
+            }
+        }
         const xLabelFmt  = this.config.settings.crosshair.xLabelFormat || 'auto';
         const intervalMs = getIntervalMs(this.config);
         return xAxisUnitSystem.formatCrosshairLabel(xValue, xLabelFmt, intervalMs);
@@ -70310,6 +70693,10 @@ class Engine {
         // ── Subsystem 1: Data layer (inlined — was EngineData, a 21-line class with no behavior) ──
         this.dataContext      = new DataContext(this.config);
         this.dataContext.setLiveConfig(this.config);
+        // RENKO — attach the brick-ingestion layer to the MAIN store once;
+        // inert until CE_MAIN_CANDLES.renko.on is set (see the Main Candles
+        // settings dialog → Renko).
+        try { if (typeof attachRenkoLayer === 'function') attachRenkoLayer(this); } catch (_re) {}
         this.commandBus       = new CommandBus('sync');
         this.commandBus.register('data', (cmd) => this.dataContext.process(cmd));
         this.dataPort         = new DataPort(this.dataContext, this.commandBus);
@@ -73161,6 +73548,12 @@ class DataSourceAdapter {
         //   adapter's this.symbol/this.timeframe is only used as a fallback
         //   if the store somehow has null symbol/tf (defensive).
         if (!this.isCacheEnabled || !this.sourceId) return;
+        // RENKO — the store holds renko bricks while the mode is on; saving
+        // them under a symbol|tf candle-cache key would poison every later
+        // load. Skip cache writes entirely in Renko mode.
+        try {
+            if (typeof CE_MAIN_CANDLES !== 'undefined' && CE_MAIN_CANDLES.renko && CE_MAIN_CANDLES.renko.on === true) return;
+        } catch (_e) {}
         const exported = this.chartApi.exportAllCandles();
         if (!exported || exported.count === 0) return;
         const saveSymbol = exported.symbol || this.symbol;
@@ -74038,7 +74431,21 @@ class WebSocketExchangeAdapter extends DataSourceAdapter {
             console.warn(`${this.constructor.name}.loadMoreHistory: invalid firstX=${firstX} — aborting`);
             return 0;
         }
-        const limit = Math.min(requestedCount || this.fetchLimit, this.fetchLimit);
+        // RENKO — packed bricks: a viewport of N bricks spans much more real
+        // time than N source candles, so pages scale past fetchLimit (capped
+        // at the exchanges' 1000-kline max) and adapt to the recent
+        // bricks-per-bar yield of the renko layer (quiet markets → bigger
+        // pages instead of dozens of tiny round-trips).
+        const __renkoOn = (typeof renkoIsOn === 'function') && renkoIsOn();
+        let limit;
+        if (__renkoOn) {
+            const lp = (typeof window !== 'undefined' && window.__renkoCtx && window.__renkoCtx.layer && window.__renkoCtx.layer.lastPrepend) || null;
+            const bpb = (lp && lp.bars > 0) ? (lp.bricks / lp.bars) : 0.1;
+            const need = Math.ceil(300 / Math.max(0.02, bpb));
+            limit = Math.max(this.fetchLimit, Math.min(Math.max(need, requestedCount || 0), 1000));
+        } else {
+            limit = Math.min(requestedCount || this.fetchLimit, this.fetchLimit);
+        }
 
         // V50 FIX: check the data cache BEFORE firing a REST request. If the
         //   cache already contains older candles for this symbol/tf (e.g. the
@@ -78805,7 +79212,21 @@ class RatioAdapter extends DataSourceAdapter {
             console.warn('RatioAdapter.loadMoreHistory: invalid firstX=', firstX);
             return 0;
         }
-        const limit = Math.min(requestedCount || this.fetchLimit, this.fetchLimit);
+        // RENKO — packed bricks: a viewport of N bricks spans much more real
+        // time than N source candles, so pages scale past fetchLimit (capped
+        // at the exchanges' 1000-kline max) and adapt to the recent
+        // bricks-per-bar yield of the renko layer (quiet markets → bigger
+        // pages instead of dozens of tiny round-trips).
+        const __renkoOn = (typeof renkoIsOn === 'function') && renkoIsOn();
+        let limit;
+        if (__renkoOn) {
+            const lp = (typeof window !== 'undefined' && window.__renkoCtx && window.__renkoCtx.layer && window.__renkoCtx.layer.lastPrepend) || null;
+            const bpb = (lp && lp.bars > 0) ? (lp.bricks / lp.bars) : 0.1;
+            const need = Math.ceil(300 / Math.max(0.02, bpb));
+            limit = Math.max(this.fetchLimit, Math.min(Math.max(need, requestedCount || 0), 1000));
+        } else {
+            limit = Math.min(requestedCount || this.fetchLimit, this.fetchLimit);
+        }
 
         this._lazyLoading = true;   // V226-lazy-flag: keep live writers fed
         //   during the lazy chain (see the flag comment in the ctor).
@@ -86808,8 +87229,23 @@ class DataSourceOrchestrator {
                 // loop (Binance keeps returning same candles, prependPoints
                 // keeps adding them, but old ones are trimmed → no growth).
                 if (count > 0 && dataCountAfter <= dataCountBefore) {
-                    this.dataAdapter._allHistoryLoaded = true;
-                    if (__dbg) devLog('[lazy-load] MAXCAPACITY reached → allHistoryLoaded=true', { dataCountBefore, dataCountAfter });
+                    // RENKO — a prepend re-grid can legitimately keep the
+                    // count flat (a quiet chunk adds no bricks, or the ring
+                    // buffer is at capacity and the prepend evicts the
+                    // oldest). That is NOT exhausted history: with packed
+                    // bricks firstX always moves back, so let the chain
+                    // continue until the REST boundary gate fires.
+                    if (!(typeof renkoIsOn === 'function' && renkoIsOn())) {
+                        this.dataAdapter._allHistoryLoaded = true;
+                        if (__dbg) devLog('[lazy-load] MAXCAPACITY reached → allHistoryLoaded=true', { dataCountBefore, dataCountAfter });
+                    }
+                }
+                // RENKO — auto-chain: clear the viewport dedup so the next
+                // render re-evaluates checkLazyLoad without a new pan; the
+                // chain stops on its own once the left edge is filled.
+                if (count > 0 && typeof renkoIsOn === 'function' && renkoIsOn()) {
+                    this._lastLazyCheckXMin = null;
+                    this._lastLazyCheckXMax = null;
                 }
                 if (count > 0) {
                     if (this._markAllDirty) this._markAllDirty();
@@ -91940,6 +92376,10 @@ class ChartFactory {
 
         const engine = new Engine(config);
         engine.init();
+        // RENKO — attach the brick layer here as well: the constructor-side
+        // attach can be invisible across script scopes. Idempotent — the
+        // layer guards on store.__renkoLayer.
+        try { if (typeof window.__renkoAttach === 'function') window.__renkoAttach(engine); } catch (_re) {}
 
         const api      = engine.api;
         // Y/auto-fit). Layout state (panel ratios, axis modes) is restored
@@ -92932,6 +93372,13 @@ class ChartFactory {
             if (mcHub && (mcHub.upColor || mcHub.downColor)) mcMetaBits.push('custom colors');
             // V129: hollow is a mode now — show it as its own meta bit.
             if (mcHub && mcHub.hollowMode && mcHub.hollowMode !== 'off') mcMetaBits.push('hollow: ' + mcHub.hollowMode);
+            // RENKO — the indicators list must show when the base chart is
+            // in brick mode (user request): meta bit + a colored badge on
+            // the card name row.
+            if (mcHub && mcHub.renko && mcHub.renko.on) {
+                mcMetaBits.push('RENKO ' + ((mcHub.renko.mode === 'fixed' && mcHub.renko.fixedSize > 0)
+                    ? ('×' + mcHub.renko.fixedSize) : ('ATR' + (mcHub.renko.atrP || 14))));
+            }
             if (mcHub && ((isFinite(+mcHub.candleWidthRatio) && Math.abs(+mcHub.candleWidthRatio - 0.65) > 1e-9)
                 || (isFinite(+mcHub.wickWidthRatio) && Math.abs(+mcHub.wickWidthRatio - 0.1) > 1e-9)
                 || mcHub.wickThroughBody === true)) mcMetaBits.push('custom geometry');
@@ -92953,7 +93400,7 @@ class ChartFactory {
                 '<div class="ind-card ind-card-system' + (mcHidden ? ' hidden-ind' : '') + '" data-sys="maincandles" title="Base chart candles — always present, cannot be removed">' +
                     '<div class="ind-card-color" style="background:' + sysStripe + '"></div>' +
                     '<div class="ind-card-info">' +
-                        '<div class="ind-card-name">Main Candles ' + LOCK_SVG + '</div>' +
+                        '<div class="ind-card-name">Main Candles ' + LOCK_SVG + ((mcHub && mcHub.renko && mcHub.renko.on) ? '<span class="ind-mc-renko">RENKO</span>' : '') + '</div>' +
                         '<div class="ind-card-meta">' + esc(mcMetaBits.join(' · ')) + ' · always on chart · not removable</div>' +
                     '</div>' +
                     '<div class="ind-card-actions">' +
@@ -93539,6 +93986,13 @@ class ChartFactory {
                             '<div class="s-check-row"><input type="checkbox" class="s-check" data-mc-ha' + (mc.heikinAshi ? ' checked' : '') + '><span class="s-check-label">Heikin-Ashi (smoothed candles)</span></div>' +
                         '</div>' +
                         '<div class="s-section-div">' +
+                            '<div class="s-section-label">Renko (bricks from current TF)</div>' +
+                            '<div class="s-desc" style="font-size:10px;">Replaces the base chart with renko bricks built from THIS timeframe\'s candles. The store holds bricks, so indicators, the editor run and the Lab search all compute on the brick OHLCV — not on the source candles. Size: ATR(period) of the source (frozen per load) or a fixed price step. Turns Heikin-Ashi off while active. Exchange caches are not written in this mode. Axis: bricks are packed edge to edge (one slot per brick), while the labels show each brick\'s REAL completion time — non-uniform dates. Lazy loading fetches older pages automatically until the view is filled, and toggling keeps the right edge in place.</div>' +
+                            '<div class="s-check-row"><input type="checkbox" class="s-check" data-mc-renko' + (mc.renko && mc.renko.on ? ' checked' : '') + '><span class="s-check-label">Renko bricks (indicators & runs on bricks)</span></div>' +
+                            '<div class="s-row"><span class="s-row-label">ATR period (auto size)</span><input type="number" class="s-input" data-mc-renkoatrp value="' + num(mc.renko && mc.renko.atrP, 14) + '" min="2" max="200" step="1"></div>' +
+                            '<div class="s-row"><span class="s-row-label">Fixed size (0 = ATR)</span><input type="number" class="s-input" data-mc-renkofixed value="' + num(mc.renko && mc.renko.fixedSize, 0) + '" min="0" step="any"></div>' +
+                        '</div>' +
+                        '<div class="s-section-div">' +
                             '<div class="s-section-label">Colors</div>' +
                             colorRow('Up color', 'up', mc.upColor, theme.up || '#3fb950', 'upColor') +
                             colorRow('Down color', 'down', mc.downColor, theme.down || '#f85149', 'downColor') +
@@ -93669,6 +94123,30 @@ class ChartFactory {
             on('[data-mc-cwr]',    (e) => { const v = parseFloat(e.target.value); if (isFinite(v) && v > 0) { mc.candleWidthRatio = v; apply(); } });
             on('[data-mc-wwr]',    (e) => { const v = parseFloat(e.target.value); if (isFinite(v) && v > 0) { mc.wickWidthRatio = v; apply(); } });
             // V136: crosshair opt-ins for the base candles
+            // RENKO — toggle re-ingests the store (bricks ↔ source); size
+            // inputs persist and re-grid only while the mode is active.
+            on('[data-mc-renko]', (e) => {
+                mc.renko = mc.renko || { on: false, mode: 'atr', atrP: 14, fixedSize: 0 };
+                mc.renko.on = e.target.checked;
+                if (typeof window.__renkoApply === 'function') { try { window.__renkoApply(); } catch (_e) {} }
+                else apply();
+            });
+            on('[data-mc-renkoatrp]', (e) => {
+                const v = parseFloat(e.target.value);
+                if (!(isFinite(v) && v >= 2 && v <= 200)) return;
+                mc.renko = mc.renko || { on: false, mode: 'atr', atrP: 14, fixedSize: 0 };
+                mc.renko.atrP = Math.round(v); mc.renko.mode = (mc.renko.fixedSize > 0) ? 'fixed' : 'atr';
+                if (mc.renko.on) { if (typeof window.__renkoApply === 'function') { try { window.__renkoApply(); } catch (_e) {} } else apply(); }
+                else apply();
+            });
+            on('[data-mc-renkofixed]', (e) => {
+                const v = parseFloat(e.target.value);
+                mc.renko = mc.renko || { on: false, mode: 'atr', atrP: 14, fixedSize: 0 };
+                mc.renko.fixedSize = (isFinite(v) && v > 0) ? v : 0;
+                mc.renko.mode = (mc.renko.fixedSize > 0) ? 'fixed' : 'atr';
+                if (mc.renko.on) { if (typeof window.__renkoApply === 'function') { try { window.__renkoApply(); } catch (_e) {} } else apply(); }
+                else apply();
+            });
             on('[data-mc-chmark]',  (e) => { mc.chMark = e.target.checked; apply(); });
             on('[data-mc-chlabel]', (e) => { mc.chLabel = e.target.checked; apply(); });
             on('[data-mc-chcross]', (e) => { mc.chCross = e.target.checked; apply(); });
@@ -94359,6 +94837,12 @@ class ChartFactory {
             zltema: 'Zero-Lag TEMA', tma: 'Triangular MA',
             lsma: 'Least Squares MA (regression)', hma: 'Hull MA — fast, smooth',
             jma: 'Jurik MA — smooth, adaptive', vama: 'Volatility-Adjusted MA',
+            alba: 'AlbaMA — bagged-tree adaptive MA (experimental)',
+            reflex: 'Reflex & Trendflex zero-lag (Ehlers TASC 2020)',
+            fmd: 'AM/FM demodulation (Ehlers TASC 2021)',
+            macdv: 'MACD-V volatility-normalized momentum (2022)',
+            tsx: 'Trend Scanning t-statistic (López de Prado 2020)',
+            rtrend: 'RobustTrend Huber+L1 trend (ICLR 2020, experimental)',
             mf: 'Median Filter over price', edsma: 'Elliot Decycler MA',
             kijun: 'Kijun-sen style mid-line', atr: 'Average True Range',
             alma: 'Arnaud Legoux MA', kalman: 'Kalman Filter estimate',
@@ -94466,6 +94950,7 @@ class ChartFactory {
             composite:  { c: '#e3b341', icon: '<path d="M6 1.6 9.7 3.7v4.4L6 10.2 2.3 8.1V3.7Z"/>' },
             overlay:    { c: '#ec7cb9', icon: '<path d="M1.6 5.1 6 2.7l4.4 2.4L6 7.5Z"/><path d="M2.6 7.4 6 9.3l3.4-1.9"/>' },
             other:      { c: '#8b949e', icon: '<circle cx="6" cy="6" r="1.4" fill="currentColor" stroke="none"/>' },
+            experimental: { c: '#f778ba', icon: '<path d="M4.6 1.6h2.8"/><path d="M5.3 1.6v3.2L2.7 9.4a1.5 1.5 0 0 0 1.3 2.2h4a1.5 1.5 0 0 0 1.3-2.2L6.7 4.8V1.6"/>' },
         };
         const _catMeta = (c) => _PICKER_CAT_META[c] || _PICKER_CAT_META.other;
         // '#rrggbb' → 'r,g,b' — CSS rgba(var(--argb), a) needs the triplet.
@@ -94514,7 +94999,7 @@ class ChartFactory {
             // V366-picker-tabs: curated tab order — thematic categories first,
             // the placement-based Overlay tab after them, any unknown category
             // last (alphabetical). The same order drives the All-view sections.
-            const CAT_ORDER = ['trend', 'momentum', 'volatility', 'volume', 'composite', 'overlay', 'other'];
+            const CAT_ORDER = ['trend', 'momentum', 'volatility', 'volume', 'composite', 'experimental', 'overlay', 'other'];
             const catNames = CAT_ORDER.filter(c => cats[c] && cats[c].length)
                 .concat(Object.keys(cats).filter(c => !CAT_ORDER.includes(c)).sort());
             // All-view sections: PRIMARY categories only (each brick exactly
@@ -114927,6 +115412,207 @@ CE.registerModule('chart-engine-app', ['ce-engine', 'chart-engine-adapters', 'ce
             },
         },
 
+        // ─── Overlay · One-Euro Filter (V456) ───────────────────────────
+        {
+            type: 'oef', label: 'One-Euro Filter', shortLabel: 'OEF',
+            description: 'One-Euro Filter (Lab: oef(20,2)) — speed-adaptive low-pass: cutoff widens with movement speed, tightens at rest. Casiez, Roussel & Vogel, CHI 2012.',
+            category: 'trend', panelMode: 'overlay', color: '#4fc3f7',
+            tags: ['adaptive', 'low-pass', 'research', 'smooth', 'ema'],
+            params: [P('length', 'Period', 20, 4, 200, 1, 'Calculation'),
+                     P('beta', 'Speed Beta', 2, 0, 10, 0.1, 'Calculation')],
+            inputs: [new _BI({ name: 'source', label: 'Source', default: 'close' })],
+            outputs: [new _BO({ name: 'line', label: 'OEF', type: 'line', color: '#4fc3f7' })],
+            compute(params, inputs, count, ohlc) {
+                const a = DSLB.getter(ohlc, count, 'getOefSeries', [_clampI(params.length, 4, 200), _clampF(params.beta, 0, 10)]);
+                if (!a) return null;
+                return { line: DSLB.mapArr(a, count) };
+            },
+        },
+
+        // ─── Overlay · Fractal Adaptive MA (V456) ───────────────────────
+        {
+            type: 'frama', label: 'Fractal Adaptive MA', shortLabel: 'FRAMA',
+            description: 'Fractal Adaptive MA (Lab: frama(21)) — alpha from the box-counting fractal dimension of two half-windows. Ehlers, TASC May 2005.',
+            category: 'trend', panelMode: 'overlay', color: '#ab47bc',
+            tags: ['adaptive', 'fractal', 'ehlers', 'smooth', 'ema'],
+            params: [P('length', 'Period', 21, 8, 200, 1, 'Calculation')],
+            inputs: [new _BI({ name: 'source', label: 'Source', default: 'close' })],
+            outputs: [new _BO({ name: 'line', label: 'FRAMA', type: 'line', color: '#ab47bc' })],
+            compute(params, inputs, count, ohlc) {
+                const a = DSLB.getter(ohlc, count, 'getFramaSeries', [_clampI(params.length, 8, 200)]);
+                if (!a) return null;
+                return { line: DSLB.mapArr(a, count) };
+            },
+        },
+
+        // ─── Overlay · Regularized EMA (V456) ───────────────────────────
+        {
+            type: 'rema', label: 'Regularized EMA', shortLabel: 'REMA',
+            description: 'Regularized EMA (Lab: rema(21,0.5)) — EMA blended with a slope-projection term /(1+λ); λ=0 reduces to EMA. Chris Satchwell, TASC Jul 2003.',
+            category: 'trend', panelMode: 'overlay', color: '#66bb6a',
+            tags: ['regularization', 'smooth', 'ema', 'niche'],
+            params: [P('length', 'Period', 21, 2, 200, 1, 'Calculation'),
+                     P('lambda', 'Lambda', 0.5, 0, 2, 0.05, 'Calculation')],
+            inputs: [new _BI({ name: 'source', label: 'Source', default: 'close' })],
+            outputs: [new _BO({ name: 'line', label: 'REMA', type: 'line', color: '#66bb6a' })],
+            compute(params, inputs, count, ohlc) {
+                const a = DSLB.getter(ohlc, count, 'getRemaSeries', [_clampI(params.length, 2, 200), _clampF(params.lambda, 0, 2)]);
+                if (!a) return null;
+                return { line: DSLB.mapArr(a, count) };
+            },
+        },
+
+        // ─── Overlay · Elastic VWMA (V456) ──────────────────────────────
+        {
+            type: 'evwma', label: 'Elastic VWMA', shortLabel: 'eVWMA',
+            description: 'Elastic Volume-Weighted MA (Lab: evwma(20)) — recursive average whose alpha is each bar’s volume share of the window. Christian Fries, TASC Jun 2001.',
+            category: 'trend', panelMode: 'overlay', color: '#ffb300',
+            tags: ['volume', 'elastic', 'probabilistic', 'ema'],
+            params: [P('length', 'Volume Period', 20, 1, 200, 1, 'Calculation')],
+            inputs: [new _BI({ name: 'source', label: 'Source', default: 'close' })],
+            outputs: [new _BO({ name: 'line', label: 'eVWMA', type: 'line', color: '#ffb300' })],
+            compute(params, inputs, count, ohlc) {
+                const a = DSLB.getter(ohlc, count, 'getEvwmaSeries', [_clampI(params.length, 1, 200)]);
+                if (!a) return null;
+                return { line: DSLB.mapArr(a, count) };
+            },
+        },
+
+        // ─── Overlay · VIDYA (V456) ─────────────────────────────────────
+        {
+            type: 'vidya', label: 'VIDYA', shortLabel: 'VIDYA',
+            description: 'Chande VIDYA (Lab: vidya(14)) — EMA whose alpha scales with |CMO| of the window: fast in trends, inert in chop. Tushar Chande, 1992.',
+            category: 'trend', panelMode: 'overlay', color: '#ef5350',
+            tags: ['adaptive', 'cmo', 'momentum-scaled', 'ema'],
+            params: [P('length', 'Period', 14, 2, 200, 1, 'Calculation')],
+            inputs: [new _BI({ name: 'source', label: 'Source', default: 'close' })],
+            outputs: [new _BO({ name: 'line', label: 'VIDYA', type: 'line', color: '#ef5350' })],
+            compute(params, inputs, count, ohlc) {
+                const a = DSLB.getter(ohlc, count, 'getVidyaSeries', [_clampI(params.length, 2, 200)]);
+                if (!a) return null;
+                return { line: DSLB.mapArr(a, count) };
+            },
+        },
+
+        // ─── Overlay · AlbaMA — Experimental (V457) ─────────────────────
+        {
+            type: 'alba', label: 'AlbaMA (experimental)', shortLabel: 'AlbaMA',
+            description: 'AlbaMA — Adaptive learning-based MA: bagged regression trees on the time trend; the effective window shrinks at breaks, lengthens in calm (Lab: alba(trees)). arXiv:2501.13222, 2025. EXPERIMENTAL: heavy compute.',
+            category: 'experimental', panelMode: 'overlay', color: '#f778ba',
+            tags: ['machine learning', 'bagging', 'adaptive', 'research', 'experimental'],
+            params: [P('trees', 'Trees', 12, 2, 64, 1, 'Calculation'),
+                     P('window', 'Window', 600, 100, 2000, 50, 'Calculation'),
+                     P('minleaf', 'Min leaf', 20, 5, 200, 5, 'Calculation')],
+            inputs: [new _BI({ name: 'source', label: 'Source', default: 'close' })],
+            outputs: [new _BO({ name: 'line', label: 'AlbaMA', type: 'line', color: '#f778ba' })],
+            compute(params, inputs, count, ohlc) {
+                const a = DSLB.getter(ohlc, count, 'getAlbaSeries', [_clampI(params.trees, 2, 64), _clampI(params.window, 100, 2000), _clampI(params.minleaf, 5, 200)]);
+                if (!a) return null;
+                return { line: DSLB.mapArr(a, count) };
+            },
+        },
+
+        // ─── Panel · Reflex & Trendflex (V459 — Ehlers TASC Feb 2020) ────
+        {
+            type: 'reflex', label: 'Reflex & Trendflex', shortLabel: 'REFLEX',
+            description: 'Reflex & Trendflex zero-lag oscillators (Lab: reflex(28), .trend) — SuperSmoother price decomposed into cycle (normalized deviation from the backward linear projection) and trend (normalized mean backward shift); both in RMS sigmas. Ehlers, TASC Feb 2020.',
+            category: 'momentum', panelMode: 'separate', color: '#58a6ff',
+            tags: ['ehlers', 'reflex', 'trendflex', 'zero-lag', '2020'],
+            params: [P('length', 'Length', 28, 4, 200, 1, 'Calculation')],
+            inputs: [new _BI({ name: 'source', label: 'Source', default: 'close' })],
+            outputs: [new _BO({ name: 'reflex', label: 'Reflex', type: 'line', color: '#58a6ff' }),
+                      new _BO({ name: 'trend', label: 'Trendflex', type: 'line', color: '#f778ba' })],
+            levels: [L(0, '0', 'zero', true, true)],
+            compute(params, inputs, count, ohlc) {
+                const pk = DSLB.getter(ohlc, count, 'getReflexSeries', [_clampI(params.length, 4, 200)]);
+                if (!pk) return null;
+                return DSLB.mapPack(pk, [['reflex', 'reflex'], ['trend', 'trend']], count);
+            },
+        },
+
+        // ─── Panel · AM/FM Demodulation (V459 — Ehlers TASC May 2021) ────
+        {
+            type: 'fmd', label: 'FM Demodulator', shortLabel: 'FMD',
+            description: 'FM Demodulator + AM Detector (Lab: fmd(30), .am) — hard-limited close−open derivative (AM stripped) through a SuperSmoother: a −1..+1 pace oscillator; AM = the removed volatility envelope. Ehlers, TASC May 2021.',
+            category: 'momentum', panelMode: 'separate', color: '#39c5cf',
+            tags: ['ehlers', 'fm', 'am', 'demodulation', '2021'],
+            params: [P('period', 'Period', 30, 4, 200, 1, 'Calculation')],
+            inputs: [new _BI({ name: 'source', label: 'Source', default: 'close' })],
+            outputs: [new _BO({ name: 'fmd', label: 'FM', type: 'line', color: '#39c5cf' }),
+                      new _BO({ name: 'am', label: 'AM', type: 'line', color: '#8b949e' })],
+            levels: [L(0, '0', 'zero', true, true)],
+            compute(params, inputs, count, ohlc) {
+                const pk = DSLB.getter(ohlc, count, 'getFmdSeries', [_clampI(params.period, 4, 200)]);
+                if (!pk) return null;
+                return DSLB.mapPack(pk, [['fmd', 'fmd'], ['am', 'am']], count);
+            },
+        },
+
+        // ─── Panel · MACD-V (V459 — Spiroglou, NAAIM 2022) ──────────────
+        {
+            type: 'macdv', label: 'MACD-V', shortLabel: 'MACD-V',
+            description: 'MACD-V: volatility normalised momentum (Lab: macdv(12, 26, 9)) — (EMA fast − EMA slow)/ATR(slow)·100, cross-asset comparable; signal + histogram. Spiroglou, NAAIM 2022.',
+            category: 'momentum', panelMode: 'separate', color: '#d29922',
+            tags: ['macd-v', 'spiroglou', 'volatility normalized', 'momentum', '2022'],
+            params: [
+                P('fast', 'Fast EMA', 12, 2, 100, 1, 'Calculation'),
+                P('slow', 'Slow EMA', 26, 2, 200, 1, 'Calculation'),
+                P('signal', 'Signal EMA', 9, 1, 50, 1, 'Calculation'),
+                COL('histUp', 'Histogram up', '#3fb950', 'Fill'),
+                COL('histDown', 'Histogram down', '#f85149', 'Fill'),
+                P('histAlpha', 'Histogram transparency', 0.6, 0.05, 1, 0.05, 'Fill'),
+            ],
+            outputs: [
+                new _BO({ name: 'line', label: 'MACD-V', type: 'line', color: '#d29922' }),
+                new _BO({ name: 'signal', label: 'Signal', type: 'line', color: '#f778ba' }),
+                new _BO({ name: 'hist', label: 'Histogram', type: 'histogram', color: '#3fb950' }),
+            ],
+            levels: [L(0, '0', 'zero', true, true)],
+            compute(params, inputs, count, ohlc) {
+                const pack = DSLB.getter(ohlc, count, 'getMacdvSeries', [
+                    _clampI(params.fast, 2, 100), _clampI(params.slow, 2, 200), _clampI(params.signal, 1, 50)]);
+                if (!pack) return null;
+                return DSLB.mapPack(pack, [['line', 'line'], ['signal', 'signal'], ['hist', 'hist']], count);
+            },
+            render: hist2Render('hist', 'histUp', 'histDown', 'histAlpha'),
+        },
+
+        // ─── Panel · Trend Scanning (V459 — López de Prado 2020) ────────
+        {
+            type: 'tsx', label: 'Trend Scanning', shortLabel: 'TSX',
+            description: 'Trend Scanning t-statistic, causal version (Lab: tsx(20, 100)) — per bar the window length maximizing |t| of the backward OLS slope; ±2 ≈ 95% trend evidence. López de Prado, SSRN 2020.',
+            category: 'momentum', panelMode: 'separate', color: '#bc8cff',
+            tags: ['lopez de prado', 'trend scanning', 't-statistic', 'regression', '2020'],
+            params: [P('minL', 'Min window', 20, 5, 200, 1, 'Calculation'),
+                     P('maxL', 'Max window', 100, 5, 400, 5, 'Calculation')],
+            outputs: [new _BO({ name: 'line', label: 't-stat', type: 'line', color: '#bc8cff' })],
+            levels: [L(0, '0', 'zero', true, true)],
+            compute(params, inputs, count, ohlc) {
+                const mn = _clampI(params.minL, 5, 200);
+                const mx = Math.max(mn, _clampI(params.maxL, 5, 400));
+                const a = DSLB.getter(ohlc, count, 'getTsxSeries', [mn, mx]);
+                if (!a) return null;
+                return { line: DSLB.mapArr(a, count) };
+            },
+        },
+
+        // ─── Overlay · RobustTrend — Experimental (V459 — ICLR 2020) ────
+        {
+            type: 'rtrend', label: 'RobustTrend (experimental)', shortLabel: 'RTREND',
+            description: 'RobustTrend — Huber-robust data loss + L1 fusion trend (ICLR 2020, Wen et al.); solved by IRLS on a rolling window with throttled refits and causal endpoint extrapolation. EXPERIMENTAL: heavy compute. Lab: rtrend(400, 10).',
+            category: 'experimental', panelMode: 'overlay', color: '#e3b341',
+            tags: ['robust', 'huber', 'trend filtering', 'research', 'experimental'],
+            params: [P('window', 'Window', 400, 100, 1200, 50, 'Calculation'),
+                     P('lam', 'Smoothness λ', 10, 0.5, 100, 0.5, 'Calculation')],
+            inputs: [new _BI({ name: 'source', label: 'Source', default: 'close' })],
+            outputs: [new _BO({ name: 'line', label: 'RobustTrend', type: 'line', color: '#e3b341' })],
+            compute(params, inputs, count, ohlc) {
+                const a = DSLB.getter(ohlc, count, 'getRtrendSeries', [_clampI(params.window, 100, 1200), _clampF(params.lam, 0.5, 100)]);
+                if (!a) return null;
+                return { line: DSLB.mapArr(a, count) };
+            },
+        },
+
         // ─── Panel · Qstick (V451) ──────────────────────────────────────
         {
             type: 'qstick', label: 'Qstick', shortLabel: 'QSTK',
@@ -129593,7 +130279,17 @@ function buildTimeTicks(W) {
     const ticks = [];
     for (let tt = t0; tt <= t1; tt += step) {
         const x = xAtG(right, barW, W, tt / interval);
-        if (x >= -24 && x <= W + 24) ticks.push({ t: tt, x, label: tickLabel(tt, step) });
+        if (x >= -24 && x <= W + 24) {
+            // RENKO — honest pano axis: the label shows the brick's REAL
+            // completion time at this slot, not the packed slot time.
+            let lblT = tt;
+            const _rkC = (typeof window !== 'undefined') ? window.__renkoCtx : null;
+            if (_rkC && typeof _rkC.isOn === 'function' && _rkC.isOn() && _rkC.layer && typeof _rkC.layer.realTimeAt === 'function') {
+                const _rt = _rkC.layer.realTimeAt(tt);
+                if (_rt != null) lblT = _rt;
+            }
+            ticks.push({ t: tt, x, label: tickLabel(lblT, step) });
+        }
         if (ticks.length > 48) break;   // paranoia cap (dense zoom-out)
     }
     return { step, ticks };
@@ -129640,6 +130336,15 @@ function drawTimeAxis(ctx, axis, W, H, plotH, t) {
  */
 function drawMarkerLabel(ctx, markerT, mx, W, H, plotH, axis) {
     if (markerT == null) return;
+    // RENKO — the marker sits on a packed slot; the time pill must read the
+    // brick's REAL completion time (same rule as the main crosshair).
+    {
+        const _rkC = (typeof window !== 'undefined') ? window.__renkoCtx : null;
+        if (_rkC && typeof _rkC.isOn === 'function' && _rkC.isOn() && _rkC.layer && typeof _rkC.layer.realTimeAt === 'function') {
+            const _rt = _rkC.layer.realTimeAt(markerT);
+            if (_rt != null) markerT = _rt;
+        }
+    }
     // V222: candle-precision label in the chart's timezone — «3 Sep 14:00»
     // changes EVERY candle while the line moves; sub-minute intervals get
     // HH:MM:SS; month+ intervals degrade to month/year like the main chart's
@@ -133063,6 +133768,8 @@ const KNOWN_FUNCTION_NAMES = new Set([
   // trend, Theil-Sen median slope, Savitzky-Golay quadratic, Spencer
   // 15-point graduation, LOESS (Cleveland), Nadaraya-Watson kernel.
   'mama','itr','btr','bde','hpt','tsn','sgv','sp15','lvs','nw',
+  'alba',   // V457 — AlbaMA (experimental bagged-tree MA)
+  'reflex','fmd','macdv','tsx','rtrend',   // V459 — 2020+ research batch
 ]);
 
 const KNOWN_MODIFIER_NAMES = new Set([
@@ -137280,6 +137987,578 @@ class StrategyRunner {
   // weights −3, −6, −5, 3, 21, 46, 67, 74, 67, 46, 21, 3, −5, −6, −3
   // (÷320). CENTERED by definition: the line honestly ends 7 bars
   // before the right edge (no lookahead into unpublished bars).
+  // ═══ V456 — modern/niche EMA-family curves (main-chart overlays) ═══
+  // One-Euro Filter — Casiez, Roussel & Vogel, CHI 2012. Speed-adaptive
+  // low-pass: fc = fc_min·(1 + β·|êdx|/σdx), α = 1/(1 + 2π·fc). fc_min maps
+  // Period to an at-rest EMA(n) response; |êdx| is normalized by an EWMA σ
+  // of the deltas so β is instrument-independent.
+  getOefSeries(period, beta) {
+    const n = Math.min(200, Math.max(4, Math.floor(+period || 20)));
+    const B = Math.min(10, Math.max(0, +beta || 0));
+    const key = `oef_${n}_${B}`;
+    if (this._u28Series[key]) return this._u28Series[key];
+    { const _xc = this._xsTake('oef', key); if (_xc) { this._u28Series[key] = _xc; return _xc; } }
+    const len = this.data.length;
+    const series = new Float64Array(len).fill(NaN);
+    this._u28Series[key] = series;
+    if (!len) return series;
+    const TWO_PI = 2 * Math.PI;
+    const fcMin = 1 / (Math.PI * (n - 1));    // at rest ≈ EMA(n): α = fc/(fc + 1/2π)
+    const aD = 1 / (1 + 1 / TWO_PI);          // derivative EMA α (fc_d = 1 cycle/bar)
+    let y = NaN, px = NaN, edx = 0, sdx2 = 0;
+    for (let i = 0; i < len; i++) {
+      const x = this.data[i].close;
+      if (!isFinite(x)) { series[i] = y; continue; }
+      if (!isFinite(px)) { y = x; px = x; series[i] = y; continue; }
+      const dx = x - px;
+      edx += aD * (dx - edx);
+      sdx2 = 0.96 * sdx2 + 0.04 * dx * dx;
+      const sigma = Math.sqrt(sdx2) || 1e-9;
+      const fc = fcMin * (1 + B * Math.abs(edx) / sigma);
+      const a = fc / (fc + 1 / TWO_PI);       // α = 1/(1 + 1/(2π·fc)) — grows with cutoff
+      y += a * (x - y);
+      px = x;
+      series[i] = y;
+    }
+    return series;
+  }
+
+  // Fractal Adaptive MA — Ehlers, TASC May 2005. Box-counting fractal
+  // dimension over two half-windows → α = exp(−4.6·(D−1)) ∈ [0.01, 1]:
+  // choppier windows smooth harder, clean trends nearly track price.
+  getFramaSeries(period) {
+    const n = Math.min(200, Math.max(8, Math.floor(+period || 21)));
+    const half = Math.floor(n / 2);
+    const key = `frama_${n}`;
+    if (this._u28Series[key]) return this._u28Series[key];
+    { const _xc = this._xsTake('frama', key); if (_xc) { this._u28Series[key] = _xc; return _xc; } }
+    const len = this.data.length;
+    const series = new Float64Array(len).fill(NaN);
+    this._u28Series[key] = series;
+    if (!len) return series;
+    let fr = NaN;
+    for (let i = 0; i < len; i++) {
+      if (i < n - 1) continue;
+      const d = this.data;
+      let h1 = -Infinity, l1 = Infinity, h2 = -Infinity, l2 = Infinity;
+      for (let k = i - half + 1; k <= i; k++) {
+        if (d[k].high > h1) h1 = d[k].high;
+        if (d[k].low < l1) l1 = d[k].low;
+      }
+      for (let k = i - n + 1; k <= i - half; k++) {
+        if (d[k].high > h2) h2 = d[k].high;
+        if (d[k].low < l2) l2 = d[k].low;
+      }
+      const N1 = h1 - l1, N2 = h2 - l2, N3 = Math.max(h1, h2) - Math.min(l1, l2);
+      let dim = 1.5;
+      if (N1 > 0 && N2 > 0 && N3 > 0) dim = (Math.log(N1 + N2) - Math.log(N3)) / Math.log(2);
+      if (!isFinite(dim)) dim = 1.5;
+      dim = Math.min(2, Math.max(1, dim));
+      const a = Math.min(1, Math.max(0.01, Math.exp(-4.6 * (dim - 1))));
+      const x = d[i].close;
+      if (!isFinite(fr)) {
+        let sum = 0;
+        for (let k = i - n + 1; k <= i; k++) sum += d[k].close;
+        fr = sum / n;
+      } else {
+        fr += a * (x - fr);
+      }
+      series[i] = fr;
+    }
+    return series;
+  }
+
+  // Regularized EMA — Chris Satchwell, TASC Jul 2003 («Regularization»).
+  // REMA = (Rp + α(x−Rp) + λ·(2Rp−Rpp)) / (1+λ): an EMA blended with a
+  // slope-projection term; λ=0 reduces to EMA, big λ can oscillate
+  // (Ehlers' warning) — default λ = 0.5.
+  getRemaSeries(period, lambda) {
+    const n = Math.min(200, Math.max(2, Math.floor(+period || 21)));
+    const lam = Math.min(2, Math.max(0, +lambda || 0));
+    const key = `rema_${n}_${lam}`;
+    if (this._u28Series[key]) return this._u28Series[key];
+    { const _xc = this._xsTake('rema', key); if (_xc) { this._u28Series[key] = _xc; return _xc; } }
+    const len = this.data.length;
+    const series = new Float64Array(len).fill(NaN);
+    this._u28Series[key] = series;
+    if (!len) return series;
+    const a = 2 / (n + 1);
+    let r1 = NaN, r2 = NaN;
+    for (let i = 0; i < len; i++) {
+      const x = this.data[i].close;
+      if (!isFinite(x)) { series[i] = r1; continue; }
+      if (!isFinite(r1)) { r1 = x; r2 = x; series[i] = x; continue; }
+      if (!isFinite(r2)) r2 = r1;
+      const r = (r1 + a * (x - r1) + lam * (2 * r1 - r2)) / (1 + lam);
+      r2 = r1; r1 = r;
+      series[i] = r;
+    }
+    return series;
+  }
+
+  // Elastic Volume-Weighted MA — Christian Fries, TASC Jun 2001. A recursive
+  // average where each bar's α is its volume share of the window
+  // (α = v_t / Σv_window): heavy bars pull hard, quiet bars barely move it.
+  getEvwmaSeries(period) {
+    const n = Math.min(200, Math.max(1, Math.floor(+period || 20)));
+    const key = `evwma_${n}`;
+    if (this._u28Series[key]) return this._u28Series[key];
+    { const _xc = this._xsTake('evwma', key); if (_xc) { this._u28Series[key] = _xc; return _xc; } }
+    const len = this.data.length;
+    const series = new Float64Array(len).fill(NaN);
+    this._u28Series[key] = series;
+    if (!len) return series;
+    const _vol = (d) => { const v = (d.volume != null) ? +d.volume : (d.v != null ? +d.v : 0); return isFinite(v) ? v : 0; };
+    let y = NaN, volSum = 0, vpx = 0;
+    for (let i = 0; i < len; i++) {
+      const d = this.data[i];
+      const x = d.close, v = _vol(d);
+      volSum += v; vpx += v * x;
+      if (i >= n) { const od = this.data[i - n]; volSum -= _vol(od); vpx -= _vol(od) * od.close; }
+      if (i < n - 1) continue;
+      if (!isFinite(y)) { y = volSum > 0 ? vpx / volSum : x; series[i] = y; continue; }
+      const av = volSum > 0 ? v / volSum : 1;
+      y += av * (x - y);
+      series[i] = y;
+    }
+    return series;
+  }
+
+  // VIDYA — Tushar Chande, 1992 («A New Generation of Moving Averages»).
+  // EMA whose α scales with |CMO(n)|: runs fast in directional markets,
+  // goes inert in chop; α_eff = (2/(n+1))·|CMO|/100.
+  getVidyaSeries(period) {
+    const n = Math.min(200, Math.max(2, Math.floor(+period || 14)));
+    const key = `vidya_${n}`;
+    if (this._u28Series[key]) return this._u28Series[key];
+    { const _xc = this._xsTake('vidya', key); if (_xc) { this._u28Series[key] = _xc; return _xc; } }
+    const len = this.data.length;
+    const series = new Float64Array(len).fill(NaN);
+    this._u28Series[key] = series;
+    if (!len) return series;
+    const alpha = 2 / (n + 1);
+    let y = NaN;
+    for (let i = 0; i < len; i++) {
+      const x = this.data[i].close;
+      if (i < n - 1) continue;
+      if (!isFinite(y)) {
+        let sum = 0;
+        for (let k = i - n + 1; k <= i; k++) sum += this.data[k].close;
+        y = sum / n;
+        series[i] = y;
+        continue;
+      }
+      let up = 0, dn = 0;
+      for (let k = i - n + 1; k <= i; k++) {
+        const dx = this.data[k].close - this.data[k - 1].close;
+        if (dx > 0) up += dx; else dn -= dx;
+      }
+      const cmo = (up + dn > 0) ? 100 * (up - dn) / (up + dn) : 0;
+      y += alpha * Math.abs(cmo) / 100 * (x - y);
+      series[i] = y;
+    }
+    return series;
+  }
+
+  // ═══ V457 — AlbaMA: Adaptive learning-based Moving Average ═══
+  // arXiv:2501.13222 (econ.EM, Jan 2025): a bagged regression-tree MA whose
+  // ONLY predictor is the time index — each tree is a greedy CART
+  // segmentation of the window into piecewise-constant leaves. Bagging
+  // scatters splits in calm periods (long effective window) and
+  // concentrates them at structural breaks (short, responsive window).
+  // Causal per-bar adaptation, optimized:
+  //   • every `step` bars the B trees rebuild on the rolling window with
+  //     Poisson(1) bootstrap weights — O(1) per row, no index arrays;
+  //   • between retrains the frozen last leaf keeps growing, its mean
+  //     tracked by running weighted sums — O(B) per bar;
+  //   • split search: SSE(seg) = Σc·y² − (Σc·y)²/Σc via prefix sums O(1);
+  //   • ONE seeded mulberry32 stream — deterministic bagging; stack-driven
+  //     segments (depth ≤ 4 → ≤16 leaves), all buffers hoisted.
+  // Per retrain O(B·W·depth), per bar O(B) — chart-sized defaults fold the
+  // paper's 500-tree/40-node offline settings into a real-time budget.
+  getAlbaSeries(trees, window, minLeaf) {
+    const B = Math.min(64, Math.max(2, Math.floor(+trees || 12)));
+    const W = Math.min(2000, Math.max(100, Math.floor(+window || 600)));
+    const ML = Math.min(200, Math.max(5, Math.floor(+minLeaf || 20)));
+    const key = `alba_${B}_${W}_${ML}`;
+    if (this._u28Series[key]) return this._u28Series[key];
+    { const _xc = this._xsTake('alba', key); if (_xc) { this._u28Series[key] = _xc; return _xc; } }
+    const len = this.data.length;
+    const series = new Float64Array(len).fill(NaN);
+    this._u28Series[key] = series;
+    if (!len) return series;
+    const step = Math.max(8, Math.round(W / 40));   // retrain stride
+    const warm = Math.min(W, Math.max(2 * ML, 20)); // honest NaN warmup
+    let seed = (0x9e3779b9 ^ Math.imul(B, 7919) ^ Math.imul(W, 104729) ^ Math.imul(ML, 31337)) | 0;
+    const rnd = () => {
+      seed = (seed + 0x6D2B79F5) | 0;
+      let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    const INV_E = 1 / Math.E;
+    const poisson1 = () => { let k = 0, p = 1; do { k++; p *= rnd(); } while (p > INV_E); return k - 1; };
+    const CL = Math.min(len, W);
+    const cB = new Float64Array(CL), pS = new Float64Array(CL), pY = new Float64Array(CL), pX = new Float64Array(CL);
+    const segLo = new Int32Array(48), segHi = new Int32Array(48), segD = new Int32Array(48);
+    const MAXD = 4;                     // depth cap → ≤16 leaves per tree
+    const tStart = new Int32Array(B);   // absolute last-leaf start
+    const tSy = new Float64Array(B), tSc = new Float64Array(B);
+    const tVal = new Float64Array(B);   // fallback mean for empty leaves
+    let lastFC = NaN;                   // last finite close (NaN carry)
+    let retrainAt = warm;
+    let sumOut = 0;
+    for (let t = 0; t < len; t++) {
+      const xc = this.data[t].close;
+      if (isFinite(xc)) lastFC = xc;
+      if (t < warm) continue;
+      const yv = isFinite(lastFC) ? lastFC : 0;
+      if (t >= retrainAt) {
+        // — rebuild the B trees on the rolling window —
+        const Ce = Math.min(CL, t + 1);
+        const w0 = t - Ce + 1;
+        let acc = 0;
+        for (let b = 0; b < B; b++) {
+          let cs = 0, cyS = 0, cxS = 0;
+          for (let i = 0; i < Ce; i++) {
+            const c = poisson1();
+            cB[i] = c;
+            let yy = this.data[w0 + i].close;
+            if (!isFinite(yy)) yy = yv;
+            cs += c; cyS += c * yy; cxS += c * yy * yy;
+            pS[i] = cs; pY[i] = cyS; pX[i] = cxS;
+          }
+          // greedy CART: stack of segments [lo..hi], split at m keeps both
+          // sides ≥ ML; accept the best SSE improvement, else leaf.
+          let sp = 0;
+          segLo[0] = 0; segHi[0] = Ce - 1; segD[0] = 0;
+          while (sp >= 0) {
+            const lo = segLo[sp], hi = segHi[sp], d = segD[sp]; sp--;
+            const pLo = lo ? pS[lo - 1] : 0, pYLo = lo ? pY[lo - 1] : 0, pXLo = lo ? pX[lo - 1] : 0;
+            const nSeg = pS[hi] - pLo, sySeg = pY[hi] - pYLo, sxSeg = pX[hi] - pXLo;
+            const sseSeg = nSeg > 0 ? sxSeg - (sySeg * sySeg) / nSeg : 0;
+            let bestImp = 1e-9, bestM = -1;
+            if (d < MAXD && hi - lo + 1 >= 2 * ML) {
+              const hLim = hi - ML;
+              for (let m = lo + ML - 1; m <= hLim; m++) {
+                const nL = pS[m] - pLo, syL = pY[m] - pYLo, sxL = pX[m] - pXLo;
+                if (nL <= 0) continue;
+                const sseL = sxL - (syL * syL) / nL;
+                const nR = nSeg - nL, syR = sySeg - syL, sxR = sxSeg - sxL;
+                if (nR <= 0) continue;
+                const sseR = sxR - (syR * syR) / nR;
+                const imp = sseSeg - (sseL + sseR);
+                if (imp > bestImp) { bestImp = imp; bestM = m; }
+              }
+            }
+            if (bestM < 0) {
+              if (hi === Ce - 1) {    // the leaf holding the window END — keeps growing
+                tStart[b] = w0 + lo;
+                tSy[b] = sySeg; tSc[b] = nSeg;
+                tVal[b] = nSeg > 0 ? sySeg / nSeg : yv;
+              }
+            } else {
+              sp++; segLo[sp] = bestM + 1; segHi[sp] = hi; segD[sp] = d + 1;
+              sp++; segLo[sp] = lo; segHi[sp] = bestM; segD[sp] = d + 1;
+            }
+          }
+          acc += tSc[b] > 0 ? tSy[b] / tSc[b] : tVal[b];
+        }
+        sumOut = acc;
+        retrainAt = t + step;
+      } else {
+        // frozen structure: the growing last leaf eats the new bar — O(B)
+        let acc = 0;
+        for (let b = 0; b < B; b++) {
+          const c = poisson1();
+          tSy[b] += c * yv; tSc[b] += c;
+          acc += tSc[b] > 0 ? tSy[b] / tSc[b] : tVal[b];
+        }
+        sumOut = acc;
+      }
+      series[t] = sumOut / B;
+    }
+    return series;
+  }
+
+  // ═══ V459 — Reflex & Trendflex (Ehlers, TASC Feb 2020) ═══
+  // Zero-lag decomposition of a SuperSmoother(price): Reflex = the RMS-
+  // normalized mean deviation of the backward linear projection from the
+  // actual smoothed path (cycle component); Trendflex = the same
+  // normalization of plain backward displacements (trend component).
+  // O(L) naive folded to O(1)/bar: Σ_{k=1..L} filt[i−k] rides ONE rolling
+  // sum and the projection total is analytic (Σk = L(L+1)/2).
+  getReflexSeries(length) {
+    const L = Math.min(200, Math.max(4, Math.floor(+length || 28)));
+    const key = `reflex_${L}`;
+    if (this._u28Series[key]) return this._u28Series[key];
+    { const _xc = this._xsTake('reflex', key); if (_xc) { this._u28Series[key] = _xc; return _xc; } }
+    const n = this.data.length;
+    const reflex = new Float64Array(n).fill(NaN);
+    const trend = new Float64Array(n).fill(NaN);
+    const pack = { reflex, trend };
+    this._u28Series[key] = pack;
+    if (n === 0) return pack;
+    const a1 = Math.exp(-1.414 * Math.PI / (0.5 * L));
+    const c2 = 2 * a1 * Math.cos(1.414 * Math.PI / (0.5 * L));
+    const c3 = -a1 * a1, c1 = 1 - c2 - c3;
+    const filt = new Float64Array(n);
+    let f1 = 0, f2 = 0, ms = 0, msT = 0, sumF = 0;
+    for (let i = 0; i < n; i++) {
+      const c = this.data[i].close;
+      const f = i < 2 ? c : c1 * (c + filt[i - 1]) / 2 + c2 * f1 + c3 * f2;
+      f2 = f1; f1 = f; filt[i] = f;
+      sumF += f;
+      const tailSum = sumF - f;            // Σ filt[i−L..i−1] — valid once i ≥ L
+      if (i >= L) sumF -= filt[i - L];
+      if (i < L) continue;
+      const slope = (filt[i - L] - f) / L;
+      const sumR = L * f + slope * (L * (L + 1) / 2) - tailSum;
+      const sumT = L * f - tailSum;
+      ms = 0.04 * sumR * sumR + 0.96 * ms;
+      msT = 0.04 * sumT * sumT + 0.96 * msT;
+      reflex[i] = ms > 1e-20 ? sumR / Math.sqrt(ms) : 0;
+      trend[i] = msT > 1e-20 ? sumT / Math.sqrt(msT) : 0;
+    }
+    this._xsPut('reflex', key, pack);
+    return pack;
+  }
+
+  // ═══ V459 — FM Demodulator + AM Detector (Ehlers, TASC May 2021) ═══
+  // FM: a hard limiter (±1) on 10·(close−open) strips AM noise from the
+  // zero-mean price derivative, then a SuperSmoother → −1..+1 cycle pace
+  // oscillator. AM: envelope Highest(|close−open|,4) smoothed by SMA(8) —
+  // the volatility proxy that the limiter removed.
+  getFmdSeries(period) {
+    const L = Math.min(200, Math.max(4, Math.floor(+period || 30)));
+    const key = `fmd_${L}`;
+    if (this._u28Series[key]) return this._u28Series[key];
+    { const _xc = this._xsTake('fmd', key); if (_xc) { this._u28Series[key] = _xc; return _xc; } }
+    const n = this.data.length;
+    const fmd = new Float64Array(n).fill(NaN);
+    const am = new Float64Array(n).fill(NaN);
+    const pack = { fmd, am };
+    this._u28Series[key] = pack;
+    if (n === 0) return pack;
+    const a1 = Math.exp(-1.414 * Math.PI / L);
+    const c2 = 2 * a1 * Math.cos(1.414 * Math.PI / L);
+    const c3 = -a1 * a1, c1 = 1 - c2 - c3;
+    const env = new Float64Array(4), env8 = new Float64Array(8);
+    let eIdx = 0, eFill = 0, ss1 = 0, ss2 = 0, hlPrev = 0, amSum = 0;
+    for (let i = 0; i < n; i++) {
+      const d = this.data[i].close - this.data[i].open;
+      const ad = Math.abs(d);
+      env[eIdx] = ad; eIdx = (eIdx + 1) % 4; if (eFill < 4) eFill++;
+      let mx = 0;
+      for (let k = 0; k < eFill; k++) if (env[k] > mx) mx = env[k];
+      const slot = i % 8;
+      amSum += mx - env8[slot];
+      env8[slot] = mx;
+      const hl = Math.max(-1, Math.min(1, 10 * d));
+      const ss = i < 2 ? hl : c1 * (hl + hlPrev) / 2 + c2 * ss1 + c3 * ss2;
+      hlPrev = hl; ss2 = ss1; ss1 = ss;
+      if (i >= 7) am[i] = amSum / 8;
+      if (i >= L) fmd[i] = ss;
+    }
+    this._xsPut('fmd', key, pack);
+    return pack;
+  }
+
+  // ═══ V459 — MACD-V: Volatility Normalised Momentum (Spiroglou, NAAIM 2022) ═══
+  // MACD-V = (EMA_fast − EMA_slow) / ATR(Wilder, slow) · 100; signal =
+  // EMA_signal(MACD-V); hist = MACD-V − signal. Scaling by ATR makes the
+  // momentum comparable ACROSS assets and regimes (|x|>150 = risk stages).
+  getMacdvSeries(fast, slow, signal) {
+    const F = Math.min(200, Math.max(2, Math.floor(+fast || 12)));
+    const S = Math.min(400, Math.max(F + 1, Math.floor(+slow || 26)));
+    const G = Math.min(100, Math.max(1, Math.floor(+signal || 9)));
+    const key = `macdv_${F}_${S}_${G}`;
+    if (this._u28Series[key]) return this._u28Series[key];
+    { const _xc = this._xsTake('macdv', key); if (_xc) { this._u28Series[key] = _xc; return _xc; } }
+    const n = this.data.length;
+    const line = new Float64Array(n).fill(NaN);
+    const sigA = new Float64Array(n).fill(NaN);
+    const hist = new Float64Array(n).fill(NaN);
+    const pack = { line, signal: sigA, hist };
+    this._u28Series[key] = pack;
+    if (n === 0) return pack;
+    const cf = new Float64Array(n);
+    for (let i = 0; i < n; i++) cf[i] = this.data[i].close;
+    const ef = this.emaOverSeries(cf, F);
+    const es = this.emaOverSeries(cf, S);
+    // Wilder ATR on the SLOW period (seed = SMA of TR, then (S−1)/S mix)
+    const atr = new Float64Array(n).fill(NaN);
+    let trSum = 0, atrV = NaN;
+    for (let i = 0; i < n; i++) {
+      const d = this.data[i];
+      const pc = i ? this.data[i - 1].close : d.close;
+      let tr = d.high - d.low;
+      const h1 = Math.abs(d.high - pc), l1 = Math.abs(d.low - pc);
+      if (h1 > tr) tr = h1;
+      if (l1 > tr) tr = l1;
+      if (i < S) { trSum += tr; if (i === S - 1) atrV = trSum / S; }
+      else atrV = (atrV * (S - 1) + tr) / S;
+      if (i >= S - 1) atr[i] = atrV;
+    }
+    for (let i = 0; i < n; i++) {
+      if (!isNaN(ef[i]) && !isNaN(es[i]) && !isNaN(atr[i]) && atr[i] > 1e-12) {
+        line[i] = ((ef[i] - es[i]) / atr[i]) * 100;
+      }
+    }
+    const sg = this.emaOverSeries(line, G);
+    for (let i = 0; i < n; i++) {
+      if (!isNaN(sg[i])) { sigA[i] = sg[i]; hist[i] = line[i] - sg[i]; }
+    }
+    this._xsPut('macdv', key, pack);
+    return pack;
+  }
+
+  // ═══ V459 — Trend Scanning, causal inversion (López de Prado, SSRN 2020) ═══
+  // The paper fits OLS over a FORWARD window t..t+L to label future trend
+  // states; the chart needs a CAUSAL line, so per bar the window length
+  // l ∈ [minL..maxL] maximizing |t| of the OLS slope over [t−l+1..t] is
+  // chosen and the signed t-statistic is emitted. Every candidate is O(1):
+  // prefix sums Σy, Σy², Σ(i·y) + closed forms for Σi and Σi² (Var(b) =
+  // s²·m/D with D = m·Σi² − (Σi)²). Output ≈ ±2 means ~95% trend evidence.
+  getTsxSeries(minL, maxL) {
+    const MN = Math.min(200, Math.max(5, Math.floor(+minL || 20)));
+    const MX = Math.min(400, Math.max(MN, Math.floor(+maxL || 100)));
+    const key = `tsx_${MN}_${MX}`;
+    if (this._u28Series[key]) return this._u28Series[key];
+    { const _xc = this._xsTake('tsx', key); if (_xc) { this._u28Series[key] = _xc; return _xc; } }
+    const n = this.data.length;
+    const series = new Float64Array(n).fill(NaN);
+    this._u28Series[key] = series;
+    if (n === 0) return series;
+    const pY = new Float64Array(n + 1), pYY = new Float64Array(n + 1), pKY = new Float64Array(n + 1);
+    let lastFC = NaN;
+    for (let i = 0; i < n; i++) {
+      const c = this.data[i].close;
+      if (isFinite(c)) lastFC = c;
+      const y = isFinite(lastFC) ? lastFC : 0;
+      pY[i + 1] = pY[i] + y;
+      pYY[i + 1] = pYY[i] + y * y;
+      pKY[i + 1] = pKY[i] + i * y;
+    }
+    for (let t = MX; t < n; t++) {
+      let best = 0;
+      for (let m = MN; m <= MX; m++) {
+        const t0 = t - m + 1;
+        const Sy = pY[t + 1] - pY[t0], Syy = pYY[t + 1] - pYY[t0], SKY = pKY[t + 1] - pKY[t0];
+        const K = m * (2 * t0 + m - 1) / 2;
+        const SK2 = (t * (t + 1) * (2 * t + 1) - (t0 - 1) * t0 * (2 * t0 - 1)) / 6;
+        const D = m * SK2 - K * K;
+        if (D <= 0) continue;
+        const b = (m * SKY - K * Sy) / D;
+        const a = (Sy - b * K) / m;
+        const rss = Syy - 2 * a * Sy - 2 * b * SKY + m * a * a + 2 * a * b * K + b * b * SK2;
+        const s2 = Math.max(rss, 0) / (m - 2);
+        const se = Math.sqrt(Math.max(s2 * m / D, 1e-300));
+        const tst = b / se;
+        if (Math.abs(tst) > Math.abs(best)) best = tst;
+      }
+      series[t] = best;
+    }
+    this._xsPut('tsx', key, series);
+    return series;
+  }
+
+  // ═══ V459 — RobustTrend (Wen, Gao, Huo, Lin — ICLR 2020) — EXPERIMENTAL ═══
+  // The paper's objective: a trend minimizing Huber-robust data loss + L1
+  // fusion (roughness), solved there by a combined first/second-order
+  // gradient scheme. This causal adaptation solves the SAME objective by
+  // IRLS: Huber/fusion reweighting → tridiagonal system → Thomas solves
+  // (6 iterations, σ = MAD of OLS-seed residuals). Full refits are
+  // THROTTLED every step = W/25 bars; between retrains the trend
+  // extrapolates linearly from the fitted endpoint — honestly causal.
+  getRtrendSeries(window, lam) {
+    const W = Math.min(1200, Math.max(100, Math.floor(+window || 400)));
+    const LAM = Math.min(100, Math.max(0.5, +lam || 10));
+    const key = `rtrend_${W}_${LAM}`;
+    if (this._u28Series[key]) return this._u28Series[key];
+    { const _xc = this._xsTake('rtrend', key); if (_xc) { this._u28Series[key] = _xc; return _xc; } }
+    const len = this.data.length;
+    const series = new Float64Array(len).fill(NaN);
+    this._u28Series[key] = series;
+    if (!len) return series;
+    const step = Math.max(8, Math.round(W / 25));
+    const warm = Math.min(W, 40);
+    const y = new Float64Array(W), tw = new Float64Array(W);
+    const uW = new Float64Array(W), vW = new Float64Array(W);
+    const dW = new Float64Array(W), loW = new Float64Array(W), upW = new Float64Array(W), rhW = new Float64Array(W);
+    const rW = new Float64Array(W);
+    let lastFC = NaN, retrainAt = warm, retrainBar = 0, outVal = 0, outSlope = 0;
+    for (let t = 0; t < len; t++) {
+      const xc = this.data[t].close;
+      if (isFinite(xc)) lastFC = xc;
+      if (t < warm) continue;
+      const yv = isFinite(lastFC) ? lastFC : 0;
+      if (t >= retrainAt) {
+        const Ce = Math.min(W, t + 1);
+        const w0 = t - Ce + 1;
+        let sy = 0, sk = 0, sky = 0;
+        for (let i = 0; i < Ce; i++) {
+          let yy = this.data[w0 + i].close;
+          if (!isFinite(yy)) yy = yv;
+          y[i] = yy;
+          sy += yy; sk += i; sky += i * yy;
+        }
+        const SK2 = Ce * (Ce - 1) * (2 * Ce - 1) / 6;
+        const D = Ce * SK2 - sk * sk;
+        const b0 = D > 0 ? (Ce * sky - sk * sy) / D : 0;
+        const a0 = (sy - b0 * sk) / Ce;
+        for (let i = 0; i < Ce; i++) tw[i] = a0 + b0 * i;
+        // robust σ = MAD of residuals from the OLS seed
+        for (let i = 0; i < Ce; i++) rW[i] = Math.abs(y[i] - tw[i]);
+        rW.subarray(0, Ce).sort();
+        const med = rW[Ce >> 1];
+        const sig = med > 1e-12 ? med / 0.6745 : 1e-6;
+        const hubD = 1.345 * sig;
+        const lamEff = LAM * (Ce / 400);
+        // IRLS: reweight → tridiagonal Thomas → repeat
+        for (let it = 0; it < 6; it++) {
+          for (let i = 0; i < Ce; i++) {
+            const r = Math.abs(y[i] - tw[i]);
+            uW[i] = r <= hubD ? 1 : hubD / Math.max(r, 1e-12);
+          }
+          for (let j = 0; j < Ce - 1; j++) {
+            const d = Math.abs(tw[j + 1] - tw[j]);
+            vW[j] = 1 / (d + 0.1 * sig);
+          }
+          dW[0] = uW[0] + lamEff * vW[0];
+          loW[0] = 0; upW[0] = -lamEff * vW[0];
+          rhW[0] = uW[0] * y[0];
+          for (let i = 1; i < Ce - 1; i++) {
+            dW[i] = uW[i] + lamEff * (vW[i - 1] + vW[i]);
+            loW[i] = -lamEff * vW[i - 1];
+            upW[i] = -lamEff * vW[i];
+            rhW[i] = uW[i] * y[i];
+          }
+          dW[Ce - 1] = uW[Ce - 1] + lamEff * vW[Ce - 2];
+          loW[Ce - 1] = -lamEff * vW[Ce - 2];
+          upW[Ce - 1] = 0;
+          rhW[Ce - 1] = uW[Ce - 1] * y[Ce - 1];
+          // Thomas forward sweep
+          for (let i = 1; i < Ce; i++) {
+            const m = loW[i] / dW[i - 1];
+            dW[i] -= m * upW[i - 1];
+            rhW[i] -= m * rhW[i - 1];
+          }
+          tw[Ce - 1] = rhW[Ce - 1] / dW[Ce - 1];
+          for (let i = Ce - 2; i >= 0; i--) {
+            tw[i] = (rhW[i] - upW[i] * tw[i + 1]) / dW[i];
+          }
+        }
+        outVal = tw[Ce - 1];
+        outSlope = Ce >= 2 ? tw[Ce - 1] - tw[Ce - 2] : 0;
+        retrainBar = t;
+        retrainAt = t + step;
+      }
+      series[t] = outVal + outSlope * (t - retrainBar);
+    }
+    return series;
+  }
+
   getSp15Series() {
     const key = 'sp15';
     if (this._u28Series[key]) return this._u28Series[key];
@@ -141119,6 +142398,30 @@ class StrategyRunner {
         const s = this._rsvPure(exprNode, () => this.getHptSeries(args[0] ? this.extractNumber(this.evaluateNode(args[0])) : 129600));
         return s[barIndex] ?? NaN;
       }
+      if (name === 'alba') {
+        const s = this._rsvPure(exprNode, () => this.getAlbaSeries(this.resolvePeriodArg(args[0], 12)));
+        return s[barIndex] ?? NaN;
+      }
+      if (name === 'reflex') {
+        const s = this._rsvPure(exprNode, () => this.getReflexSeries(this.resolvePeriodArg(args[0], 28)).reflex);
+        return s[barIndex] ?? NaN;
+      }
+      if (name === 'fmd') {
+        const s = this._rsvPure(exprNode, () => this.getFmdSeries(this.resolvePeriodArg(args[0], 30)).fmd);
+        return s[barIndex] ?? NaN;
+      }
+      if (name === 'macdv') {
+        const s = this._rsvPure(exprNode, () => this.getMacdvSeries(this.resolvePeriodArg(args[0], 12), this.resolvePeriodArg(args[1], 26), this.resolvePeriodArg(args[2], 9)).line);
+        return s[barIndex] ?? NaN;
+      }
+      if (name === 'tsx') {
+        const s = this._rsvPure(exprNode, () => this.getTsxSeries(this.resolvePeriodArg(args[0], 20), this.resolvePeriodArg(args[1], 100)));
+        return s[barIndex] ?? NaN;
+      }
+      if (name === 'rtrend') {
+        const s = this._rsvPure(exprNode, () => this.getRtrendSeries(this.resolvePeriodArg(args[0], 400), this.resolvePeriodArg(args[1], 10)));
+        return s[barIndex] ?? NaN;
+      }
       if (name === 'tsn') {
         const s = this._rsvPure(exprNode, () => this.getTsnSeries(this.resolvePeriodArg(args[0], 50)));
         return s[barIndex] ?? NaN;
@@ -142875,6 +144178,12 @@ class StrategyRunner {
         else if (name === 'btr') _a = this.getBtrSeries(this.resolvePeriodArg(args[0], 10));
         else if (name === 'bde') _a = this.getBdeSeries(this.resolvePeriodArg(args[0], 10));
         else if (name === 'hpt') _a = this.getHptSeries(args[0] ? this.extractNumber(this.evaluateNode(args[0])) : 129600);
+        else if (name === 'alba') _a = this.getAlbaSeries(this.resolvePeriodArg(args[0], 12));
+        else if (name === 'reflex') _a = this.getReflexSeries(this.resolvePeriodArg(args[0], 28)).reflex;
+        else if (name === 'fmd') _a = this.getFmdSeries(this.resolvePeriodArg(args[0], 30)).fmd;
+        else if (name === 'macdv') _a = this.getMacdvSeries(this.resolvePeriodArg(args[0], 12), this.resolvePeriodArg(args[1], 26), this.resolvePeriodArg(args[2], 9)).line;
+        else if (name === 'tsx') _a = this.getTsxSeries(this.resolvePeriodArg(args[0], 20), this.resolvePeriodArg(args[1], 100));
+        else if (name === 'rtrend') _a = this.getRtrendSeries(this.resolvePeriodArg(args[0], 400), this.resolvePeriodArg(args[1], 10));
         else if (name === 'tsn') _a = this.getTsnSeries(this.resolvePeriodArg(args[0], 50));
         else if (name === 'sgv') _a = this.getSgvSeries(this.resolvePeriodArg(args[0], 11));
         else if (name === 'sp15') _a = this.getSp15Series();
@@ -144060,6 +145369,44 @@ class StrategyRunner {
         this._xsPut('pack', _pk, out);
         return out;
       }
+      if (name === 'reflex') {   // V459 — reflex(p).trend (also .reflex)
+        if (prop !== 'trend' && prop !== 'reflex') return null;
+        const rLen = this.resolvePeriodArg(args[0], 28);
+        const _pk = 'reflex|' + prop + '|' + rLen;
+        { const _xc = this._xsTake('pack', _pk); if (_xc) return _xc; }
+        const pack = this.getReflexSeries(rLen);
+        const src = prop === 'trend' ? pack.trend : pack.reflex;
+        const out = new Float64Array(n);
+        for (let i = 0; i < n; i++) { const v = src[i]; out[i] = isNaN(v) ? 0 : v; }   // scalar fn: NaN → 0
+        this._xsPut('pack', _pk, out);
+        return out;
+      }
+      if (name === 'fmd') {      // V459 — fmd(p).am (also .fmd)
+        if (prop !== 'am' && prop !== 'fmd') return null;
+        const fLen = this.resolvePeriodArg(args[0], 30);
+        const _pk = 'fmd|' + prop + '|' + fLen;
+        { const _xc = this._xsTake('pack', _pk); if (_xc) return _xc; }
+        const pack = this.getFmdSeries(fLen);
+        const src = prop === 'am' ? pack.am : pack.fmd;
+        const out = new Float64Array(n);
+        for (let i = 0; i < n; i++) { const v = src[i]; out[i] = isNaN(v) ? 0 : v; }   // scalar fn: NaN → 0
+        this._xsPut('pack', _pk, out);
+        return out;
+      }
+      if (name === 'macdv') {    // V459 — macdv(f, s, g).signal / .hist / .line
+        if (prop !== 'signal' && prop !== 'hist' && prop !== 'line') return null;
+        const mF = this.resolvePeriodArg(args[0], 12);
+        const mS = this.resolvePeriodArg(args[1], 26);
+        const mG = this.resolvePeriodArg(args[2], 9);
+        const _pk = 'macdv|' + prop + '|' + mF + '|' + mS + '|' + mG;
+        { const _xc = this._xsTake('pack', _pk); if (_xc) return _xc; }
+        const pack = this.getMacdvSeries(mF, mS, mG);
+        const src = prop === 'signal' ? pack.signal : (prop === 'hist' ? pack.hist : pack.line);
+        const out = new Float64Array(n);
+        for (let i = 0; i < n; i++) { const v = src[i]; out[i] = isNaN(v) ? 0 : v; }   // scalar fn: NaN → 0
+        this._xsPut('pack', _pk, out);
+        return out;
+      }
       if (name === 'cam') {
         if (prop !== 'h3' && prop !== 'h4' && prop !== 'l3' && prop !== 'l4') return null;
         const _pk = 'cam|' + prop;
@@ -144590,6 +145937,12 @@ class StrategyRunner {
         else if (name === 'btr') _s = this.getBtrSeries(this.resolvePeriodArg(args[0], 10));
         else if (name === 'bde') _s = this.getBdeSeries(this.resolvePeriodArg(args[0], 10));
         else if (name === 'hpt') _s = this.getHptSeries(args[0] ? this.extractNumber(this.evaluateNode(args[0])) : 129600);
+        else if (name === 'alba') _s = this.getAlbaSeries(this.resolvePeriodArg(args[0], 12));
+        else if (name === 'reflex') _s = this.getReflexSeries(this.resolvePeriodArg(args[0], 28)).reflex;
+        else if (name === 'fmd') _s = this.getFmdSeries(this.resolvePeriodArg(args[0], 30)).fmd;
+        else if (name === 'macdv') _s = this.getMacdvSeries(this.resolvePeriodArg(args[0], 12), this.resolvePeriodArg(args[1], 26), this.resolvePeriodArg(args[2], 9)).line;
+        else if (name === 'tsx') _s = this.getTsxSeries(this.resolvePeriodArg(args[0], 20), this.resolvePeriodArg(args[1], 100));
+        else if (name === 'rtrend') _s = this.getRtrendSeries(this.resolvePeriodArg(args[0], 400), this.resolvePeriodArg(args[1], 10));
         else if (name === 'tsn') _s = this.getTsnSeries(this.resolvePeriodArg(args[0], 50));
         else if (name === 'sgv') _s = this.getSgvSeries(this.resolvePeriodArg(args[0], 11));
         else if (name === 'sp15') _s = this.getSp15Series();
@@ -155490,6 +156843,48 @@ const LAB_GENERIC_FILTERS
     cond(p, side) {
       return side === 'long' ? `c > nw(${p.p})` : `c < nw(${p.p})`;
     } },
+  // ── V457 — experimental family: gated by the Invent "Experimental ind"
+  //    chip (_applyForceFns drops experimental templates when it is off) ──
+  { id: 'gen_alba_side', label: 'AlbaMA side', family: 'trend', fn: 'alba', generic: true, experimental: true,
+    params: { t: [4, 40, 2] },
+    cond(p, side) {
+      return side === 'long' ? `c > alba(${p.t})` : `c < alba(${p.t})`;
+    } },
+  // ── V459 — 2020+ research families ──
+  { id: 'gen_reflex_zero', label: 'Reflex zero band', family: 'momentum', fn: 'reflex', generic: true,
+    params: { p: [10, 60, 5], v: [0.3, 1.5, 0.3] },
+    cond(p, side) {
+      return side === 'long' ? `reflex(${p.p}) > ${p.v}` : `reflex(${p.p}) < -${p.v}`;
+    } },
+  { id: 'gen_trendflex_side', label: 'Trendflex side', family: 'momentum', fn: 'reflex', generic: true,
+    params: { p: [10, 60, 5], v: [0, 1, 0.25] },
+    cond(p, side) {
+      return side === 'long' ? `reflex(${p.p}).trend > ${p.v}` : `reflex(${p.p}).trend < -${p.v}`;
+    } },
+  { id: 'gen_fmd_zero', label: 'FM demod band', family: 'momentum', fn: 'fmd', generic: true,
+    params: { p: [15, 60, 5], v: [0.1, 0.6, 0.1] },
+    cond(p, side) {
+      return side === 'long' ? `fmd(${p.p}) > ${p.v}` : `fmd(${p.p}) < -${p.v}`;
+    } },
+  { id: 'gen_macdv_side', label: 'MACD-V side', family: 'momentum', fn: 'macdv', generic: true,
+    params: { fast: [6, 15, 1], slow: [12, 35, 1], sig: [5, 15, 1], v: [0, 100, 25] },
+    cond(p, side, hp) {
+      const H = hp || ((k, v) => v);
+      const sl = H('slow', Math.max(p.slow, p.fast + 2));
+      return side === 'long'
+        ? `macdv(${p.fast}, ${sl}, ${p.sig}) > ${p.v}`
+        : `macdv(${p.fast}, ${sl}, ${p.sig}) < -${p.v}`;
+    } },
+  { id: 'gen_tsx_side', label: 'Trend Scanning side', family: 'trend', fn: 'tsx', generic: true,
+    params: { mn: [10, 30, 5], mx: [60, 150, 10], v: [1, 3, 0.5] },
+    cond(p, side) {
+      return side === 'long' ? `tsx(${p.mn}, ${p.mx}) > ${p.v}` : `tsx(${p.mn}, ${p.mx}) < -${p.v}`;
+    } },
+  { id: 'gen_rtrend_side', label: 'RobustTrend side', family: 'trend', fn: 'rtrend', generic: true, experimental: true,
+    params: { w: [150, 600, 50], lam: [4, 20, 2] },
+    cond(p, side) {
+      return side === 'long' ? `c > rtrend(${p.w}, ${p.lam})` : `c < rtrend(${p.w}, ${p.lam})`;
+    } },
   { id: 'gen_sinwma_side', label: 'Sine WMA side', family: 'trend', fn: 'sinwma', generic: true,
     params: { p: [8, 60, 2] },
     cond(p, side) {
@@ -158728,6 +160123,7 @@ class StrategyLab {
       // round-robin (_labDistributeChains), so nothing else changes.
       chains:       Math.max(1, Math.min(16, options.chains || 4)),
       maxEvals:     Math.max(10, options.maxEvals || 300),
+      expInd:       options.expInd === true,   // V457 — experimental indicators gate
       // Time cap. 0 / null / undefined = NO time limit — the eval
       // budget is the only stop. A huge budget ("300 000 evals") used
       // to be cut off by a fixed 5-minute cap after a few thousand
@@ -159557,8 +160953,13 @@ class StrategyLab {
       if (item.generic) return false;   // V431 — generics stay in the pool by default
       return item._mtfState !== undefined ? item._mtfState : false;
     };
+    // V457 — experimental gate: templates flagged experimental:true (AlbaMA)
+    // stay OUT of the pools unless this run opted in (cfg.expInd → labOpts →
+    // options.expInd). Saved strategies that use them still backtest fine —
+    // the gate only affects what the search may INVENT.
+    const allowExp = this.options.expInd === true;
     for (const item of [...LAB_SIGNALS, ...LAB_FILTERS]) {
-      item.disabled = resetDisabled(item);
+      item.disabled = resetDisabled(item) || (item.experimental === true && !allowExp);
     }
 
     const names = this.options.onlyFns || [];
@@ -163822,6 +165223,106 @@ class DebouncedHighlighter {
 }
 
 /* ── public surface ─────────────────────────────────────────────────────── */
+// ============================================================
+// RENKO — brick builder for the base-chart Renko mode.
+// buildRenkoSeries(candles, opts) → array of brick candles:
+//   { _x, time, open, high, low, close, vol, volume }.
+// Classic rules (TradingView-style): a same-direction brick is `size`
+// tall from the last brick's close edge; a REVERSAL needs a 2×size move
+// against the last brick's close and opens at the last brick's OPEN
+// edge, so reversal bricks touch the previous staircase step. Causal:
+// a brick is decided by the CLOSING price of the bar where the
+// threshold was crossed — no lookahead. Bricks carry no wicks
+// (high/low = the open/close pair); volume is the completion bar's
+// volume. PACKED AXIS: brick k sits at _x = anchorX + k·timeStep —
+// exactly one TF step per brick, edge to edge, no gaps no matter how
+// many source bars it took to form. The anchor defaults to the FIRST
+// source bar's time, so live appends (which can only extend the
+// staircase) never move the x of already-drawn bricks; a lazy-load
+// prepend re-grids everything and the UI layer compensates the
+// viewport by the right-edge delta. `time` keeps the REAL completion
+// bar time for anything that wants the honest timestamp.
+// renkoBrickSizeATR(candles, atrP) — the Wilder ATR(atrP) at the LAST
+// bar of the source, the standard ATR-Renko brick size; the UI layer
+// freezes it per load so live bars cannot re-grid the whole history.
+// ============================================================
+function renkoBrickSizeATR(candles, atrP) {
+    const p = Math.max(2, Math.round(+atrP || 14));
+    if (!Array.isArray(candles) || candles.length < 2) return 0;
+    // Wilder ATR: seed = SMA of the first p valid TRs, then the (p−1)/p chain.
+    let sum = 0, nTr = 0, atr = NaN;
+    for (let i = 0; i < candles.length; i++) {
+        const c = candles[i];
+        if (!c || !isFinite(+c.high) || !isFinite(+c.low) || !isFinite(+c.close)) continue;
+        const hi = +c.high, lo = +c.low;
+        const prevClose = (i > 0 && isFinite(+candles[i - 1].close)) ? +candles[i - 1].close : (hi + lo) / 2;
+        const tr = Math.max(hi - lo, Math.abs(hi - prevClose), Math.abs(lo - prevClose));
+        if (!isFinite(tr)) continue;
+        if (nTr < p) {
+            sum += tr;
+            nTr++;
+            if (nTr === p) atr = sum / p;
+        } else {
+            atr = (atr * (p - 1) + tr) / p;
+        }
+    }
+    return isFinite(atr) ? atr : 0;
+}
+
+function buildRenkoSeries(candles, opts) {
+    const size = +((opts && opts.size) || 0);
+    const stepMs = (opts && +opts.timeStep > 0) ? +opts.timeStep : 0;
+    const out = [];
+    if (!Array.isArray(candles) || !candles.length || !(size > 0)) return out;
+    const anchor = (opts && isFinite(+opts.anchorX) && +opts.anchorX !== 0) ? +opts.anchorX :
+        (isFinite(+candles[0]._x) ? +candles[0]._x :
+        (isFinite(+candles[0].time) ? +candles[0].time : 0));
+    let brickK = 0;     // packed slot counter — one TF step per brick
+    let dir = 0;        // +1 up-staircase, −1 down-staircase, 0 = no brick yet
+    let ref = NaN;      // extension edge = the close of the last brick
+    let openRef = NaN;  // the open of the last brick (the reversal anchor)
+    for (let bi = 0; bi < candles.length; bi++) {
+        const c = candles[bi];
+        const px = +c.close;
+        if (!isFinite(px)) continue;   // gap bar — no brick decisions
+        const t = isFinite(+c._x) ? +c._x : (isFinite(+c.time) ? +c.time : bi);
+        const vol = isFinite(+c.volume) ? +c.volume : (isFinite(+c.vol) ? +c.vol : 0);
+        const made = [];
+        let guard = 0;
+        while (guard++ < 4096) {
+            if (!isFinite(ref)) { ref = px; openRef = px; break; }   // seed anchor: no brick yet
+            if (dir === 0) {
+                if (px >= ref + size) { made.push({ o: ref, cl: ref + size }); ref += size; openRef = ref - size; dir = 1; continue; }
+                if (px <= ref - size) { made.push({ o: ref, cl: ref - size }); ref -= size; openRef = ref + size; dir = -1; continue; }
+                break;
+            }
+            if (dir === 1) {
+                if (px >= ref + size) { made.push({ o: ref, cl: ref + size }); ref += size; openRef = ref - size; continue; }
+                if (px <= openRef - size) { made.push({ o: openRef, cl: openRef - size }); ref = openRef - size; dir = -1; continue; }
+                break;
+            }
+            // dir === -1
+            if (px <= ref - size) { made.push({ o: ref, cl: ref - size }); ref -= size; openRef = ref + size; continue; }
+            if (px >= openRef + size) { made.push({ o: openRef, cl: openRef + size }); ref = openRef + size; dir = 1; continue; }
+            break;
+        }
+        if (!made.length) continue;
+        for (let j = 0; j < made.length; j++) {
+            const b = made[j];
+            const o = b.o, cl = b.cl;
+            const tt = stepMs > 0 ? anchor + brickK * stepMs : t;
+            brickK++;
+            out.push({
+                _x: tt, time: t,
+                open: o, high: Math.max(o, cl), low: Math.min(o, cl), close: cl,
+                vol, volume: vol,
+                _brick: 1,
+            });
+        }
+    }
+    return out;
+}
+
 const __ENGINE_V376 = {
     version: 'v376.0',
     parseStrategy,
@@ -163837,6 +165338,11 @@ const __ENGINE_V376 = {
     calculateProfitFactor,
     scoreResult,
     KNOWN_FUNCTION_NAMES,
+    /* RENKO — pure brick builder + ATR brick-size helper (base-chart Renko
+       mode; the UI layer feeds BRICKS into the store so every indicator,
+       the editor run and the Lab search all compute on the brick OHLCV). */
+    buildRenkoSeries,
+    renkoBrickSizeATR,
     /* V428 — complexity metric of a DSL code (conjunct count across
        entry/exit rules): the Invent "Max complexity" cap measures with it
        and the board cards display it. */
@@ -168703,6 +170209,7 @@ window.__dslTabsV376 = (function () {
             maxDD: 0,    // V435 — Max drawdown cap in %, 0 = unlimited
             smooth: 2,   // V436 — PnL shape preference: 0 off / 1 mild / 2 normal / 3 strong
             warmSeen: false,   // V438 — continue the previous search instead of a fresh one
+            expInd: false,   // V457 — allow EXPERIMENTAL indicators (AlbaMA) in the invention pool
             retMode: 'inherit',   // V439 — lev retarget mode for the search
         });
         const page = root.querySelector('#tab-lab');
@@ -168743,6 +170250,9 @@ window.__dslTabsV376 = (function () {
                 // OFF: «стоп → поменял настройки → старт» begins a NEW search
                 // instead of silently continuing the old one.
                 '<label class="ind-dsl-chip' + (cfg.warmSeen ? ' on' : '') + '" title="V438 — Warm start: continue the PREVIOUS search instead of starting fresh — genomes the earlier runs already tested on the same data+settings are skipped budget-free. OFF (default) = every Start is a genuinely NEW search"><input type="checkbox" id="dsl-lab-warm"' + (cfg.warmSeen ? ' checked' : '') + ' /><span>Warm start</span></label>' +
+                // V457 — experimental indicators gate: off (default) keeps the
+                // research-grade templates (AlbaMA) out of the invention pool.
+                '<label class="ind-dsl-chip' + (cfg.expInd ? ' on' : '') + '" title="Allow EXPERIMENTAL indicators (AlbaMA — bagged-tree adaptive MA) in the invention pool. Heavier to compute, research-grade; off by default"><input type="checkbox" id="dsl-lab-expind"' + (cfg.expInd ? ' checked' : '') + ' /><span>Experimental ind</span></label>' +
                 '<button class="ind-dsl-btn run" id="dsl-lab-run">▶ Start Lab</button>' +
                 '<button class="ind-dsl-btn stop" id="dsl-lab-stop" style="display:none">■ Stop</button>' +
             '</div>' +
@@ -168962,10 +170472,11 @@ window.__dslTabsV376 = (function () {
             cfg.exploreSeed = q('#dsl-lab-explore').checked;
             cfg.flip = q('#dsl-lab-flip').checked;
             cfg.warmSeen = q('#dsl-lab-warm') ? q('#dsl-lab-warm').checked : false;   // V438
+            cfg.expInd = q('#dsl-lab-expind') ? q('#dsl-lab-expind').checked : false;   // V457
             cfg.retMode = q('#dsl-lab-ret') ? q('#dsl-lab-ret').value : 'inherit';   // V439
             cfg.sizeLock = Math.max(0, Math.min(100, Math.round(Number(q('#dsl-lab-size') ? q('#dsl-lab-size').value : 0) || 0)));   // V442
             _lsSave(LS.lab, cfg);
-            for (const [id, chipSel] of [['dsl-lab-explore', '#dsl-lab-explore'], ['dsl-lab-flip', '#dsl-lab-flip'], ['dsl-lab-warm', '#dsl-lab-warm']]) {
+            for (const [id, chipSel] of [['dsl-lab-explore', '#dsl-lab-explore'], ['dsl-lab-flip', '#dsl-lab-flip'], ['dsl-lab-warm', '#dsl-lab-warm'], ['dsl-lab-expind', '#dsl-lab-expind']]) {
                 const inp = q(chipSel);
                 if (inp && inp.parentElement) inp.parentElement.classList.toggle('on', inp.checked);
             }
@@ -169451,6 +170962,7 @@ window.__dslTabsV376 = (function () {
                 resumeSeen: RS ? (RS.seen || []) : [],
                 onlyFns: cfg.onlyFns ? cfg.onlyFns.split(/[,,\s]+/).filter(Boolean) : [],
                 warmSeen: !!cfg.warmSeen,   // V438 — opt-in continuation
+                expInd: !!cfg.expInd,   // V457 — experimental indicators gate
                 // V439 — retarget mode for the whole single-thread run
                 // (the parallel path splits «Both» across shards; a single
                 // run cannot split, so Both degrades honestly to Rebuy)
@@ -169642,6 +171154,7 @@ window.__dslTabsV376 = (function () {
                     payload: { data: data.ohlcv, options: {
                         __ep: RT.epoch,             // V438 — echoed by every worker post
                         warmSeen: !!cfg.warmSeen,   // V438 — opt-in continuation
+                expInd: !!cfg.expInd,   // V457 — experimental indicators gate
                         chains: chainCounts[i] || 0,
                         maxEvals: evalsPer,
                         minTrades: cfg.minTrades,
@@ -170816,6 +172329,11 @@ Object.assign(window.__dslRunCkptV399, {
         return { n, flat };
     },
     saveData(dataObj) {
+        // RENKO — same poison guard as _saveCacheFromChart: brick candles
+        // must never enter the dataset cache.
+        try {
+            if (typeof CE_MAIN_CANDLES !== 'undefined' && CE_MAIN_CANDLES.renko && CE_MAIN_CANDLES.renko.on === true) return;
+        } catch (_e) {}
         try {
             const ohlcv = dataObj && dataObj.ohlcv;
             if (!ohlcv || ohlcv.length < 30) return;
@@ -171854,9 +173372,12 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset, ini
             if (d0 && d0.tf) curTf = String(d0.tf).toLowerCase();
         } catch (_) {}
         const cl = [];
+        const _rkOn = !!(window.__renkoCtx && typeof window.__renkoCtx.isOn === 'function' && window.__renkoCtx.isOn());
         customList().forEach((c, idx) => {
             if (c.coin && String(c.coin).toUpperCase() !== curSym) return;
             if (c.tf && String(c.tf).toLowerCase() !== curTf) return;
+            // RENKO — a renko-scoped strategy exists only in brick mode
+            if (c.renkoOnly && !_rkOn) return;
             if (!(match(c.name) || match(c.code))) return;
             cl.push({ c, idx });
         });
@@ -171866,6 +173387,7 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset, ini
                 h += '<div class="ind-dsl-exitem" data-custom="' + idx + '"><span class="ind-dsl-exname">' + escH(c.name) + '</span>' +
                     (c.coin ? '<span class="ind-dsl-excoin" title="saved only for ' + escH(c.coin) + '">' + escH(c.coin) + '</span>' : '') +
                     (c.tf ? '<span class="ind-dsl-extf" title="saved only for the ' + escH(c.tf) + ' timeframe">' + escH(c.tf) + '</span>' : '') +
+                    (c.renkoOnly ? '<span class="ind-dsl-exrenko" title="saved only for Renko mode — hidden on regular candles">RENKO</span>' : '') +
                     '<button class="ind-dsl-exren" data-ren="' + idx + '" title="rename">✎</button>' +
                     '<button class="ind-dsl-exdel" data-del="' + idx + '" title="delete">✕</button></div>';
             });
@@ -171975,6 +173497,10 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset, ini
             const c = opts.check;
             if (c.sym) _checkHtml += '<label class="ind-dsl-namedlg-check"><input type="checkbox" class="ind-dsl-namedlg-ck" /> Only for <span class="sym">' + escH(c.sym) + '</span>' + (c.symHint ? ' <span class="hint">' + escH(c.symHint) + '</span>' : '') + '</label>';
             if (c.tf) _checkHtml += '<label class="ind-dsl-namedlg-check"><input type="checkbox" class="ind-dsl-namedlg-cktf" /> Only on <span class="sym">' + escH(c.tf) + '</span>' + (c.tfHint ? ' <span class="hint">' + escH(c.tfHint) + '</span>' : '') + '</label>';
+            // RENKO — «сделай возможность сохранить её только для ренко»:
+            // a renko-scoped entry is hidden in the Examples menu unless the
+            // chart is in Renko mode.
+            if (c.renko) _checkHtml += '<label class="ind-dsl-namedlg-check"><input type="checkbox" class="ind-dsl-namedlg-ckrenko" /> Only for <span class="sym">Renko</span> mode' + (c.renkoHint ? ' <span class="hint">' + escH(c.renkoHint) + '</span>' : '') + '</label>';
         }
         const dlg = document.createElement('div');
         dlg.className = 'ind-dsl-namedlg';
@@ -171993,6 +173519,7 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset, ini
         const input = dlg.querySelector('.ind-dsl-namedlg-input');
         const ckEl = dlg.querySelector('.ind-dsl-namedlg-ck');
         const ckTfEl = dlg.querySelector('.ind-dsl-namedlg-cktf');
+        const ckRkEl = dlg.querySelector('.ind-dsl-namedlg-ckrenko');
         let closed = false;
         const done = () => {
             if (closed) return;
@@ -172016,9 +173543,11 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset, ini
             if (!name) { input.classList.add('bad'); try { input.focus(); } catch (_) {} return; }
             const ck = ckEl ? !!ckEl.checked : false;
             const ckTf = ckTfEl ? !!ckTfEl.checked : false;
+            const ckRk = ckRkEl ? !!ckRkEl.checked : false;
             // V428: scope checkboxes offered → onOk gets {coin, tf}; the
             // legacy two-arg boolean contract is kept when no checkbox exists.
-            const scopeArg = (ckEl || ckTfEl) ? { coin: ck, tf: ckTf } : ck;
+            // RENKO — {renko} joins the scope object.
+            const scopeArg = (ckEl || ckTfEl || ckRkEl) ? { coin: ck, tf: ckTf, renko: ckRk } : ck;
             done();
             try { onOk(name, scopeArg); } catch (e) { toast('save failed: ' + ((e && e.message) || e)); }
         };
@@ -172055,6 +173584,7 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset, ini
             const ckObj = (scope && typeof scope === 'object') ? scope : { coin: !!scope, tf: false };
             const coin = (ckObj.coin && curSym) ? curSym : '';
             const tfv = (ckObj.tf && curTf) ? String(curTf).toLowerCase() : '';
+            const renkoOnly = !!ckObj.renko;
             const low = finalName.toLowerCase();
             // scope-aware match: a global and a coin-scoped entry may share a name
             const existing = customList().find((c) => String(c.name || '').toLowerCase() === low && (c.coin || '') === coin);
@@ -172064,19 +173594,21 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset, ini
                 existing.at = Date.now();
                 if (coin) existing.coin = coin; else delete existing.coin;
                 if (tfv) existing.tf = tfv; else delete existing.tf;
+                if (renkoOnly) existing.renkoOnly = true; else delete existing.renkoOnly;
             } else {
                 const rec = { name: finalName, code: txt, at: Date.now() };
                 if (coin) rec.coin = coin;
                 if (tfv) rec.tf = tfv;
+                if (renkoOnly) rec.renkoOnly = true;
                 custom.unshift(rec);
             }
             const ok = saveCustomList();
             const scopeTxt = coin
-                ? ' (' + coin + (tfv ? ' · ' + tfv : '') + ' only)'
-                : (tfv ? ' (' + tfv + ' only)' : '');
+                ? ' (' + coin + (tfv ? ' · ' + tfv : '') + (renkoOnly ? ' · renko only' : '') + ' only)'
+                : (tfv || renkoOnly ? ' (' + (tfv || '') + (renkoOnly ? (tfv ? ' · renko only' : 'renko only') : '') + ' only)' : '');
             toast((existing ? 'updated Custom example' : 'saved to Custom examples') + scopeTxt + ': ' + finalName +
                 (ok ? '' : ' — STORAGE FULL, kept in this session only'));
-        }, (curSym || curTf) ? { check: { sym: curSym, symHint: '(hidden on other symbols)', tf: curTf, tfHint: '(hidden on other timeframes)' } } : null);
+        }, { check: { sym: curSym, symHint: '(hidden on other symbols)', tf: curTf, tfHint: '(hidden on other timeframes)', renko: true, renkoHint: '(hidden unless the chart is in Renko mode)' } });
     };
     // V378: clear the editor (юзер: «нужна кнопка очистить этот текстбокс»)
     // V381: confirm first — an accidental tap wiped the whole strategy code.
@@ -172288,6 +173820,20 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset, ini
         sp15:      { type: 'sp15' },
         lvs:       { type: 'lvs',       args: { 0: ['length', 'p'] }, norm: { length: 51 } },
         nw:        { type: 'nw',        args: { 0: ['bandwidth', 'p'] }, norm: { bandwidth: 10 } },
+        // — V456: modern/niche EMA-family curves —
+        oef:       { type: 'oef',       srcArg: 0, args: { 1: ['length', 'p'], 2: ['beta', 'f'] }, norm: { length: 20, beta: 2 } },
+        frama:     { type: 'frama',     srcArg: 0, args: { 1: ['length', 'p'] }, norm: { length: 21 } },
+        rema:      { type: 'rema',      srcArg: 0, args: { 1: ['length', 'p'], 2: ['lambda', 'f'] }, norm: { length: 21, lambda: 0.5 } },
+        evwma:     { type: 'evwma',     srcArg: 0, args: { 1: ['length', 'p'] }, norm: { length: 20 } },
+        vidya:     { type: 'vidya',     srcArg: 0, args: { 1: ['length', 'p'] }, norm: { length: 14 } },
+        // — V457: experimental (gated by the Invent checkbox) —
+        alba:      { type: 'alba',      srcArg: 0, args: { 1: ['trees', 'p'] }, norm: { trees: 12 } },
+        // — V459: 2020+ research batch —
+        reflex:    { type: 'reflex',    args: { 0: ['length', 'p'] }, norm: { length: 28 } },
+        fmd:       { type: 'fmd',       args: { 0: ['period', 'p'] }, norm: { period: 30 } },
+        macdv:     { type: 'macdv',     args: { 0: ['fast', 'p'], 1: ['slow', 'p'], 2: ['signal', 'p'] }, norm: { fast: 12, slow: 26, signal: 9 } },
+        tsx:       { type: 'tsx',       args: { 0: ['minL', 'p'], 1: ['maxL', 'p'] }, norm: { minL: 20, maxL: 100 } },
+        rtrend:    { type: 'rtrend',    args: { 0: ['window', 'p'], 1: ['lam', 'p'] }, norm: { window: 400, lam: 10 } },
         // — V452: unusual / semi-forgotten families —
         inertia:   { type: 'inertia',   args: { 0: ['period', 'p'], 1: ['r', 'p'], 2: ['s', 'p'] }, norm: { period: 40, r: 10, s: 4 } },
         vhf:       { type: 'vhf',       args: { 0: ['period', 'p'] }, norm: { period: 28 } },
@@ -173785,7 +175331,11 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset, ini
         try { exp = api.exportAllCandles(); } catch (_) {}
         const arr = (exp && exp.candles) ? exp.candles : (Array.isArray(exp) ? exp : null);
         if (!arr || arr.length < 30) return null;
-        if (_dataCache && _dataCache.len === arr.length && _dataCache.lastX === (arr.length ? arr[arr.length - 1]._x : 0)) return _dataCache;
+        // RENKO — include the brick-mode flag in the cache identity: a
+        // toggle can coincidentally keep len+lastX equal (slot vs real time),
+        // and the Lab would then silently keep computing on the OLD series.
+        const _rkNow = !!(window.__renkoCtx && typeof window.__renkoCtx.isOn === 'function' && window.__renkoCtx.isOn());
+        if (_dataCache && _dataCache.len === arr.length && _dataCache.lastX === (arr.length ? arr[arr.length - 1]._x : 0) && _dataCache.rk === _rkNow) return _dataCache;
         const ohlcv = arr.map((c) => ({
             time: Math.floor(c._x / 1000),
             open: c.open, high: c.high, low: c.low, close: c.close,
@@ -173805,7 +175355,7 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset, ini
         }
         let symbol = (exp && exp.symbol) || '', tf = (exp && exp.tf) || '';
         if (!symbol) { try { const si = api.getSourceInfo && api.getSourceInfo(); if (si) { symbol = si.symbol || si.name || ''; tf = tf || si.timeframe || si.tf || ''; } } catch (_) {} }
-        _dataCache = { ohlcv, yRef, barMs, symbol, tf, len: arr.length, lastX: arr.length ? arr[arr.length - 1]._x : 0, raw: arr };
+        _dataCache = { ohlcv, yRef, barMs, symbol, tf, len: arr.length, lastX: arr.length ? arr[arr.length - 1]._x : 0, raw: arr, rk: _rkNow };
         return _dataCache;
     }
     // V402 — HEADER DATA LOCK: «когда инвент идет, при смене тикера или тф
@@ -175377,7 +176927,15 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset, ini
                 if (out.length) ps = out.join(', ') + (re.exec(src) ? ', …' : '');
                 else if (this.pnlRange && isFinite(this.pnlRange.x1) && isFinite(this.pnlRange.x2)) {
                     const f = (ms) => { try { const d = new Date(ms); return ('0' + (d.getUTCMonth() + 1)).slice(-2) + '.' + ('0' + d.getUTCDate()).slice(-2); } catch (_) { return '?'; } };
-                    ps = f(Math.min(this.pnlRange.x1, this.pnlRange.x2)) + ' → ' + f(Math.max(this.pnlRange.x1, this.pnlRange.x2));
+                    // RENKO — range bounds are packed slots; show the real
+                    // brick times (same resolution as the main crosshair).
+                    let x1v = this.pnlRange.x1, x2v = this.pnlRange.x2;
+                    const _rkC = (typeof window !== 'undefined') ? window.__renkoCtx : null;
+                    if (_rkC && typeof _rkC.isOn === 'function' && _rkC.isOn() && _rkC.layer && typeof _rkC.layer.realTimeAt === 'function') {
+                        const r1 = _rkC.layer.realTimeAt(x1v); if (r1 != null) x1v = r1;
+                        const r2 = _rkC.layer.realTimeAt(x2v); if (r2 != null) x2v = r2;
+                    }
+                    ps = f(Math.min(x1v, x2v)) + ' → ' + f(Math.max(x1v, x2v));
                 }
             } catch (_) {}
             return 'StratPnL · ' + name + (ps ? ' (' + ps + ')' : '');
