@@ -1,4 +1,5 @@
 <!DOCTYPE html>
+<!-- V471 — «иногда при переключении тикера свечи не меняются» + «при загрузке старые марки, даже с другого тикера» (воспроизведено на реальных классах, test_v471.js). ① Первая загрузка истории умирала от одного транзиентного фетча (429/прокси): loadHistory([]) штамповал НОВЫЙ символ на ПУСТОЙ стор, ретраев не было. Фикс: до 3 попыток с бэкоффом + пост-свич верификация идентичности стора в switchAsset (не совпал/пусто → инвалидация кэша и одна принудительная перезагрузка). ② Ленивая догрузка, пересекающаяся со свичем, мерджила старые бары в кэш-энтри НОВОГО символа (saveSymbol захватывался ПОСЛЕ await препенда вопреки комментарию) — отравленный кэш потом отдавал чужую монету. Фикс: gen-гарды перед каждым prepend и перед кэш-записью, захват символа ДО препенда. ③ _dataSymbol присваивался из this.symbol после await — при свиче во время await штамповал чужой символ. ④ Марки: кэш curSymTf ключировался только size@lastX стора — две монеты на одном ТФ делят этот штамп (одинаковое число баров, один формирующийся бар), кэш отвечал СТАРЫМ символом, symTfMatch пропускал чужую запись на новый график (и после reload+restore). Фикс: живой getSourceInfo в ключе. ⑤ _onParam сохранял экспорт (при Renko — брики) в кэш свечей без renko-гарда. РЕГРЕССИЯ: test_v471 (T1/T2a/T2b/T3), все сьюты, 15/15. -->
 <!-- V470 — ЛОКАЛЬНО ТОЧКИ НА ЗАКРЫТИЯХ, В ПРЕВЬЮ ПРАВИЛЬНО (доказано диагностикой V468 из обоих окружений: кирпичи/экспорт/тень идентичны, но локальные входы = close×1.0005 и 34 сигнала против 30). ПРИЧИНА: редакторский ▶ и вотчер гоняют бэктест в eval-Worker; упаковка свечей в Float64Array несла только t/o/h/l/c/v и МОЛЧА ТЕРЯЛА всю Renko-метадату — раннер в воркере филлил по брикам. В превью Worker недоступен → синхронный путь с полными строками → было правильно. ФИКС: 10 метаданнных колонок в трансфере обоих воркеров + ре-аттач в glue; вотчеру добавлен passthrough в _chartCandles. Заодно резолвер больше не снапит защитные филлы (stop-loss/take-profit внутри тела — честные цены срабатывания). РЕГРЕСС: test_v470 (round-trip упаковки), все сьюты, 15/15. -->
 <!-- V469 — ДИАГНОСТИКА ПЕРЕЕХАЛА В DEV: кнопка «Marks Diag» в Debug Log panel (Dev-кнопка тулбара; панель сама предлагает её при включении Dev). Пишет дамп в лог панели + копирует в буфер через штатный copyText. Поповер-меток кнопка оставлена как дубль. -->
 <!-- V468 — ДИАГНОСТИКА МАРКСОВ (по запросу): кнопка «⚙ диагностика точек» в поповере меток + window.__marksDiag() — копирует текстовый отчёт: провенанс записи (v, fresh-run-this-session, savedAt), состояние Renko/стора/bk (выравнивание), целостность тени (дыры/дубли), идентичность экспорта (unstamped/mismatch), и КАЖДУЮ метку с классификацией px против её кирпича (raw по packed-_x и draw после резолва: OUTSIDE/ONEDGE/INSIDE/NOBRICK/NOPX + px/_srcClose). Нужна для сравнения окружений превью vs локальный файл. -->
@@ -73997,14 +73998,17 @@ class DataSourceAdapter {
         //   stamps them. The cache key already validated that entry.symbol
         //   matches this.symbol (in DataCache.get), so we know these candles
         //   really are for this.symbol/this.timeframe.
+        const _csSym = this.symbol, _csTf = this.timeframe;   // V471 capture before the await
         const result = await this.chartApi.loadHistory(entry.candles, {
-            symbol: this.symbol, tf: this.timeframe
+            symbol: _csSym, tf: _csTf
         });
         // V121-fix: track which symbol's data is actually in the DataStore.
         //   _saveCacheFromChart checks this to avoid saving old symbol's
         //   candles under the new symbol's key (cache poisoning).
-        this._dataSymbol = this.symbol;
-        this._dataTf = this.timeframe;
+        // V471: captured locals — a switch during the await must not stamp
+        //   the newer symbol onto this generation's candles.
+        this._dataSymbol = _csSym;
+        this._dataTf = _csTf;
         // V234-xchg: this adapter's OWN load completed — the DataStore now
         //   really holds THIS source's candles (see _connectAdapter reset +
         //   the _onParam save guard). Lazy-load/prepend paths keep the stamp.
@@ -75025,6 +75029,26 @@ class WebSocketExchangeAdapter extends DataSourceAdapter {
         if (this._active) {
             try { devLog('[V121-switch] calling _fetchAndStream', { gen: myGen, symbol: this.symbol, tf: this.timeframe }); } catch(_) {}
             await this._fetchAndStream(myGen);
+            // V471 — post-switch identity verification: when this generation
+            //   is still current, the store must hold THIS symbol/tf now.
+            //   A lost race (concurrent isPerp+symbol picks, a failed/empty
+            //   fetch, a stale lazy prepend) previously left the OLD coin's
+            //   candles — or an empty store stamped with the new symbol —
+            //   under the new label indefinitely. One forced reload (the
+            //   cache entry invalidated first — it may be the poison source)
+            //   makes the switch deterministic.
+            if (myGen === this._switchGen && this.chartApi && typeof this.chartApi.exportAllCandles === 'function') {
+                try {
+                    const _exp = this.chartApi.exportAllCandles();
+                    const _stampSym = (_exp && _exp.symbol) ? String(_exp.symbol).toUpperCase() : '';
+                    const _cnt = _exp ? ((_exp.candles && _exp.candles.length) || +_exp.count || 0) : 0;
+                    if (_stampSym && (_stampSym !== String(this.symbol || '').toUpperCase() || _cnt === 0)) {
+                        try { devLog('[V471-switch] store identity mismatch after load — forcing one reload', { want: this.symbol, stamp: _stampSym, count: _cnt }); } catch(_) {}
+                        try { if (this.isCacheEnabled && this.dataCache) await this.dataCache.invalidate(this.sourceId, this.symbol, this.timeframe); } catch(_) {}
+                        if (myGen === this._switchGen) await this._fetchAndStream(myGen);
+                    }
+                } catch(_) {}
+            }
             try { devLog('[V121-switch] _fetchAndStream DONE', { gen: myGen, symbol: this.symbol, dataCount: this.chartApi?.getDataRange?.()?.count || 0 }); } catch(_) {}
         } else {
             try { devLog('[V121-switch] SKIP _fetchAndStream: adapter not active', { gen: myGen }); } catch(_) {}
@@ -75128,6 +75152,7 @@ class WebSocketExchangeAdapter extends DataSourceAdapter {
                             currentFirstX: firstX,
                             cacheTotal: entry.candles.length,
                         });
+                        if (this._switchGen !== loadGen) return 0;   // V471 — never prepend the previous coin's bars after a switch
                         await this.chartApi.prependPoints(olderCandles);
                         if (this._switchGen !== loadGen) return 0;
 
@@ -75211,24 +75236,29 @@ class WebSocketExchangeAdapter extends DataSourceAdapter {
 
             if (candles.length < Math.max(5, limit * 0.05)) {
                 if (__dbgLMH) devLog('[lazy-load] MICRO-BATCH → prepend + allHistoryLoaded=true', { count: candles.length });
+                if (this._switchGen !== loadGen) return 0;   // V471
                 await this.chartApi.prependPoints(candles);
+                if (this._switchGen !== loadGen) return 0;   // V471 — don't latch the NEW symbol's history flag
                 this._allHistoryLoaded = true;
                 return candles.length;
             }
 
+            if (this._switchGen !== loadGen) return 0;   // V471 — a switch landed while fetching: never prepend the old coin's bars into the new series
+            // V471: capture saveSymbol/saveTf BEFORE the prepend await
+            //   (the old code captured AFTER it, under a comment claiming
+            //   the opposite — a switch during the await merged THIS coin's
+            //   older bars into the NEW symbol's cache entry: poison).
+            const saveSymbol = this.symbol;
+            const saveTf     = this.timeframe;
             if (__dbgLMH) devLog('[lazy-load] PREPEND', { count: candles.length });
             await this.chartApi.prependPoints(candles);
+            if (this._switchGen !== loadGen) return 0;   // V471 — switched during prepend: these candles must not enter the new symbol's cache
 
             // V50: merge newly-fetched candles into the cache so the next
             //   lazy-load (or a future symbol switch back to this symbol)
             //   serves from cache instead of re-fetching the same range.
             if (this.isCacheEnabled && this.sourceId && candles.length > 0) {
                 try {
-                    // Capture saveSymbol/saveTf BEFORE await — switchAsset may
-                    // change this.symbol during the await, causing cache
-                    // poisoning (B's candles stored under C's key).
-                    const saveSymbol = this.symbol;
-                    const saveTf     = this.timeframe;
                     const saveIntervalMs = this._tfToMs?.(saveTf) || 60000;
                     // DataCache.set signature: (sourceId, symbol, tf, candles, intervalMs, options)
                     await this.dataCache.set(this.sourceId, saveSymbol, saveTf,
@@ -75737,16 +75767,27 @@ class WebSocketExchangeAdapter extends DataSourceAdapter {
                 //   outer catch, the chart would stay on the OLD coin's
                 //   candles, and the user saw a "stuck" chart.
                 let candles = [];
-                try {
-                    let data = await this._fetchJson(url);
-                    if (this._isStale(gen)) return;
-                    if (!this.chartApi) return;  // FIX V49n-adapter
-                    candles = this._transformKlines(data);
-                } catch (primaryErr) {
-                    if ((typeof isDevMode === 'function') && isDevMode()) {
-                        try { devLog(`[${this.constructor.name}] primary history fetch failed, trying fallback`, {
-                            symbol: this.symbol, error: primaryErr?.message || String(primaryErr),
-                        }); } catch (_) {}
+                // V471 — bounded retry: a single transient failure (429 on a
+                //   rate-limited proxy chain, a dropped connection) used to
+                //   fall through to loadHistory([]) — an empty store stamped
+                //   with the new symbol and the old coin gone / new coin
+                //   never arriving («переключаю тикер — свечи не меняются»).
+                for (let _att = 0; _att < 3 && (!candles || !candles.length); _att++) {
+                    if (_att > 0) {
+                        await new Promise((r) => setTimeout(r, 300 * _att));
+                        if (this._isStale(gen)) return;
+                    }
+                    try {
+                        let data = await this._fetchJson(url);
+                        if (this._isStale(gen)) return;
+                        if (!this.chartApi) return;  // FIX V49n-adapter
+                        candles = this._transformKlines(data);
+                    } catch (primaryErr) {
+                        if ((typeof isDevMode === 'function') && isDevMode()) {
+                            try { devLog(`[${this.constructor.name}] primary history fetch failed (attempt ${_att + 1}/3), retrying`, {
+                                symbol: this.symbol, error: primaryErr?.message || String(primaryErr),
+                            }); } catch (_) {}
+                        }
                     }
                 }
                 // V50.3 FIX: if primary endpoint returned no candles (or
@@ -75802,8 +75843,11 @@ class WebSocketExchangeAdapter extends DataSourceAdapter {
                     symbol: saveSymbol, tf: saveTf
                 });
                 // V121-fix: track which symbol's data is actually in DataStore.
-                this._dataSymbol = this.symbol;
-                this._dataTf = this.timeframe;
+                // V471: from the CAPTURED saveSymbol/saveTf — this.symbol may
+                //   already point at a newer pick if a switch landed during
+                //   the loadHistory await (the stale return below is too late).
+                this._dataSymbol = saveSymbol;
+                this._dataTf = saveTf;
                 this._dataSrcId = this.sourceId;   // V234-xchg: primary REST load completed
                 try { devLog('[V121-fetch] after loadHistory', { resultCount: result?.count, gen, switchGen: this._switchGen, stale: this._isStale(gen) }); } catch(_) {}
 
@@ -87458,7 +87502,8 @@ class DataSourceOrchestrator {
                         //   if the stamp is null (defensive).
                         const saveSym = exported.symbol || _oldSymbolForCache;
                         const saveTf = exported.tf || adapter.timeframe;
-                        if (exported.count > 0 && adapter.dataCache && saveSym && saveTf) {
+                        if (exported.count > 0 && adapter.dataCache && saveSym && saveTf
+                            && !(typeof CE_MAIN_CANDLES !== 'undefined' && CE_MAIN_CANDLES.renko && CE_MAIN_CANDLES.renko.on === true)) {   // V471 — exported rows are BRICKS while Renko is on; never cache them as candles (mirrors _saveCacheFromChart)
                             const saveIntervalMs = adapter._tfToMs(saveTf);
                             adapter.dataCache.set(adapter.sourceId, saveSym, saveTf, exported.candles, saveIntervalMs, {
                                 merge: false,
@@ -167301,15 +167346,24 @@ window.__dslMarksV375 = (function () {
     // current symbol/timeframe — cached, invalidated when the stamp changes
     let _symTf = { stamp: '', sym: '', tf: '' };
     function curSymTf() {
-        const stamp = dsStamp();
-        if (stamp && _symTf.stamp === stamp) return _symTf;
+        // V471 — the cache key MUST include the live symbol/tf. Keying by
+        //   the store stamp alone (size@lastX) collided across coins: two
+        //   tickers on one TF routinely share the bar count AND the forming
+        //   bar's _x, so after a switch (or a reload+restore) the cache
+        //   answered the PREVIOUS coin's symbol and symTfMatch waved the old
+        //   record's marks onto the new chart. getSourceInfo is field reads
+        //   — read it every call and key the cache by stamp|sym|tf.
         let sym = '', tf = '';
         try {
             const a = api();
             const si = a && typeof a.getSourceInfo === 'function' ? a.getSourceInfo() : null;
             if (si) { sym = si.symbol || si.name || ''; tf = si.timeframe || si.tf || ''; }
         } catch (_) {}
-        _symTf = { stamp, sym: String(sym).toUpperCase(), tf: String(tf).toLowerCase() };
+        sym = String(sym).toUpperCase();
+        tf = String(tf).toLowerCase();
+        const stamp = dsStamp() + '|' + sym + '|' + tf;
+        if (_symTf.stamp === stamp) return _symTf;
+        _symTf = { stamp, sym, tf };
         return _symTf;
     }
     // the exposed record belongs to the current symbol/TF?
