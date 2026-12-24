@@ -1,4 +1,10 @@
 <!DOCTYPE html>
+<!-- V470 — ЛОКАЛЬНО ТОЧКИ НА ЗАКРЫТИЯХ, В ПРЕВЬЮ ПРАВИЛЬНО (доказано диагностикой V468 из обоих окружений: кирпичи/экспорт/тень идентичны, но локальные входы = close×1.0005 и 34 сигнала против 30). ПРИЧИНА: редакторский ▶ и вотчер гоняют бэктест в eval-Worker; упаковка свечей в Float64Array несла только t/o/h/l/c/v и МОЛЧА ТЕРЯЛА всю Renko-метадату — раннер в воркере филлил по брикам. В превью Worker недоступен → синхронный путь с полными строками → было правильно. ФИКС: 10 метаданнных колонок в трансфере обоих воркеров + ре-аттач в glue; вотчеру добавлен passthrough в _chartCandles. Заодно резолвер больше не снапит защитные филлы (stop-loss/take-profit внутри тела — честные цены срабатывания). РЕГРЕСС: test_v470 (round-trip упаковки), все сьюты, 15/15. -->
+<!-- V469 — ДИАГНОСТИКА ПЕРЕЕХАЛА В DEV: кнопка «Marks Diag» в Debug Log panel (Dev-кнопка тулбара; панель сама предлагает её при включении Dev). Пишет дамп в лог панели + копирует в буфер через штатный copyText. Поповер-меток кнопка оставлена как дубль. -->
+<!-- V468 — ДИАГНОСТИКА МАРКСОВ (по запросу): кнопка «⚙ диагностика точек» в поповере меток + window.__marksDiag() — копирует текстовый отчёт: провенанс записи (v, fresh-run-this-session, savedAt), состояние Renko/стора/bk (выравнивание), целостность тени (дыры/дубли), идентичность экспорта (unstamped/mismatch), и КАЖДУЮ метку с классификацией px против её кирпича (raw по packed-_x и draw после резолва: OUTSIDE/ONEDGE/INSIDE/NOBRICK/NOPX + px/_srcClose). Нужна для сравнения окружений превью vs локальный файл. -->
+<!-- V467 — РЕНКО: ДЫРА В ТЕНИ (брики «полностью неправильные») ПОСЛЕ V466b. ВОСПРОИЗВЕДЕНО на реальном роутере адаптера (F5 S3/S4): один далёкий тик (гонка WS-реконнекта на буте из кэша / возврат из скрытой вкладки на мобильном) pushPoint-ом ставит ТЕКУЩИЙ формирующийся бар через ещё не виденные бары → дыра в layer.src; refresh-страница с недостающими барами уходит в updateBarAt, а его обёртка искала бар только в хвосте тени и МОЛЧА ОТБРАСЫВАЛА середину → дыра вечная, билдер мостил её фальшивым гигантским баром. ФИКС: тень дыронепробиваема — пропущенный бар внутри (голова, хвост) вставляется по порядку (shadowUpsert) из любого пути (updateBarAt-heal, touch-miss в push/update обёртках), append'ы идут через upsert; гейты poll V223/V226 сравнивают с исходной осью (srcLastX). РЕГРЕСС: F5 S1-S4 (S3/S4 теперь healing hole=0), все сьюты, 15/15. -->
+<!-- V466 — РЕНКО: ТОЧКИ МАРКСОВ «НА ЗАКРЫТИИ» / «ВНУТРИ БРИКА» ТОЧНО ДЕТЕРМИНИРОВАННО (свежие прогоны бэктеста были честны — доказано e2e на реальных классах полным стеком ChartAPI→DataPort→DataContext→стор→экспорт→раннер; ломалось ОТРИСОВКА старых меток). ДИАГНОЗ (воспроизведён F4): марксы ключовались по packed-_x слотам бриков, а packed-ось СДВИГАЕТСЯ при каждом prepend/repack (якорь = первая исходная свеча): после lazy-подгрузки метка оставалась на старом _x → честный px донора ложился на чужой брик (грань/внутрь). В превью сеть выключена → prepend не происходит → было «правильно»; clear cache не при делах — запись живёт в localStorage. ФИКСЫ: ① МАРКСЫ ПО ДОНОРУ: каждая метка несёт идентичность донора (время завершающей свечи _srcT + порядковый номер в батче _bIdx; персистентность v3) и в рендере резолвится в ТЕКУЩИЙ слот своего кирпича; невозможный px (внутри/на теле своего кирпича и далеко от _srcClose) снапится в _srcClose; легаси-записи v1/v2 (без донора) пере-домовляются по близости _srcClose (±400 бриков) — старые точки самовосстанавливаются. ② ТИКИ/POLL: адаптер, mergeRecentCandles и _refreshRecentCandles сравнивают реальные времена с хвостом исходных свечей (__renkoCtx.srcLastX), а не с packed-осью (иначе при бриках впереди реального времени хвост замирал). ③ silent/leverage сигналы несут _renkoRealBase. ④ кэш Lab: firstX/midX в ключе. РЕГРЕСС: e2e_flow F4 (дрейф воспроизведён на реальных классах), test_v466 (резолвер: дрейф/легаси/снап), все сьюты, node --check 15/15. -->
+<!-- V465 — РЕНКО: ТОЧКИ «ВНУТРИ БРИКА» / «НА ЗАКРЫТИИ» НА ЛОКАЛЬНОМ ПРОГОНЕ (превью чистое, скачанный файл — часть точек на закрытиях, часть внутри тел — невозможные цены филла _srcClose). ДИАГНОЗ: _srcClose брика по построению ВСЕГДА за дальней границей его тела (донор закрылся за порогом) — точка внутри тела или ровно на грани не может быть честным филлом этой брики; такие px даёт только ЧУЖАЯ метадата: (а) индексное выравнивание экспорта bk↔стор по хвосту при расхождении длин молча сдвигало донорские цены на соседние брики (внутри батча сдвиг невидим — одна свеча; на границах батчей _srcClose соседа падает в тело/на грань — ровно наблюдаемая картина); (б) отравленный кэш/пэйлоад на буте (тень пуста → контаминационный гард не срабатывал) кормил билдер бриками как исходниками — донорские закрытия = старые закрытия бриков. Превью было чистым (свежий кэш), локально — накопленное состояние. ФИКСЫ: ① ЭКСПОРТ: индексный путь только при ВЕРИФИЦИРОВАННОМ выравнивании (длины равны + первый и последний packed-_x совпадают ⇒ последовательности идентичны); иначе штамп строго по Map(_x→брик). Заодно починена ошибка V464: карта ссылалась на _lay/_on вне их блочной области видимости (ReferenceError на ветке gate-fail). ② ТЕНЬ: poison-фильтр в loadHistory слоя — строки с _brick/_srcClose не ингестятся в тень никогда (бут/свитч/микс); all-brick пэйлоад при ренко-он грузится только для дисплея без фабрикации тени. ③ КЭШ: _tryLoadFromCache при живом ренко инвалидирует entry с кирпичными строками → мисс → свежий REST. ④ РЕНДЕР-СЛАЙС: та же верификация хвостового выравнивания перед wick-glue/обводкой (несоответствие → без клея в этом кадре, тела рисуются). РЕГРЕСС: sim +S15a/b/c (бут-poison), юниты экспорта на извлечённом блоке (aligned/ring-trim/store-longer/misaligned — штампы по identity, без throw), все сьюты V462-V464, node --check 15/15. -->
 <!-- V464 — РЕНКО: ШАГ БРИКОВ vs ОБЪЁМ + ТОЧКИ СДЕЛОК (баги юзера после V463: «бары объёма внизу по ширине залезают друг на друга и шире чем брики; при зуме прочь график прыгает на другой рэндж и объёмы исправляются»; «точки все ещё на закрытиях бриков; сигнал на закрытии ПЕРВОГО красного брика батча из одной дневной свечи — невозможно, брики рождаются одновременно»). ① ПРИЧИНА ОБЪЁМА — рассинхрон шага: адаптеры вызывают loadHistory ДО setIntervalMs (порядок V37), поэтому при буте/смене TF с включённым ренко брики паковались СТАРЫМ store.intervalMs, а BarRenderer считает ширину объёма от config TF intervalMs (getIntervalMs) — объём шире спасинга бриков и налезает; свечи при этом sampled — уже. При зуме прочь лэйзи-препенд перестраивал ряд с актуальным шагом — скачок рэнджа компенсацией якоря (шаг 60000→86400000 = полная перераздача слотов) и «исправляющиеся» объёмы. ФИКС В ДВЕ СТОРОНЫ: (а) ChartAPI.setIntervalMs после синхронизации стора зовёт window.__renkoRepack() — слой перепаковывает лестницу из тени с новым шагом (без сдвига вьюпорта); (б) computeDataInterval при живом ренко игнорирует переданный TF intervalMs и сэмплит фактический спасинг слотов (как CandlestickRenderer через computeBarWidth) — ширина объёма/OhlcBar всегда = 0.8×реального спасинга бриков. ② ТОЧКИ: цепочка филл→signal.price→m.px на месте (проверено; edge-fill V462 только в ПЕРСИСТЕНТНЫХ метках localStorage — рефрешер V447 пересчитывает только риски, не метки). Плюс гейт экспорта all-or-nothing (bk.length >= size): любой путь, где стор длиннее bk хотя бы на 1 (bulk-inject в обход врапперов), молча сносил ВСЮ метадату → все филлы падали на close тела брика. ФИКСЫ: экспорт при несоответствии длин штампует по Map(_x→брик) — точно при любом соотношении; персистентные записи подняты до v2, а v1-записи при живом ренко валидируются при регидратации: px внутри тела брика, но далеко от _srcClose (>0.5%) = артефакт edge-fill модели → точка сбрасывается (перезапуск стратегии перерисует честно). ③ ЗУМ-ПРЫЖОК: якорная компенсация препенда при корректном шаге теперь работает в штатном режиме; корень прыжка (перепаковка шагом ×1440) устранён пунктом ①. РЕГРЕСС: sim_layer +S14 (repack при смене intervalMs), юниты computeDataInterval (ренко→sampled, офф→TF legacy), валидация протухших px (извлечённый блок), node --check 15/15. НЕ ТРОНУТО: филл-модель _srcClose, билдер, якорь препенда, OI-cap DP (при корректном шаге слоты на TF-сетке — капы как раньше). -->
 <!-- V463 — РЕНКО: ТЕНЬ/ЛЭЗИ/ГЭП/ФИЛЛЫ/ЗИГЗАГ (баги, найденные юзером после V462: «однажды не сработал лэйзи лоадинг; другой раз промежуток в бриках, будто батч исходных данных пропал; точка сделки всегда ровно на закрытии брика — почти невозможно; зигзаг триггерит через 1-2 брика от свинга — нужен ли лукэхед; проверь другие индикаторы»). ① ГЭП «ПРОПАВШИЙ БАТЧ» — mergeCandles гварда V462 ВЫБРАСЫВАЛ входящие реальные бары (gap-fill при реконнекте/сне и tail truth slice(-2) шли только через merge → дыра в тени навсегда). Теперь гвард АПСЕРТИТ не-кирпичные строки пейлоада в тень (бинарный поиск по _x, вставка по порядку для серединных gap-fill), кирпичные строки отличены по ключам layer.bk. ② ТОГГЛ OFF СНОСИЛ ТЕНЬ: off-ветка loadHistory не ставила ingesting → внутренний this.clear() стора триггерил врапперный clear и занулял layer.src; тень после любого off-load была пуста, тики при OFF копили лишь хвост, тоггл ON строил брики из огрызка (пропавшие батчи слева). Фикс: ingesting вокруг off-origLoad + сброс bkPrev/provFrom. ③ ЛЭЗИ «ОДИН РАЗ НЕ СРАБОТАЛ»: оркестратор ставил дедуп xMin/xMax ДО вызова; при count==0 (rate-limit _canRequest, stale gen) дедуп не сбрасывался → до следующего пана триггер мёртв. Теперь дедуп сбрасывается всегда (успех/0/ошибка; троттл остаётся на debounce). Плюс отравленный кэш защита: строки-кирпичи (_srcClose) из кэша/препенда при живом ренко отфильтровываются (адаптерный кэш-путь и враппер prependPoints) — иначе пейдж кирпичей игрался билдером как исходники. ④ ФИЛЛЫ ОБРАТНО НА _srcClose (V462 edge-fill отменён): юзер прав — точка всегда на закрытии брика = сделка по сетке, а не по рынку. Брик в этой системе рождается ПО ЗАКРЫТИЮ свечи-донора: реальная цена актива в момент сигнала = close донора (_srcClose), закрытие брика (сетка) с ним почти никогда не совпадает. _renkoRealBase снова _srcClose (обе фазы); защитные скипы — весь бар входа (_srcT), экстремумы — lifetime без «сегментной» урезки сиблингов; добавлен донорно-барный анти-дабл-гард в главном цикле (выход/флип той же свечой-донором на той же цене запрещён в default И session close-фазе — внутрибатчевые раунд-трипы по одной цене были фейком); %pos/currency сайзинг считает по _srcClose. ⑤ ОБЪЁМ БРИКОВ: раньше КАЖДЫЙ брик батча нёс полный объём свечи-донора (5 бриков = 5× дневной объём: OBV/MFI/VWAP-объёмы врали кратно), а тихие бары между бриками теряли объём. Теперь объём донора делится поровну между бриками батча, первому брику прибавляется pend-объём тихих/gap баров с прошлого минта (как _wl/_wh lifetime) — сумма по ряду сохраняется. ⑥ ЗИГЗАГ: аудит — лукэхеда по будущим барам НЕТ (pivot пишется в индекс экстремума, подтверждение — когда ретрэйсмент реально напечатан; DSL getZigPair каузален бит-в-бит по префиксам). Ранний триггер на ренко структурен: разворотный брик проходит ровно 2×size за один шаг, а ATR по брикам ≡ size → порог 1.5×ATR пробивается первым же разворотным бриком. Плюс найден мёртвый параметр: backstep читался, но гард подтверждения был захардкожен `>= 1` — теперь `>= backstep` (дефолт 3) во всех режимах чарт-зигзага: подтверждение не раньше 3 баров от экстремума. Остальные индикаторы: OHLC берётся из стора (getFullOHLCData), wick-mode в расчёты НЕ протекает (проверено); ATR-семейство на бриках вырождается в размер брика (математически честно для ряда бриков); тайм-индикаторы на упакованной оси по построению читают пакованное время. РЕГРЕСС: симуляция слоя (mock DataStore: load/tick/unform/restate/prepend-overlap/merge-heal/gap-fill/toggle/switch — стор == билдер(тени) после каждого шага), node --check 15/15, юниты билдера (паритет + объём), раннера (филлы _srcClose, скип донора), зигзага (префикс-каузальность + задержка подтверждения ≥ backstep). НЕ ТРОНУТО: скалярные режимы atr/fixed, packed-ось, brickTicks, HA-гвард, кэш-скип. -->
 <!-- V462 — РЕНКО: ГЛУБОКИЕ ФИКСЫ ПОСТРОЕНИЯ/ЛЭЗИ/БЭКТЕСТА. Запрос юзера: «ренко очень плохо создаётся из свечей, странные повторяющиеся паттерны будто участок графика скопипастили много раз, баги с лэзи лоадингом, автопан не туда при пересчёте бриков, проверить бэктест в ренко чтобы сделки были по реальной цене актива во время сигнала, учесть множественное порождение бриков одной свечой (внутренние сигналы аккуратно), маркс — маленькой точкой показывать где проведена сделка; проблема построения бриков глубже чем кажется». НАЙДЕНО И ИСПРАВЛЕНО: ① ДУБЛИ СЕГМЕНТОВ (повторяющиеся куски графика): загрузчик истории в ренко спрашивал конец страницы по firstX стора — а это ПАКОВАННОЕ время первого БРИКА (anchor+k·step), не самого раннего исходного бара; после переполнения ring-стора (maxCapacity) первый слот ещё и сдвигается вперёд. Страница перекрывала голову тени слоя, prependPoints слоя конкатенировал её без дедупа → билдер ПРОИГРЫВАЛ тот же сегмент второй раз (и ещё раз на следующем лэйзи). Фикс втроём: адаптеры в ренко берут firstX из layer.src[0]._x; prepend слоя режет всё с _x ≥ головы тени (+дедуп внутри страницы); pushPoint/updateLastPoint слоя больше не аппендят точку не новее хвоста тени (рестэйтмент вместо новой свечи — раньше updateLastPoint с _x < хвоста ПУШИЛ бар в конец тени, ломая порядок времени). ② ПРОВИЖНАЛ-БРИКИ ЖИВОГО БARA: updateLastPoint пушил брику с формирующейся свечи в стор навсегда; откат цены внутри бара «расформировывал» брику при пересчёте, brickCount ужимался, следующая брика пушилась поверх фантома (и т.д.). Теперь сверка по префиксу: пока провизнальный хвост совпадает — только аппенды; изменился/усох — полная перестройка стора из тени (rebuildStore). ③ ТЕНЬ ЗАМИРАЛА ПРИ ВЫКЛЮЧЕННОМ РЕНКО (updateLastPoint при off не обновлял src — тоггл on восстанавливал протухший хвост) + updateBarAt (tail-truth хилы) писал ИСХОДНЫЕ свечи прямо в слоты бриков по упакованной оси (x исходного бара матчил произвольную брику). Теперь тень ведётся в обоих режимах, updateBarAt транслируется в тень + перестройка. ④ mergeCandles пересобирает стор из экспорта (БРИКИ, смешанные с реальными барами по _x) — при живом ренко такой loadHistory игнорируется и стор пересобирается из тени (иначе тень отравлялась брик-строками и билдер играл сам себя). ⑤ ВЫРАВНИВАНИЕ ПРИ RING-TRIM: exportAllCandles и render-slice требовали bk.length === store.size; после переполнения ring (bk длиннее стора) метаданные _src*/_wl/_wh молча отваливались (бэктест на сетке, вики/обводка выкл). Теперь выравнивание по ХВОСТУ (bkOff = bk.length − size). ⑥ АВТОПАН ПРИ PREPEND: компенсация вьюпорта считалась по правому краю (newLastX−oldLastX), но перестройка меняет сетку (сид лестницы другой), и сдвиг слотов старых бриков не константен — экран уезжал не туда. Теперь якорь — та же брика у левого края вьюпорта (по реальному времени завершения + порядковый номер в батче), фолбэк — правый край. ⑦ БИЛДЕР: каждая брика несёт _srcI (индекс свечи-донора), _bIdx/_bCnt (позиция и размер батча) — нужны раннеру и сверке; gap-бары с нефинитным close теперь отдают свой [L,H] в lifetime-аккумулятор pend, а не теряются. ⑧ БЭКТЕСТ (исполнение по реальной цене ВО ВРЕМЯ сигнала): v461 исполнял ВСЕ брики батча по close свечи-донора — сигнал на 1-й брике импульса исполнялся в нескольких размерах от рынка в момент сигнала, все брики батча по одной цене (средняя цена искажена, возможны фейковые раунд-трипы по одной цене). Брике завершается касанием её дальней грани — это и есть реальная цена актива в момент сигнала: филл = дальняя грань брики (в session open-фазе — стартовая грань сегмента), проскальзывание как раньше. end_of_test сеттлится по _srcClose последнего бара (форс-закрытие в конце теста — реальный close). Стопы/ликвидация: пропуск только брик ≤ входной (раньше пропускался весь бар входа целиком, включая сегменты ПОСЛЕ филла), для сиблингов батча (_bIdx>0) триггеры по пройденному сегменту между гранями, а не по полному [L,H] свечи донора (тот включает движение после завершения брики — lookahead внутри бара, повторяющийся на каждый сиблинг). ⑨ МАРКИ: cfg.showExecDot (по умолчанию вкл, тоггл в попапе ⚙) — маленькая точка ровно в месте исполнения сделки (цена филла со проскальзыванием, в ренко — на дальней грани брики, часто вне тела). Цена исполнения персистится в записи марок (индекс 9, старые записи без неё — точки нет, не падаем). РЕГРЕСС: node --check всех script-блоков; юниты билдера (парити лестницы против независимого эталона, _srcI/_bIdx/_bCnt, батчи ≥2, откат провизнала симулируется сверкой префиксов). НЕ ТРОНУТО: скалярные режимы atr/fixed (пути бит-в-бит), packed-ось, brickTicks/realTimeAt, HA-гвард, кэш-скип, вотчер на исходных свечах. -->
@@ -2857,6 +2863,7 @@
         <span class="dlp-title">Debug Log</span>
         <div class="dlp-actions">
             <button id="dlp-copy">Copy All</button>
+            <button id="dlp-diag-marks" title="V469 — дамп диагностики меток Renko в лог и буфер обмена">Marks Diag</button>
             <button id="dlp-clear">Clear</button>
             <button id="dlp-close">Close</button>
         </div>
@@ -8293,13 +8300,33 @@ function attachRenkoLayer(engine) {
             try { r2 = origLoad(bk2, symbol, tf); } finally { layer.ingesting = false; }
             return r2;
         }
+        // V465 — poison filter (boot / context switch): payload rows that
+        // carry _brick/_srcClose are EXPORTED BRICKS, never source bars.
+        // The contamination guard above handles the mergeCandles mix when
+        // a shadow exists; with an empty shadow (boot) or on a switch the
+        // payload would otherwise BECOME the shadow — the builder then
+        // replays brick closes as donor closes (trade dots at brick
+        // closes / inside bodies; the preview stayed clean because its
+        // cache was fresh). The shadow ingests only pure rows; an
+        // all-brick payload under renko-on is display-loaded without
+        // fabricating a shadow (metadata then honestly absent).
+        let pureCandles = null;
+        if (Array.isArray(candles) &&
+            candles.some((cc) => cc && (cc._brick === 1 || isFinite(+cc._srcClose)))) {
+            pureCandles = candles.filter((cc) => cc && !(cc._brick === 1 || isFinite(+cc._srcClose)));
+            if (renkoIsOn() && !pureCandles.length) {
+                layer.bk = null; layer.bkPrev = null; layer.provFrom = 0; layer.brickCount = 0;
+                layer.ingesting = true;
+                try { return origLoad(candles, symbol, tf); } finally { layer.ingesting = false; }
+            }
+        }
         const sameCtx = (store.symbol === symbol && store.tf === tf);
         // Re-ingest of the SAME symbol/TF = the ON↔OFF toggle path (and same-
         // context refreshes) — a symbol/TF switch is NOT compensated (the new
         // series has its own coordinates).
         const isReIngest = sameCtx && layer.src.length > 0 && store.size > 0;
         const prevLastX = (store.size > 0) ? store.x[store.getPhysicalIndex(store.size - 1)] : NaN;
-        layer.src = Array.isArray(candles) ? candles.slice() : [];
+        layer.src = Array.isArray(pureCandles || candles) ? (pureCandles || candles).slice() : [];   // V465 — pure rows only
         layer.brickCount = 0;
         let res;
         if (!renkoIsOn()) {
@@ -8346,12 +8373,26 @@ function attachRenkoLayer(engine) {
         if (c && layer.src.length && isFinite(+c._x) &&
             isFinite(+layer.src[layer.src.length - 1]._x) &&
             +c._x <= +layer.src[layer.src.length - 1]._x) {
-            shadowTouch(c);
+            // V467 — hole heal: a restatement the tail-only touch cannot
+            //   see is a bar the shadow is MISSING — insert in order.
+            if (!shadowTouch(c) && +c._x >= +layer.src[0]._x) shadowUpsert(c);
             if (!renkoIsOn()) return origPush(c);
             reconcileStore(bricks(layer.src));
             return;
         }
-        layer.src.push(c);
+        // V467 — hole guard: a single point jumping over unseen bars
+        //   (WS-reconnect tick, cache-boot race) must NOT append — it
+        //   poisons the source-tail basis and later refresh fetches
+        //   start past the missing bars forever. Pages mount with the
+        //   __renkoPageMount flag (mergeRecentCandles); ticks for this
+        //   _x update in place once the tail arrives.
+        if (renkoIsOn() && layer.src.length && isFinite(+c._x)) {
+            const _tailX = +layer.src[layer.src.length - 1]._x;
+            const _step = stepMs();
+            if (isFinite(_tailX) && _step > 0 && (+c._x - _tailX) > _step * 1.5 &&
+                !(typeof window !== 'undefined' && window.__renkoPageMount === true)) return;
+        }
+        shadowUpsert(c);   // V467 (was push: sorted insert, identical at the tail)
         if (!renkoIsOn()) return origPush(c);
         reconcileStore(bricks(layer.src));
     };
@@ -8365,10 +8406,17 @@ function attachRenkoLayer(engine) {
         // point OLDER than the tail touches the matching tail bar instead
         // of being pushed onto the shadow end (time-travelling bar).
         const last = layer.src[layer.src.length - 1];
+        // V467 — same hole guard as pushPoint (a far-future point must
+        //   not upsert-append across unseen bars; see pushPoint).
+        if (c && last && renkoIsOn() && isFinite(+c._x) && isFinite(+last._x)) {
+            const _step = stepMs();
+            if (_step > 0 && (+c._x - +last._x) > _step * 1.5 &&
+                !(typeof window !== 'undefined' && window.__renkoPageMount === true)) return false;
+        }
         if (c && last && isFinite(+c._x) && isFinite(+last._x)) {
-            if (+c._x > +last._x) layer.src.push(c);            // a new bar arrived via updateLastPoint
+            if (+c._x > +last._x) shadowUpsert(c);              // a new bar arrived via updateLastPoint (V467: sorted insert)
             else if (+c._x === +last._x) Object.assign(last, c);
-            else shadowTouch(c);
+            else if (!shadowTouch(c) && +c._x >= +layer.src[0]._x) shadowUpsert(c);   // V467 hole heal
         } else if (c && last) {
             Object.assign(last, c);                // live tick into the forming source bar
         }
@@ -8397,7 +8445,23 @@ function attachRenkoLayer(engine) {
             const before = bar ? [bar.open, bar.high, bar.low, bar.close, bar.volume != null ? bar.volume : bar.vol] : null;
             if (heal) shadowTouch(heal);
             if (!renkoIsOn()) return origUpdAt(x, dataObj);
-            if (!bar) return false;
+            if (!bar) {
+                // V467 — hole heal: the truth bar is MISSING from the
+                //   shadow (a stray far-future append jumped over it and
+                //   the refresh page now carries it). Insert in order +
+                //   re-grid instead of dropping it forever (the builder
+                //   was bridging the hole with a fake giant bar).
+                if (heal && layer.src.length && isFinite(+heal._x)) {
+                    const _hx = +heal._x;
+                    const _head = +layer.src[0]._x, _tail = +layer.src[layer.src.length - 1]._x;
+                    if (isFinite(_head) && isFinite(_tail) && _hx > _head && _hx < _tail) {
+                        shadowUpsert(heal);
+                        rebuildStore(bricks(layer.src));
+                        return true;
+                    }
+                }
+                return false;
+            }
             const after = [bar.open, bar.high, bar.low, bar.close, bar.volume != null ? bar.volume : bar.vol];
             let changed = false;
             for (let i = 0; i < before.length; i++) if (before[i] !== after[i]) { changed = true; break; }
@@ -8516,7 +8580,10 @@ function attachRenkoLayer(engine) {
         return origClear();
     };
 
-    window.__renkoCtx = { engine, store, layer, isOn: renkoIsOn, brickSize: () => layer.frozenSize };
+    window.__renkoCtx = { engine, store, layer, isOn: renkoIsOn, brickSize: () => layer.frozenSize,
+        // V466 — REAL (source-bar) tail time: tick/poll comparisons must
+        // use the source axis, not the packed brick axis (store lastX).
+        srcLastX: () => (layer.src.length && isFinite(+layer.src[layer.src.length - 1]._x)) ? +layer.src[layer.src.length - 1]._x : NaN };
     // V464 — repack at the CURRENT store interval (called from
     // ChartAPI.setIntervalMs): adapters loadHistory before setIntervalMs,
     // so the staircase can sit at a stale step; rebuilding from the shadow
@@ -9398,6 +9465,19 @@ function _initDebugLogPanel() {
         _debugLogLines.length = 0;
         _renderDebugLog();
     };
+    const diagBtn = document.getElementById('dlp-diag-marks');   // V469
+    if (diagBtn) diagBtn.onclick = () => {
+        try {
+            try { setDebugLog(true); } catch (_) {}
+            const fn = window.__marksDiagText;
+            if (typeof fn !== 'function') { debugLog('[marks-diag] недоступно: модуль меток ещё не загружен'); return; }
+            const txt = fn();
+            for (const ln of String(txt).split('\n')) debugLog(ln);
+            copyText(txt);
+            diagBtn.textContent = 'Copied!';
+            setTimeout(() => { diagBtn.textContent = 'Marks Diag'; }, 1500);
+        } catch (e) { try { debugLog('[marks-diag] ошибка: ' + e); } catch (_) {} }
+    };
     if (closeBtn) closeBtn.onclick = () => {
         panel.classList.remove('visible');
     };
@@ -9437,6 +9517,7 @@ function toggleDevMode() {
         _initDebugLogPanel();
         const panel = document.getElementById('debug-log-panel');
         if (panel) panel.classList.add('visible');
+        debugLog('[marks-diag] кнопка "Marks Diag" в этой панели — дамп диагностики меток Renko в лог и буфер');   // V469
     }
 }
 // V49n-MTF: getter function for dev mode state. Other IIFEs (ce-indicators,
@@ -17779,31 +17860,42 @@ class DataStore {
         // themselves stay the brick body edges. The exchange-cache save is
         // skipped in renko mode, so the metadata cannot poison candle caches.
         let _rkBk = null;
+        let _rkMap = null;
         {
             const _lay = this.__renkoLayer || null;
             const _on = (typeof window !== 'undefined' && typeof window.renkoIsOn === 'function' && window.renkoIsOn());
-            // V462 — tail alignment: after the ring store trims its front
-            // (size capped at maxCapacity), layer.bk is LONGER than the
-            // store and the bricks align to its tail. The old strict
-            // equality silently dropped all renko metadata (backtests fell
-            // back to grid prices) once the ring filled.
-            if (_lay && _on && _lay.bk && _lay.bk.length >= this.size) _rkBk = _lay.bk;
-        }
-        const _rkOff = _rkBk ? (_rkBk.length - this.size) : 0;
-        // V464 — the length gate above is all-or-nothing: if the store ever
-        // holds MORE points than layer.bk (bulk-inject appends, any path
-        // bypassing the layer wrappers), renko metadata vanished entirely
-        // and every backtest fill fell back to the brick-body close (the
-        // «dot always on the brick close» symptom on fresh runs). Stamp by
-        // packed-_x identity instead — exact at any length relation.
-        let _rkMap = null;
-        if (!_rkBk && _lay && _on && _lay.bk && _lay.bk.length) {
-            _rkMap = new Map();
-            for (let _bi = 0; _bi < _lay.bk.length; _bi++) {
-                const _bb = _lay.bk[_bi];
-                if (_bb && isFinite(+_bb._x)) _rkMap.set(+_bb._x, _bb);
+            if (_lay && _on && _lay.bk && _lay.bk.length) {
+                // V465 — alignment must be VERIFIED, not assumed. The old
+                // tail-offset index path silently stamped a NEIGHBOURING
+                // brick's donor metadata whenever store and layer.bk
+                // diverged (ring trim edge cases, appends bypassing the
+                // layer, poisoned shadows) — invisible inside a same-candle
+                // batch (one donor), but at batch boundaries the wrong
+                // _srcClose lands ON the brick close or INSIDE the body:
+                // exactly the user's «impossible dots» symptom. The index
+                // path is exact only when lengths match AND first+last
+                // packed slots match (both sequences strictly increasing ⇒
+                // identical). Everything else stamps by packed-_x identity.
+                // (Also fixes a V464 scoping bug: its map referenced the
+                // block-scoped _lay/_on → ReferenceError on gate-fail.)
+                const _bk = _lay.bk;
+                let _aligned = false;
+                try {
+                    _aligned = (_bk.length === this.size && this.size > 0 &&
+                        +_bk[0]._x === +this.x[this.getPhysicalIndex(0)] &&
+                        +_bk[_bk.length - 1]._x === +this.x[this.getPhysicalIndex(this.size - 1)]);
+                } catch (_) {}
+                if (_aligned) _rkBk = _bk;
+                else {
+                    _rkMap = new Map();
+                    for (let _bi = 0; _bi < _bk.length; _bi++) {
+                        const _bb = _bk[_bi];
+                        if (_bb && isFinite(+_bb._x)) _rkMap.set(+_bb._x, _bb);
+                    }
+                }
             }
         }
+        const _rkOff = _rkBk ? (_rkBk.length - this.size) : 0;
         for (let i = 0; i < this.size; i++) {
             const pi = this.getPhysicalIndex(i);
             const r = {
@@ -18259,7 +18351,16 @@ class SeriesBackedDataStore extends DataStore {
                 const bk = RK.layer.bk;
                 const bkOff = bk.length - this.size;
                 const ep = RK.layer.bkEpoch | 0;
-                for (const id in slice.seriesSlices) {
+                // V465 — verify the tail alignment before trusting it (the
+                // same guard as the export stamper): a stale offset would
+                // paint another brick's wicks/batch times. Mismatch → no
+                // renko glue this frame (bodies still draw).
+                let _rkAligned = false;
+                try {
+                    _rkAligned = (+bk[bkOff]._x === +this.x[this.getPhysicalIndex(0)]) &&
+                        (+bk[bk.length - 1]._x === +this.x[this.getPhysicalIndex(this.size - 1)]);
+                } catch (_) {}
+                for (const id in (_rkAligned ? slice.seriesSlices : {})) {
                     const ss = slice.seriesSlices[id];
                     if (!ss || !ss.openData || ss.config?.type !== 'candlestick') continue;
                     ss._renkoBK = bk;
@@ -59627,7 +59728,20 @@ class ChartAPI {
             let applied = 0;
             // Capture lastX once — pushPoint updates it internally
             let currentLastX = range.lastX;
+            // V466 — under Renko the store axis is PACKED brick slots;
+            // incoming REAL bars must be compared against the source tail.
+            try {
+                const _C = (typeof window !== 'undefined') ? window.__renkoCtx : null;
+                if (_C && typeof _C.isOn === 'function' && _C.isOn() && typeof _C.srcLastX === 'function') {
+                    const _sx = +_C.srcLastX();
+                    if (isFinite(_sx)) currentLastX = _sx;
+                }
+            } catch (_) {}
 
+            // V467 — page-mount flag: sequential truth pages may append
+            //   across genuine source gaps; stray single ticks may not
+            //   (the layer's hole guard reads this).
+            try { if (typeof window !== 'undefined') window.__renkoPageMount = true; } catch (_) {}
             for (const c of candles) {
                 // corrupt the DataStore's x[] Float64Array and break the
                 // binary search in getVisibleLogicalIndices. Previously
@@ -59661,6 +59775,7 @@ class ChartAPI {
                 }
             }
 
+            try { if (typeof window !== 'undefined') window.__renkoPageMount = false; } catch (_) {}
             if (applied > 0) {
                 this._ctx.markAllDirtyAndRender();
             }
@@ -73838,6 +73953,22 @@ class DataSourceAdapter {
             }
         }
 
+        // V465 — renko poison guard: an entry saved from a renko-on export
+        // carries BRICK rows (stamped _srcClose). Loading it as source
+        // makes the layer build bricks from bricks (donor closes = old
+        // brick closes → trade dots at brick closes / inside bodies).
+        // Invalidate → cache miss → fresh REST source load.
+        if (entry && Array.isArray(entry.candles) && entry.candles.length > 0 &&
+            typeof renkoIsOn === 'function' && renkoIsOn() &&
+            entry.candles.some((cc) => cc && (cc._brick === 1 || isFinite(+cc._srcClose)))) {
+            try { devLog('[V465-renko] brick rows in cache entry — invalidated', {
+                sourceId: this.sourceId, symbol: this.symbol, tf: this.timeframe,
+                count: entry.candles.length,
+            }); } catch (_) {}
+            try { await this.dataCache.invalidate(this.sourceId, this.symbol, this.timeframe); } catch (_) {}
+            return false;
+        }
+
         if (!entry || entry.count === 0) return false;
 
         // If a newer switch happened while we were awaiting the cache,
@@ -74201,6 +74332,18 @@ class DataSourceAdapter {
         // is somehow empty (edge case during initial load).
         const dataRange = this.chartApi.getDataRange();
         if (!dataRange || dataRange.count === 0) return false;
+        // V466 — tick _x lives on the REAL bar axis; the store's lastX is
+        // a PACKED brick slot under Renko. Compare against the layer's
+        // source tail (else ticks freeze while bricks run ahead of real
+        // time, or the forming candle gets pushed prematurely).
+        let _lastXReal = dataRange.lastX;
+        try {
+            const _C = (typeof window !== 'undefined') ? window.__renkoCtx : null;
+            if (_C && typeof _C.isOn === 'function' && _C.isOn() && typeof _C.srcLastX === 'function') {
+                const _sx = +_C.srcLastX();
+                if (isFinite(_sx)) _lastXReal = _sx;
+            }
+        } catch (_) {}
 
         // V121-fix-2: removed price sanity check — it was a hacky workaround
         //   for stale WS ticks. The root cause is now fixed: _onParam closes
@@ -74211,11 +74354,11 @@ class DataSourceAdapter {
         let applied = false;
         if (this._klineStartTime === null) {
             // No cached start time — resolve from chart data
-            if (dataRange.count > 0 && tick._x === dataRange.lastX) {
+            if (dataRange.count > 0 && tick._x === _lastXReal) {
                 this._klineStartTime = tick._x;
                 applied = await this.chartApi.updateLastPoint(tick);
                 if (!applied) this._klineStartTime = null;
-            } else if (tick._x > dataRange.lastX) {
+            } else if (tick._x > _lastXReal) {
                 this._klineStartTime = tick._x;
                 applied = await this.chartApi.pushPoint(tick);
                 if (!applied) this._klineStartTime = null;
@@ -74237,7 +74380,7 @@ class DataSourceAdapter {
         } else {
             // tick._x < _klineStartTime: possible desync — re-validate against chart
             const recheckRange = this.chartApi.getDataRange();
-            if (recheckRange.count > 0 && tick._x === recheckRange.lastX) {
+            if (recheckRange.count > 0 && tick._x === _lastXReal) {
                 this._klineStartTime = tick._x;
                 applied = await this.chartApi.updateLastPoint(tick);
                 if (!applied) this._klineStartTime = null;  // rollback
@@ -75863,7 +76006,17 @@ class WebSocketExchangeAdapter extends DataSourceAdapter {
             //   mid-bar volume; while the user was away that bar CLOSED with
             //   a different final volume and no live writer ever touches a
             //   closed bar). One extra REST slot is the whole cost.
-            const startTime = Math.max(0, range.lastX - intervalMs);
+            // V466 — source-axis basis under Renko (packed lastX would
+            //   request from a future/past slot instead of the real tail).
+            let _baseLastX = range.lastX;
+            try {
+                const _C = (typeof window !== 'undefined') ? window.__renkoCtx : null;
+                if (_C && typeof _C.isOn === 'function' && _C.isOn() && typeof _C.srcLastX === 'function') {
+                    const _sx = +_C.srcLastX();
+                    if (isFinite(_sx)) _baseLastX = _sx;
+                }
+            } catch (_) {}
+            const startTime = Math.max(0, _baseLastX - intervalMs);
             // V94: override _refreshCandleLimit to cover the full gap.
             //   Default is 50, but if we missed 200 candles, we need 200+.
             //   Binance caps at 1000 per request — if lookback > 1000,
@@ -76257,9 +76410,11 @@ class WebSocketExchangeAdapter extends DataSourceAdapter {
                             const prev = candles[candles.length - 2];
                             const ivMs = this._tfToMs ? this._tfToMs(this.timeframe) : tfToMs(this.timeframe);
                             const rng = this.chartApi.getDataRange();
+                            let _rngLast = rng ? rng.lastX : NaN;   // V467: source-axis basis under Renko (packed lastX is a different axis)
+                            try { const _C = window.__renkoCtx; if (_C && _C.isOn && _C.isOn() && _C.srcLastX) { const _sx = +_C.srcLastX(); if (isFinite(_sx)) _rngLast = _sx; } } catch (_) {}
                             if (prev && isFinite(prev._x) && prev._x < latest._x &&
                                 rng && rng.count > 0 &&
-                                prev._x >= rng.lastX - 2 * ivMs && prev._x <= rng.lastX) {
+                                prev._x >= _rngLast - 2 * ivMs && prev._x <= _rngLast) {
                                 await this.chartApi.mergeCandles(candles.slice(-2));
                             }
                         } catch (_) { /* best-effort truth sync */ }
@@ -76283,8 +76438,10 @@ class WebSocketExchangeAdapter extends DataSourceAdapter {
                                 const prevT = candles[candles.length - 2];
                                 const ivT = this._tfToMs ? this._tfToMs(this.timeframe) : tfToMs(this.timeframe);
                                 const rngT = this.chartApi.getDataRange();
+                                let _rngTLast = rngT ? rngT.lastX : NaN;   // V467: source-axis basis under Renko
+                                try { const _C = window.__renkoCtx; if (_C && _C.isOn && _C.isOn() && _C.srcLastX) { const _sx = +_C.srcLastX(); if (isFinite(_sx)) _rngTLast = _sx; } } catch (_) {}
                                 if (prevT && isFinite(prevT._x) && rngT && rngT.count > 0 &&
-                                    prevT._x >= rngT.lastX - 2 * ivT && prevT._x < rngT.lastX) {
+                                    prevT._x >= _rngTLast - 2 * ivT && prevT._x < _rngTLast) {
                                     await this.chartApi.updateBarAt(prevT._x, prevT);
                                 }
                             } catch (_) { /* best-effort tail truth */ }
@@ -93766,12 +93923,14 @@ class ChartFactory {
                 if (MKS) {
                     const yRef = new Map();
                     for (const c of data.arr) yRef.set(c._x, [c.low, c.high]);
+                    const donorRef = new Map();   // V466
+                    for (const c of data.arr) if (isFinite(+c._srcT)) donorRef.set(Math.round(+c._x), [+c._srcT, +c._bIdx || 0]);
                     // V433: sym/tf are attributed EXPLICITLY from the dataset
                     // (the old path relied on the curSymTf() fallback — when
                     // that read failed the record went out UNATTRIBUTED and
                     // then drew on every coin after the fail-closed fix).
                     MKS.setResult(result, {
-                        yRef, barMs: _barMsOf(data.arr),
+                        yRef, barMs: _barMsOf(data.arr), donorRef,
                         sym: data.symbol || '', tf: data.tf || '',
                         source: 'indicators',
                     });
@@ -149251,7 +149410,7 @@ class StrategyRunner {
       this.signals.push({
         time:   candle.time,
         side:   'leverage',
-        price:  candle.close,
+        price:  this._renkoRealBase(candle),   // V466
         amount: v,
         from:   prev,
         to:     v,
@@ -149449,7 +149608,7 @@ class StrategyRunner {
       this.signals.push({
         time:   candle.time,
         side:   'leverage',
-        price:  candle.close,
+        price:  this._renkoRealBase(candle),   // V466
         amount: v,
         from:   prev,
         to:     v,
@@ -149555,7 +149714,7 @@ class StrategyRunner {
       this.signals.push({
         time:   candle.time,
         side:   'add',
-        price:  candle.close,
+        price:  this._renkoRealBase(candle),   // V466
         amount: ((notionalBefore * (f - 1)) / (this.options.initialBalance || 10000)) * 100,
         rule:   'retarget',
         lev:    0,
@@ -167226,6 +167385,9 @@ window.__dslMarksV375 = (function () {
             }
             const tMs = Math.round(s.time * 1000);
             const ref = meta.yRef && meta.yRef.get(tMs);
+            const _dnr = (meta.donorRef && meta.donorRef.get(tMs)) || null;   // V466
+            const _donor1 = _dnr ? +_dnr[0] : null;
+            const _donor2 = _dnr ? (+_dnr[1] || 0) : null;
             marks.push({
                 tMs,
                 lo: ref ? ref[0] : s.price,
@@ -167242,6 +167404,7 @@ window.__dslMarksV375 = (function () {
                 // V462 — the exact execution price (fill incl. slippage):
                 // the marks renderer paints a small dot there when enabled.
                 px: (isFinite(Number(s.price)) && Number(s.price) > 0) ? Number(s.price) : null,
+                dT: _donor1, dO: _donor2,   // V466 — donor identity (renko)
                 // V439 — the closed part's realized PnL (quote currency) on
                 // exit marks + the silent-retarget flag for ▲ LEV styling
                 pnl: (isFinite(Number(s.pnl)) ? Number(s.pnl) : null),
@@ -167275,6 +167438,7 @@ window.__dslMarksV375 = (function () {
             name: String(meta.name || 'strategy').slice(0, 48),
             barMs: meta.barMs || 0,
             savedStamp: dsStamp(),
+            recV: 3,   // V468 provenance (diagnostics)
             // V384: ownership — who produced this record (see the doc above)
             source: (meta.source === 'tool') ? 'tool' : 'indicators',
             ownerKey: (meta.source === 'tool' && meta.ownerKey) ? String(meta.ownerKey) : null,
@@ -167285,6 +167449,7 @@ window.__dslMarksV375 = (function () {
             risksParams: meta.params || null,
         };
         state.hydrated = true;
+        state._freshSession = true;   // V468
         _persistData();
     }
 
@@ -167315,7 +167480,7 @@ window.__dslMarksV375 = (function () {
             if (!state.active) { localStorage.removeItem(LS_DATA); return; }
             const a = state.active;
             const rec = {
-                v: 2,   // V464: v2 = renko fills at _srcClose (v1 px may be V462 edge fills)
+                v: 3,   // V466: v3 = donor-keyed marks (dT/dO appended; v2 = _srcClose fills)
                 sym: a.sym, tf: a.tf, name: a.name, barMs: a.barMs,
                 savedStamp: a.savedStamp || '', savedAt: Date.now(),
                 // V384: ownership rides along with the record
@@ -167324,7 +167489,7 @@ window.__dslMarksV375 = (function () {
                 risks: a.risks || null, code: a.code ? String(a.code).slice(0, 131072) : null,
                 risksParams: a.risksParams || null,
                 marks: a.marks.slice(0, MAX_MARKS).map((m) =>
-                    [m.tMs, m.lo, m.hi, m.side, String(m.rule || '').slice(0, 40), m.lev || 0, m.special || '', m.from || 0, m.to || 0, m.px || 0]),
+                    [m.tMs, m.lo, m.hi, m.side, String(m.rule || '').slice(0, 40), m.lev || 0, m.special || '', m.from || 0, m.to || 0, m.px || 0, m.dT || 0, m.dO || 0]),
             };
             localStorage.setItem(LS_DATA, JSON.stringify(rec));
         } catch (_) {}
@@ -167334,12 +167499,14 @@ window.__dslMarksV375 = (function () {
         if (state.active) return state.active;
         if (state.hydrated) return null;
         state.hydrated = true;
+        state._freshSession = false;   // V468: restored record
+        
         let rec = null;
         try {
             const raw = localStorage.getItem(LS_DATA);
             if (raw) rec = JSON.parse(raw);
         } catch (_) { rec = null; }
-        if (!rec || (rec.v !== 1 && rec.v !== 2) || !Array.isArray(rec.marks) || !rec.marks.length) return null;
+        if (!rec || (rec.v !== 1 && rec.v !== 2 && rec.v !== 3) || !Array.isArray(rec.marks) || !rec.marks.length) return null;
         const marks = [];
         for (const r of rec.marks) {
             if (!Array.isArray(r) || r.length < 4) continue;
@@ -167349,6 +167516,8 @@ window.__dslMarksV375 = (function () {
                 lev: Number(r[5]) || 0, special: r[6] ? String(r[6]) : null,
                 from: Number(r[7]) || 0, to: Number(r[8]) || 0,
                 px: (Number(r[9]) > 0 ? Number(r[9]) : null),   // V462 (absent in legacy records)
+                dT: (Number(r[10]) > 0 ? Number(r[10]) : null),   // V466 (v3 records only)
+                dO: Number(r[11]) || 0,
             };
             if (!isFinite(m.tMs)) continue;
             const st = styleOf(m);
@@ -167357,33 +167526,6 @@ window.__dslMarksV375 = (function () {
             marks.push(m);
         }
         if (!marks.length) return null;
-            // V464 — stale-dot purge: v1 records persisted by V462-era runs
-            // carry EDGE fills (px == brick close/open) from the reverted
-            // edge-fill model, and the V447 refresher only recomputes risks
-            // — never the marks — so those dots would sit on brick closes
-            // forever. While renko is live, a px inside the brick body but
-            // far from the donor close (_srcClose) is such an artifact:
-            // drop the dot (re-running the strategy repaints honest fills).
-            try {
-                if (rec.v < 2 && ((typeof renkoIsOn === 'function' && renkoIsOn()) || (typeof window !== 'undefined' && typeof window.renkoIsOn === 'function' && window.renkoIsOn()))) {
-                    const _rkC = (typeof window !== 'undefined') ? window.__renkoCtx : null;
-                    const _bk = _rkC && _rkC.layer && _rkC.layer.bk;
-                    if (_bk && _bk.length) {
-                        const _byX = new Map();
-                        for (const _b of _bk) if (_b && isFinite(+_b._x)) _byX.set(+_b._x, _b);
-                        for (const m of marks) {
-                            if (!(m.px > 0)) continue;
-                            const b = _byX.get(m.tMs);
-                            if (!b) continue;
-                            const sc = +b._srcClose;
-                            if (!(isFinite(sc) && sc > 0)) continue;
-                            if (Math.abs(m.px - sc) / sc <= 0.005) continue;   // honest _srcClose fill (±slippage)
-                            const lo = Math.min(+b.open, +b.close), hi = Math.max(+b.open, +b.close);
-                            if (m.px >= lo * 0.995 && m.px <= hi * 1.005) m.px = null;   // edge-fill artifact
-                        }
-                    }
-                }
-            } catch (_) {}
             marks.sort((a, b) => a.tMs - b.tMs);
         state.active = {
             sym: String(rec.sym || '').toUpperCase(),
@@ -167391,6 +167533,7 @@ window.__dslMarksV375 = (function () {
             name: String(rec.name || 'strategy').slice(0, 48),
             barMs: Number(rec.barMs) || 0,
             savedStamp: String(rec.savedStamp || ''),
+            recV: rec.v, savedAt: rec.savedAt || null,   // V468 provenance
             // V384: legacy records (no source) were mostly produced by the
             // tool flow → 'tool' with a wildcard owner (cleared when any
             // range tool is deleted); explicit sources round-trip as-is.
@@ -167789,9 +167932,17 @@ window.__dslMarksV375 = (function () {
                 '<span class="mp-sw" data-side="leverage" title="Leverage change dot"><i>•</i><input type="color"></span>' +
                 '<span class="mp-sw" data-side="liq" title="Liquidation"><i>⚠</i><input type="color"></span>' +
                 '<span class="mp-sw" data-side="end" title="End of test"><i>⏹</i><input type="color"></span></div>' +
-            '<div class="mp-slider"><span>Marks</span><input type="range" data-k="alpha" min="15" max="100" step="5" title="Mark shapes transparency"><span class="mp-val"></span></div>';
+            '<div class="mp-slider"><span>Marks</span><input type="range" data-k="alpha" min="15" max="100" step="5" title="Mark shapes transparency"><span class="mp-val"></span></div>' +
+            '<div style="margin-top:8px"><button type="button" class="mp-diag-btn" style="padding:5px 9px;font-size:11px;cursor:pointer" title="V468 — скопировать полную диагностику меток и состояния Renko (пришлите вывод из локального запуска и из превью)">⚙ диагностика точек</button></div>';
         _pop.addEventListener('mousedown', (ev) => { try { ev.stopPropagation(); } catch (_) {} });
         _pop.addEventListener('click', (ev) => { try { ev.stopPropagation(); } catch (_) {} });
+        const _diagBtn = _pop.querySelector('.mp-diag-btn');   // V468
+        if (_diagBtn) _diagBtn.addEventListener('click', () => {
+            try { _diagCopy(_marksDiag()); } catch (_) {}
+            const _old = _diagBtn.textContent;
+            _diagBtn.textContent = '✓ скопировано — вставьте в чат';
+            setTimeout(() => { try { _diagBtn.textContent = _old; } catch (_) {} }, 3000);
+        });
         _pop.addEventListener('change', (ev) => {
             try {
                 const t = ev.target;
@@ -167972,6 +168123,233 @@ window.__dslMarksV375 = (function () {
         } catch (_) { if (_mini) { try { _mini.style.display = 'none'; } catch (_) {} } }
     }
 
+    // ═══ V466 — RENKO MARK RESOLUTION (donor-keyed) ═══════════════
+    // Marks used to be placed by packed _x alone. Packed slots MOVE on
+    // every prepend/repack re-grid (the anchor is the first source bar),
+    // so a mark drawn after a lazy load sat on a foreign brick — its
+    // honest donor-close px landed ON a brick edge or INSIDE the body
+    // (the user's impossible dots; the preview stayed clean because its
+    // offline session never prepends). Marks now carry donor identity
+    // (donor bar time _srcT + batch ordinal _bIdx, persisted v3) and
+    // resolve to the brick's CURRENT slot at draw time. A px that is
+    // impossible for its donor brick (inside/on its body, far from the
+    // donor close) snaps to the donor close; legacy marks (v1/v2 records
+    // written against an older grid/fill model) re-home by donor-close
+    // proximity. Deterministic in any session state. (Supersedes the
+    // V464 rehydrate purge, which only ran for v1 records and only when
+    // the brick array happened to be ready at rehydrate time.)
+    function _rkBuildRes() {
+        try {
+            const C = (typeof window !== 'undefined') ? window.__renkoCtx : null;
+            const bk = C && C.layer && C.layer.bk;
+            if (!C || typeof C.isOn !== 'function' || !C.isOn() || !bk || !bk.length) return null;
+            const sig = bk.length + '|' + bk[0]._x + '|' + bk[bk.length - 1]._x + '|' + (C.layer.brickCount || 0);
+            if (state._rkRes && state._rkRes.sig === sig) return state._rkRes;
+            const byDonor = new Map(), byX = new Map(), idxOf = new Map();
+            for (let i = 0; i < bk.length; i++) {
+                const b = bk[i];
+                if (!b) continue;
+                if (isFinite(+b._x)) { byX.set(+b._x, b); idxOf.set(+b._x, i); }
+                if (isFinite(+b.time)) byDonor.set((+b.time) + '|' + (+b._bIdx || 0), b);
+            }
+            state._rkRes = { sig, byDonor, byX, idxOf, arr: bk };
+            return state._rkRes;
+        } catch (_) { return null; }
+    }
+    function _rkNearestIdx(res, tMs) {
+        const a = res.arr;
+        let lo = 0, hi = a.length - 1, idx = -1;
+        while (lo <= hi) { const mid = (lo + hi) >> 1; if (+a[mid]._x <= tMs) { idx = mid; lo = mid + 1; } else hi = mid - 1; }
+        return idx < 0 ? 0 : idx;
+    }
+    function _rkResolveMark(m, res) {
+        let drawT = m.tMs, drawPx = (isFinite(+m.px) && +m.px > 0) ? +m.px : null;
+        const donorKey = (m.dT != null) ? (m.dT + '|' + (m.dO || 0)) : null;
+        const _prot = /stop-loss|take-profit|trailing|liquidat/i.test(String(m.rule || ''));   // V470: protective fills legitimately sit inside the body — never snap/re-home
+        let b = donorKey ? (res.byDonor.get(donorKey) || null) : null;
+        let bi = -1;
+        if (b) { bi = res.idxOf.get(+b._x); drawT = +b._x; }
+        else {
+            bi = res.idxOf.get(m.tMs);
+            if (bi == null) bi = _rkNearestIdx(res, m.tMs);
+            b = res.arr[bi] || null;
+            if (b && donorKey == null) drawT = +b._x;
+        }
+        if (!b || !isFinite(+b._srcClose)) return { drawT, drawPx };
+        const sc = +b._srcClose;
+        if (!(sc > 0)) return { drawT, drawPx };
+        if (drawPx != null && Math.abs(drawPx - sc) / sc <= 0.005) return { drawT, drawPx };
+        const lo = Math.min(+b.open, +b.close), hi = Math.max(+b.open, +b.close);
+        const pxInBody = drawPx != null && drawPx >= lo && drawPx <= hi;
+        if (donorKey) {
+            // donor-identified: a px inside/on its OWN brick cannot be
+            // this fill — the honest price is the donor close. A px
+            // outside the body (donor ± slippage) is kept as-is.
+            if (pxInBody && !_prot) drawPx = sc;
+            return { drawT, drawPx };
+        }
+        // legacy mark (no donor identity): re-home to the brick whose
+        // donor close the px carries (record written against a previous
+        // packed grid), else snap an impossible px to the donor close of
+        // the brick it currently sits on.
+        if (drawPx != null) {
+            const a = res.arr, from = Math.max(0, bi - 400), to = Math.min(a.length - 1, bi + 400);
+            for (let k = from; !_prot && k <= to; k++) {
+                const s2 = +a[k]._srcClose;
+                if (isFinite(s2) && s2 > 0 && Math.abs(drawPx - s2) / s2 <= 0.005) return { drawT: +a[k]._x, drawPx };
+            }
+            if (pxInBody && !_prot) drawPx = sc;
+        }
+        return { drawT, drawPx };
+    }
+
+    // ═══ V468 — MARKS DIAGNOSTICS DUMP ═══════════════════════════
+    // One tap (pop over button) or window.__marksDiag() copies a
+    // plain-text report: record provenance, renko/layer state, shadow
+    // integrity, export identity, and every mark classified against
+    // its brick (raw by packed _x, and as drawn after donor resolution).
+    function _diagFmt(v) {
+        const n = +v;
+        if (!isFinite(n)) return String(v);
+        return Math.abs(n) >= 1 ? n.toFixed(4) : n.toPrecision(6);
+    }
+    function _marksDiag() {
+        const out = [];
+        try {
+            const a = state.active;
+            const C = (typeof window !== 'undefined') ? window.__renkoCtx : null;
+            const layer = (C && C.layer) ? C.layer : null;
+            const bk = (layer && layer.bk) ? layer.bk : null;
+            const store = (C && C.store) ? C.store : null;
+            const renkoOn = !!(C && typeof C.isOn === 'function' && C.isOn());
+            const rcfg = (typeof CE_MAIN_CANDLES !== 'undefined' && CE_MAIN_CANDLES.renko) ? CE_MAIN_CANDLES.renko : {};
+            let cur = null;
+            try { cur = curSymTf(); } catch (_) {}
+            out.push('=== MARKS DIAG V468 ' + new Date().toISOString() + ' ===');
+            out.push('env renkoOn=' + renkoOn + ' mode=' + (rcfg.mode || '?') + ' frozenSize=' + (layer ? layer.frozenSize : '?') +
+                ' intervalMs=' + (store ? store.intervalMs : '?') + ' curSym=' + (cur ? cur.sym : '?') + ' curTf=' + (cur ? cur.tf : '?'));
+            if (store) {
+                let fx0 = null, fx1 = null;
+                try { if (store.size > 0) { fx0 = store.getX(0); fx1 = store.getX(store.size - 1); } } catch (_) {}
+                out.push('store size=' + store.size + ' sym=' + (store.symbol || '?') + ' tf=' + (store.tf || '?') + ' firstX=' + fx0 + ' lastX=' + fx1);
+            } else out.push('store <none>');
+            if (bk) out.push('bk len=' + bk.length + ' firstX=' + bk[0]._x + ' lastX=' + bk[bk.length - 1]._x + ' brickCount=' + (layer ? layer.brickCount : '?') +
+                ' alignedLen=' + (store ? (bk.length === store.size) : '?'));
+            else out.push('bk <null>');
+            if (layer && layer.src) {
+                const s = layer.src, step = store && isFinite(+store.intervalMs) && +store.intervalMs > 0 ? +store.intervalMs : 0;
+                let holes = 0, dupes = 0;
+                for (let i = 1; i < s.length; i++) {
+                    const d = (+s[i]._x) - (+s[i - 1]._x);
+                    if (!(d > 0)) dupes++;
+                    else if (step > 0 && d > step * 1.5) holes++;
+                }
+                out.push('shadow len=' + s.length + ' headX=' + (s.length ? s[0]._x : null) + ' tailX=' + (s.length ? s[s.length - 1]._x : null) +
+                    ' holes=' + holes + ' dupes=' + dupes + ' step=' + step);
+            } else out.push('shadow <none>');
+            if (!a) {
+                out.push('RECORD <none> hydrated=' + state.hydrated);
+                return out.join('\n');
+            }
+            out.push('RECORD v=' + (a.recV != null ? a.recV : '?') + ' freshThisSession=' + (!!state._freshSession) +
+                ' savedAt=' + (a.savedAt || '?') + ' sym=' + a.sym + ' tf=' + a.tf + ' source=' + (a.source || '?') +
+                ' owner=' + (a.ownerKey || '-') + ' name=' + a.name + ' marks=' + a.marks.length + ' stamp=' + a.savedStamp);
+            // export identity (one full export, consistency vs bk by _x)
+            if (store && bk && renkoOn) {
+                try {
+                    const arr = store.exportAllCandles().candles;
+                    const byX = new Map();
+                    for (const b of bk) if (b && isFinite(+b._x)) byX.set(+b._x, b);
+                    let unst = 0, mism = 0;
+                    for (const r of arr) {
+                        const b = byX.get(+r._x);
+                        if (!b) { unst++; continue; }
+                        if (!isFinite(+r._srcClose) || +r._srcClose !== +b._srcClose) mism++;
+                    }
+                    out.push('EXPORT rows=' + arr.length + ' unstampedOrNoBk=' + unst + ' donorMismatch=' + mism);
+                } catch (e) { out.push('EXPORT <err ' + (e && e.message) + '>'); }
+            }
+            const res = renkoOn ? _rkBuildRes() : null;
+            const clsOf = (px, b) => {
+                if (px == null || !(+px > 0)) return 'NOPX';
+                if (!b) return 'NOBRICK';
+                if (!isFinite(+b._srcClose)) return 'NOSC';
+                const lo = Math.min(+b.open, +b.close), hi = Math.max(+b.open, +b.close), p = +px;
+                if (p > lo && p < hi) return 'INSIDE';
+                if (p === lo || p === hi) return 'ONEDGE';
+                return 'OUTSIDE';
+            };
+            const marks = a.marks;
+            const sample = marks.length <= 160 ? marks.map((m, i) => [i, m])
+                : marks.slice(0, 80).map((m, i) => [i, m]).concat(marks.slice(-80).map((m, i) => [marks.length - 80 + i, m]));
+            const rawCnt = {}, drawCnt = {};
+            let donorN = 0, pxNullN = 0;
+            out.push('MARKS (showing ' + sample.length + ' of ' + marks.length + '): # side/rule tMs px dT dO | byX[o c sc] byDonor[o c sc] | drawT drawPx raw draw px/sc');
+            for (const [i, m] of sample) {
+                const bx = res ? (res.byX.get(m.tMs) || null) : null;
+                const bd = res && m.dT != null ? (res.byDonor.get(m.dT + '|' + (m.dO || 0)) || null) : null;
+                const rr = res ? _rkResolveMark(m, res) : null;
+                const drawT = rr ? rr.drawT : m.tMs;
+                const drawPx = rr ? rr.drawPx : m.px;
+                const bDraw = res ? (res.byX.get(drawT) || null) : null;
+                const rawC = clsOf(m.px, bx), drawC = clsOf(drawPx, bDraw);
+                rawCnt[rawC] = (rawCnt[rawC] || 0) + 1; drawCnt[drawC] = (drawCnt[drawC] || 0) + 1;
+                if (m.dT != null) donorN++;
+                if (!(+m.px > 0)) pxNullN++;
+                const bsc = bd || bx;
+                const ratio = (bsc && isFinite(+bsc._srcClose) && +m.px > 0) ? _diagFmt((+m.px) / (+bsc._srcClose)) : '-';
+                const bf = (b) => b ? '[o=' + _diagFmt(b.open) + ' c=' + _diagFmt(b.close) + ' sc=' + _diagFmt(b._srcClose) + ' t=' + b.time + ' b=' + (b._bIdx || 0) + ']' : '-';
+                out.push('#' + i + ' ' + m.side + '/' + (m.rule || '-') + ' tMs=' + m.tMs + ' px=' + _diagFmt(m.px) +
+                    ' dT=' + (m.dT != null ? m.dT : '-') + ' dO=' + (m.dT != null ? (m.dO || 0) : '-') +
+                    ' | byX' + bf(bx) + ' byDonor' + bf(bd) +
+                    ' | drawT=' + drawT + ' drawPx=' + _diagFmt(drawPx) + ' raw=' + rawC + ' draw=' + drawC + ' px/sc=' + ratio);
+            }
+            out.push('SUMMARY raw=' + JSON.stringify(rawCnt) + ' draw=' + JSON.stringify(drawCnt) +
+                ' donorMarks=' + donorN + '/' + sample.length + ' pxNull=' + pxNullN +
+                ' resolver=' + (res ? 'on' : 'off'));
+        } catch (e) {
+            out.push('DIAG ERROR: ' + (e && e.stack || e));
+        }
+        return out.join('\n');
+    }
+    function _diagShow(txt) {
+        try {
+            const old = document.getElementById('__marksDiagBox');
+            if (old && old.parentNode) old.parentNode.removeChild(old);
+            const box = document.createElement('div');
+            box.id = '__marksDiagBox';
+            box.style.cssText = 'position:fixed;inset:18px;z-index:99999;background:#0d1117;color:#e6edf3;border:1px solid #30363d;border-radius:10px;padding:10px;display:flex;flex-direction:column;gap:8px';
+            const ta = document.createElement('textarea');
+            ta.readOnly = true; ta.value = txt;
+            ta.style.cssText = 'flex:1;background:#161b22;color:#e6edf3;border:1px solid #30363d;border-radius:6px;padding:8px;font:11px/1.4 monospace';
+            const btn = document.createElement('button');
+            btn.textContent = '✕ Закрыть (выделите текст выше и скопируйте)';
+            btn.style.cssText = 'padding:7px;font-size:12px;cursor:pointer';
+            btn.onclick = () => { try { box.remove(); } catch (_) {} };
+            box.appendChild(ta); box.appendChild(btn);
+            document.body.appendChild(box);
+            try { ta.focus(); ta.select(); } catch (_) {}
+        } catch (_) {}
+    }
+    function _diagCopy(txt) {
+        try {
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+                navigator.clipboard.writeText(txt).then(() => {}, () => _diagShow(txt));
+                return;
+            }
+        } catch (_) {}
+        _diagShow(txt);
+    }
+    if (typeof window !== 'undefined') {
+        window.__marksDiagText = _marksDiag;   // V469: raw text for the Dev panel button
+        window.__marksDiag = function () {   // V468: console access
+            const t = _marksDiag();
+            try { console.log(t); } catch (_) {}
+            _diagCopy(t);
+            return t;
+        };
+    }
+
     function renderOverlay(octx, sc, ls) {
         _syncChip(octx, ls);                       // runs on EVERY frame, even off
         if (!octx || state.mode === 'off') return;
@@ -168026,6 +168404,7 @@ window.__dslMarksV375 = (function () {
             try { return Math.abs(xS.valToPix(tMs + g) - xS.valToPix(tMs)); } catch (_) { return 0; }
         }
 
+        const _rkRes = _rkBuildRes();
         const top = panel.top;
         const bot = panel.top + panel.height;
         octx.save();
@@ -168046,8 +168425,11 @@ window.__dslMarksV375 = (function () {
         state.lastRender = { barPx0: barPxAt(marks[0].tMs), labelsDrawn: 0, marksSeen: 0, labelRects: [] };
         for (let i = 0; i < marks.length; i++) {
             const m = marks[i];
+            const _rr = _rkRes ? _rkResolveMark(m, _rkRes) : null;
+            const drawT = _rr ? _rr.drawT : m.tMs;
+            const drawPx = _rr ? _rr.drawPx : m.px;
             let x;
-            try { x = xS.valToPix(m.tMs); } catch (_) { continue; }
+            try { x = xS.valToPix(drawT); } catch (_) { continue; }
             if (!(x >= plotLeft - 8 && x <= plotRight + 8)) continue;
             let yAnchor;
             try { yAnchor = yS.valToPix(m.dir === 'up' ? m.lo : m.hi); } catch (_) { continue; }
@@ -168085,9 +168467,9 @@ window.__dslMarksV375 = (function () {
             // renko bricks that is the donor candle's real close, usually
             // OFF the brick body — V463 restored _srcClose fills).
             // Drawn under the text lanes, above the triangle.
-            if (state.cfg.showExecDot !== false && isFinite(+m.px) && +m.px > 0) {
+            if (state.cfg.showExecDot !== false && isFinite(+drawPx) && +drawPx > 0) {
                 try {
-                    const yPx = yS.valToPix(+m.px);
+                    const yPx = yS.valToPix(+drawPx);
                     if (yPx >= top - 4 && yPx <= bot + 4) {
                         octx.beginPath();
                         octx.arc(x, yPx, 2.3, 0, 6.2832);
@@ -168110,7 +168492,7 @@ window.__dslMarksV375 = (function () {
             // marks self-thin into the 4 per-side lanes).
             const txt = markText(m, state.mode);
             if (txt) state.lastRender.textSample = txt;
-            const barPx = barPxAt(m.tMs);
+            const barPx = barPxAt(drawT);
             if (txt) {
                 const small = barPx < 10;
                 octx.font = (small ? '700 8px' : '700 9px') + ' -apple-system, sans-serif';
@@ -168251,7 +168633,7 @@ window.__dslMarksV375 = (function () {
         getConfig, setConfig,                   // V397: rich appearance settings
         getDefaultConfig,                       // V398: modal settings section (Reset)
         defaultColorFor: _defaultColorFor,      // V398: swatch fallback color per side
-        onChange, debug,
+        onChange, debug, diag: _marksDiag,   // V468
         // V391: chip rect for the band-pill slot registry + a render kick for
         // the background-invent mini indicator (RT.notify has no api access).
         chipRect,
@@ -168641,11 +169023,21 @@ window.__dslMarksV375 = (function () {
         const lastX = arr.length ? arr[arr.length - 1]._x : 0;
         if (_chartCache && _chartCache.len === arr.length && _chartCache.lastX === lastX &&
             _chartCache.sym === sym && _chartCache.tf === tf) return _chartCache.ohlcv;
-        const ohlcv = arr.map((c) => ({
-            time: Math.floor(c._x / 1000),
-            open: c.open, high: c.high, low: c.low, close: c.close,
-            volume: c.vol || 0,
-        }));
+        const ohlcv = arr.map((c) => {
+            const r = {
+                time: Math.floor(c._x / 1000),
+                open: c.open, high: c.high, low: c.low, close: c.close,
+                volume: c.vol || 0,
+            };
+            // V470 — Renko metadata passthrough (watcher ≡ editor run)
+            if (isFinite(+c._srcClose) && +c._srcClose > 0) {
+                r._srcO = +c._srcO; r._srcH = +c._srcH; r._srcL = +c._srcL;
+                r._srcClose = +c._srcClose; r._wl = +c._wl; r._wh = +c._wh;
+                r._srcT = +c._srcT;
+                r._srcI = +c._srcI; r._bIdx = +c._bIdx; r._bCnt = +c._bCnt;
+            }
+            return r;
+        });
         _chartCache = { sym, tf, len: arr.length, lastX, ohlcv };
         return ohlcv;
     }
@@ -168935,7 +169327,9 @@ window.__dslMarksV375 = (function () {
                 // worker: no crosses → «no signal», while the SAME strategy
                 // in the editor (main thread) fired normally. The field name
                 // now matches the engine's candle contract bit-for-bit.
-                '      ohlcv[i] = { time: m.t[i], open: m.o[i], high: m.h[i], low: m.l[i], close: m.c[i], volume: m.v[i] };',
+                '      var _r = { time: m.t[i], open: m.o[i], high: m.h[i], low: m.l[i], close: m.c[i], volume: m.v[i] };',
+                '      if (m.sc && isFinite(m.sc[i]) && m.sc[i] > 0) { _r._srcClose = m.sc[i]; _r._srcO = m.so[i]; _r._srcH = m.sh[i]; _r._srcL = m.sl[i]; _r._wl = m.wl[i]; _r._wh = m.wh[i]; _r._srcT = m.st[i]; _r._srcI = m.si[i]; _r._bIdx = m.bi[i]; _r._bCnt = m.bc[i]; }   // V470',
+                '      ohlcv[i] = _r;',
                 '    }',
                 '    var ast = __eng.parseStrategy(m.code);',
                 '    if (!ast) { self.postMessage({ type: "bg_eval_res", seq: m.seq, err: "parse" }); return; }',
@@ -169009,23 +169403,37 @@ window.__dslMarksV375 = (function () {
         const n = ohlcv.length;
         const t = new Float64Array(n), o = new Float64Array(n), h = new Float64Array(n),
             l = new Float64Array(n), c = new Float64Array(n), v = new Float64Array(n);
+        // V470 — Renko metadata columns (same loss as the editor worker)
+        const sc = new Float64Array(n).fill(NaN), so = new Float64Array(n).fill(NaN),
+            sh = new Float64Array(n).fill(NaN), sl = new Float64Array(n).fill(NaN),
+            wl = new Float64Array(n).fill(NaN), wh = new Float64Array(n).fill(NaN),
+            st = new Float64Array(n).fill(NaN), si = new Float64Array(n).fill(NaN),
+            bi = new Float64Array(n).fill(NaN), bc = new Float64Array(n).fill(NaN);
         for (let i = 0; i < n; i++) {
             const b = ohlcv[i];
             t[i] = b.time; o[i] = b.open; h[i] = b.high; l[i] = b.low; c[i] = b.close; v[i] = b.volume;
+            if (isFinite(+b._srcClose) && +b._srcClose > 0) {
+                sc[i] = +b._srcClose; so[i] = +b._srcO; sh[i] = +b._srcH; sl[i] = +b._srcL;
+                wl[i] = +b._wl; wh[i] = +b._wh; st[i] = +b._srcT; si[i] = +b._srcI; bi[i] = +b._bIdx; bc[i] = +b._bCnt;
+            }
         }
-        return { t, o, h, l, c, v };
+        return { t, o, h, l, c, v, sc, so, sh, sl, wl, wh, st, si, bi, bc };
     }
     function _evalInWorker(ohlcv, code, lev) {
         const w = _wkEnsure();
         if (!w) return null;   // caller falls back to the main thread
         const arrays = _taFromOhlcv(ohlcv);
         const seq = ++_wkSeq;
-        const transfer = [arrays.t.buffer, arrays.o.buffer, arrays.h.buffer, arrays.l.buffer, arrays.c.buffer, arrays.v.buffer];
+        const transfer = [arrays.t.buffer, arrays.o.buffer, arrays.h.buffer, arrays.l.buffer, arrays.c.buffer, arrays.v.buffer,
+            arrays.sc.buffer, arrays.so.buffer, arrays.sh.buffer, arrays.sl.buffer, arrays.wl.buffer, arrays.wh.buffer,
+            arrays.st.buffer, arrays.si.buffer, arrays.bi.buffer, arrays.bc.buffer];   // V470
         const p = new Promise((resolve) => {
             _wkPending.set(seq, resolve);
             try {
                 w.postMessage({ type: 'bg_eval', seq, code: String(code || ''), lev: Number(lev) || 1,
-                    n: ohlcv.length, t: arrays.t, o: arrays.o, h: arrays.h, l: arrays.l, c: arrays.c, v: arrays.v }, transfer);
+                    n: ohlcv.length, t: arrays.t, o: arrays.o, h: arrays.h, l: arrays.l, c: arrays.c, v: arrays.v,
+                    sc: arrays.sc, so: arrays.so, sh: arrays.sh, sl: arrays.sl, wl: arrays.wl, wh: arrays.wh,
+                    st: arrays.st, si: arrays.si, bi: arrays.bi, bc: arrays.bc }, transfer);   // V470
             } catch (_e) {
                 _wkPending.delete(seq);
                 resolve({ err: 'post failed' });
@@ -172445,8 +172853,10 @@ window.__dslTabsV376 = (function () {
                         const LS = window.__stratLabSource;
                         if (LS && LS.kind === 'band') { _mSrc = 'tool'; _mOwner = LS.owner || null; }
                     } catch (_) {}
+                    const donorRef = new Map();   // V466
+                    if (data.raw) for (const c of data.raw) if (isFinite(+c._srcT)) donorRef.set(Math.round(+c._x), [+c._srcT, +c._bIdx || 0]);
                     MKS.setResult(result, {
-                        yRef: data.yRef, barMs: data.barMs,
+                        yRef: data.yRef, barMs: data.barMs, donorRef,
                         sym: data.symbol, tf: data.tf,
                         name: _stratNameV391(entry.code),
                         source: _mSrc, ownerKey: _mOwner,
@@ -176175,7 +176585,7 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset, ini
         // toggle can coincidentally keep len+lastX equal (slot vs real time),
         // and the Lab would then silently keep computing on the OLD series.
         const _rkNow = !!(window.__renkoCtx && typeof window.__renkoCtx.isOn === 'function' && window.__renkoCtx.isOn());
-        if (_dataCache && _dataCache.len === arr.length && _dataCache.lastX === (arr.length ? arr[arr.length - 1]._x : 0) && _dataCache.rk === _rkNow) return _dataCache;
+        if (_dataCache && _dataCache.len === arr.length && _dataCache.lastX === (arr.length ? arr[arr.length - 1]._x : 0) && _dataCache.firstX === (arr.length ? arr[0]._x : 0) && _dataCache.midX === (arr.length ? arr[arr.length >> 1]._x : 0) && _dataCache.rk === _rkNow) return _dataCache;   // V466: firstX/midX — a repack can keep len+lastX while shifting the grid
         const ohlcv = arr.map((c) => {
             const r = {
                 time: Math.floor(c._x / 1000),
@@ -176205,7 +176615,7 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset, ini
         }
         let symbol = (exp && exp.symbol) || '', tf = (exp && exp.tf) || '';
         if (!symbol) { try { const si = api.getSourceInfo && api.getSourceInfo(); if (si) { symbol = si.symbol || si.name || ''; tf = tf || si.timeframe || si.tf || ''; } } catch (_) {} }
-        _dataCache = { ohlcv, yRef, barMs, symbol, tf, len: arr.length, lastX: arr.length ? arr[arr.length - 1]._x : 0, raw: arr, rk: _rkNow };
+        _dataCache = { ohlcv, yRef, barMs, symbol, tf, len: arr.length, lastX: arr.length ? arr[arr.length - 1]._x : 0, firstX: arr.length ? arr[0]._x : 0, midX: arr.length ? arr[arr.length >> 1]._x : 0, raw: arr, rk: _rkNow };
         return _dataCache;
     }
     // V402 — HEADER DATA LOCK: «когда инвент идет, при смене тикера или тф
@@ -177031,7 +177441,11 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset, ini
                 '  if (!__ready()) { self.postMessage({ type: "ed_run_res", seq: m.seq, err: "runtime", message: "engine missing in worker" }); return; }',
                 '  try {',
                 '    var n = m.n|0, i, ohlcv = new Array(n);',
-                '    for (i = 0; i < n; i++) { ohlcv[i] = { time: m.t[i], open: m.o[i], high: m.h[i], low: m.l[i], close: m.c[i], volume: m.v[i] }; }',
+                '    for (i = 0; i < n; i++) {',
+                '      var _r = { time: m.t[i], open: m.o[i], high: m.h[i], low: m.l[i], close: m.c[i], volume: m.v[i] };',
+                '      if (m.sc && isFinite(m.sc[i]) && m.sc[i] > 0) { _r._srcClose = m.sc[i]; _r._srcO = m.so[i]; _r._srcH = m.sh[i]; _r._srcL = m.sl[i]; _r._wl = m.wl[i]; _r._wh = m.wh[i]; _r._srcT = m.st[i]; _r._srcI = m.si[i]; _r._bIdx = m.bi[i]; _r._bCnt = m.bc[i]; }   // V470',
+                '      ohlcv[i] = _r;',
+                '    }',
                 '    var ast = __eng.parseStrategy(m.code);',
                 '    if (!ast) { self.postMessage({ type: "ed_run_res", seq: m.seq, err: "parse", message: "parse returned null" }); return; }',
                 '    var res = new __eng.StrategyRunner(ast, ohlcv, m.opts || {}).run();',
@@ -177072,23 +177486,39 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset, ini
         const n = ohlcv.length;
         const t = new Float64Array(n), o = new Float64Array(n), h = new Float64Array(n),
             l = new Float64Array(n), c = new Float64Array(n), v = new Float64Array(n);
+        // V470 — Renko real-price metadata columns (were silently
+        //   dropped in the worker transfer: the runner fell back to
+        //   brick closes locally while the preview's sync path was exact)
+        const sc = new Float64Array(n).fill(NaN), so = new Float64Array(n).fill(NaN),
+            sh = new Float64Array(n).fill(NaN), sl = new Float64Array(n).fill(NaN),
+            wl = new Float64Array(n).fill(NaN), wh = new Float64Array(n).fill(NaN),
+            st = new Float64Array(n).fill(NaN), si = new Float64Array(n).fill(NaN),
+            bi = new Float64Array(n).fill(NaN), bc = new Float64Array(n).fill(NaN);
         for (let i = 0; i < n; i++) {
             const b = ohlcv[i];
             t[i] = b.time; o[i] = b.open; h[i] = b.high; l[i] = b.low; c[i] = b.close; v[i] = b.volume;
+            if (isFinite(+b._srcClose) && +b._srcClose > 0) {
+                sc[i] = +b._srcClose; so[i] = +b._srcO; sh[i] = +b._srcH; sl[i] = +b._srcL;
+                wl[i] = +b._wl; wh[i] = +b._wh; st[i] = +b._srcT; si[i] = +b._srcI; bi[i] = +b._bIdx; bc[i] = +b._bCnt;
+            }
         }
-        return { t, o, h, l, c, v };
+        return { t, o, h, l, c, v, sc, so, sh, sl, wl, wh, st, si, bi, bc };
     }
     function _edRunInWorker(code, ohlcv, opts) {
         const w = _edEnsureWorker();
         if (!w) return Promise.resolve(null);
         const arrays = _edTaFromOhlcv(ohlcv);
         const seq = ++_edWkSeq;
-        const transfer = [arrays.t.buffer, arrays.o.buffer, arrays.h.buffer, arrays.l.buffer, arrays.c.buffer, arrays.v.buffer];
+        const transfer = [arrays.t.buffer, arrays.o.buffer, arrays.h.buffer, arrays.l.buffer, arrays.c.buffer, arrays.v.buffer,
+            arrays.sc.buffer, arrays.so.buffer, arrays.sh.buffer, arrays.sl.buffer, arrays.wl.buffer, arrays.wh.buffer,
+            arrays.st.buffer, arrays.si.buffer, arrays.bi.buffer, arrays.bc.buffer];   // V470
         return new Promise((resolve) => {
             _edWkPending.set(seq, resolve);
             try {
                 w.postMessage({ type: 'ed_run', seq, code: String(code || ''), n: ohlcv.length,
-                    t: arrays.t, o: arrays.o, h: arrays.h, l: arrays.l, c: arrays.c, v: arrays.v, opts: opts }, transfer);
+                    t: arrays.t, o: arrays.o, h: arrays.h, l: arrays.l, c: arrays.c, v: arrays.v,
+                    sc: arrays.sc, so: arrays.so, sh: arrays.sh, sl: arrays.sl, wl: arrays.wl, wh: arrays.wh,
+                    st: arrays.st, si: arrays.si, bi: arrays.bi, bc: arrays.bc, opts: opts }, transfer);   // V470
             } catch (_e) {
                 _edWkPending.delete(seq);
                 resolve(null);   // post failed (clone/csp) — caller falls back
@@ -177128,7 +177558,9 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset, ini
                 const LS = window.__stratLabSource;
                 if (LS && LS.kind === 'band') { _mSrc = 'tool'; _mOwner = LS.owner || null; }
             } catch (_) {}
-            MKS.setResult(result, { yRef: data.yRef, barMs: data.barMs, sym: data.symbol, tf: data.tf, name: _stratName(code), source: _mSrc, ownerKey: _mOwner, code: String(code || ''), params: (optsUsed && optsUsed.params) || null });
+            const donorRef = new Map();   // V466
+            if (data.raw) for (const c of data.raw) if (isFinite(+c._srcT)) donorRef.set(Math.round(+c._x), [+c._srcT, +c._bIdx || 0]);
+            MKS.setResult(result, { yRef: data.yRef, barMs: data.barMs, donorRef, sym: data.symbol, tf: data.tf, name: _stratName(code), source: _mSrc, ownerKey: _mOwner, code: String(code || ''), params: (optsUsed && optsUsed.params) || null });
         }
         try { api.markAllDirtyAndRender(); } catch (_) {}
         try { if (window.__stratPnlRefreshFromDraft) window.__stratPnlRefreshFromDraft(api); } catch (_) {}
@@ -178176,7 +178608,7 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset, ini
         // only signals inside [x1Incl..x2] become marks. The bare-slice feed
         // this replaces fired different/missing signals near the left edge
         // (every windowed indicator is NaN-blind there: mfi(77) needs 77 bars).
-        const candles = [], yRef = new Map();
+        const candles = [], yRef = new Map(), donorRef = new Map();   // V466
         for (const c of arr) {
             const x = c._x;
             if (!isFinite(x) || x > x2) continue;
@@ -178193,6 +178625,7 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset, ini
                 rr._srcT = +c._srcT;
                 rr._srcI = +c._srcI; rr._bIdx = +c._bIdx; rr._bCnt = +c._bCnt;   // V462
             }
+            if (isFinite(+c._srcT)) donorRef.set(Math.round(x), [+c._srcT, +c._bIdx || 0]);
             candles.push(rr);
             if (x >= x1Incl) yRef.set(x, [c.low, c.high]);
         }
@@ -178228,7 +178661,7 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset, ini
         } catch (_) {}
         try {
             MKS.setResult(winResult, {
-                yRef, barMs,
+                yRef, barMs, donorRef,
                 sym: (exp && exp.symbol) || '', tf: (exp && exp.tf) || '',
                 name, source: 'tool', ownerKey: obj.pnlIndId ? String(obj.pnlIndId) : null,
             });
