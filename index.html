@@ -94516,17 +94516,86 @@ class ChartFactory {
                 '<button class="ind-add-fullwidth">+ Add Indicator</button>' +
                 // V375: DSL strategy builder — live engine (ported tester core)
                 '<button class="ind-add-fullwidth ind-dsl-open" style="margin-top:6px;background:rgba(88,166,255,0.08);color:#58a6ff;border:1px solid rgba(88,166,255,0.3);" title="Strategy Lab — editor, optimizer, walk-forward, Monte Carlo, strategy invention">⚡ Strategy Lab (DSL)</button>' +
+                '<button class="ind-add-fullwidth ind-uind-open" style="margin-top:6px;background:rgba(255,152,0,0.08);color:#ff9800;border:1px solid rgba(255,152,0,0.3);" title="Author a composite indicator in DSL — @param settings panel and multiple out lines, usable on the chart and from strategies">＋ DSL Indicator (composite)</button>' +
                 '<div class="ind-list-scroll">' + listHtml + '</div>' +
                 '</div>' +
                 '</div>';
             backdrop.querySelector('.ind-modal-close').onclick = closeModal;
             backdrop.querySelector('.ind-add-fullwidth').onclick = openPicker;
+            function _openUindEditor() {
+                let ENG = null;
+                try { ENG = window.__DSLEngineV376; } catch (_) {}
+                const LSKEY = 'ce_dsl_user_indicators_v1';
+                const loadStore = () => { try { return JSON.parse(localStorage.getItem(LSKEY) || '{}') || {}; } catch (_) { return {}; } };
+                const saveStore = (m) => { try { localStorage.setItem(LSKEY, JSON.stringify(m)); } catch (_) {} };
+                const ov = document.createElement('div');
+                ov.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.6);z-index:200000;display:flex;align-items:center;justify-content:center;';
+                ov.innerHTML =
+                    '<div style="width:min(660px,94vw);max-height:92vh;overflow:auto;background:#0d1117;border:1px solid #30363d;border-radius:10px;padding:14px;color:#e6edf3;">' +
+                    '<div style="font-size:14px;font-weight:600;margin-bottom:6px;">DSL composite indicator</div>' +
+                    '<div style="font-size:11px;color:#8b949e;margin-bottom:8px;line-height:1.5;">@indicator Name<br>@param fast = 0.5 [0.05, 1, 0.05] Fast limit<br>out mama = mamax(fast, slow, div, aSmooth, hMode, fftWin).mama<br>Expressions are ordinary strategy-DSL expressions; earlier outs can be referenced by later ones. Save → the indicator appears in the picker (Composite) with an auto settings panel, and can be called from strategies as Name(...).outName.</div>' +
+                    '<div class="uind-list" style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px;"></div>' +
+                    '<textarea class="uind-text" spellcheck="false" style="width:100%;height:230px;background:#010409;color:#e6edf3;border:1px solid #30363d;border-radius:6px;padding:8px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;line-height:1.5;resize:vertical;"></textarea>' +
+                    '<div class="uind-msg" style="font-size:12px;min-height:18px;margin:8px 0;color:#8b949e;"></div>' +
+                    '<div style="display:flex;gap:8px;flex-wrap:wrap;">' +
+                    '<button class="uind-save" style="background:rgba(63,185,80,0.15);color:#3fb950;border:1px solid rgba(63,185,80,0.4);border-radius:6px;padding:6px 12px;cursor:pointer;font-size:12px;">Save / Update</button>' +
+                    '<button class="uind-preset" style="background:rgba(88,166,255,0.1);color:#58a6ff;border:1px solid rgba(88,166,255,0.3);border-radius:6px;padding:6px 12px;cursor:pointer;font-size:12px;">Load MamaX preset</button>' +
+                    '<button class="uind-del" style="background:rgba(248,81,73,0.1);color:#f85149;border:1px solid rgba(248,81,73,0.35);border-radius:6px;padding:6px 12px;cursor:pointer;font-size:12px;">Delete</button>' +
+                    '<button class="uind-close" style="background:transparent;color:#8b949e;border:1px solid #30363d;border-radius:6px;padding:6px 12px;cursor:pointer;font-size:12px;">Close</button>' +
+                    '</div></div>';
+                document.body.appendChild(ov);
+                const ta = ov.querySelector('.uind-text');
+                const msg = ov.querySelector('.uind-msg');
+                const list = ov.querySelector('.uind-list');
+                const say = (t, good) => { msg.textContent = t; msg.style.color = good ? '#3fb950' : (good === null ? '#8b949e' : '#f85149'); };
+                const refreshList = () => {
+                    list.innerHTML = '';
+                    const mkBtn = (label, text) => {
+                        const b = document.createElement('button');
+                        b.textContent = label;
+                        b.style.cssText = 'background:rgba(88,166,255,0.08);color:#58a6ff;border:1px solid rgba(88,166,255,0.3);border-radius:999px;padding:3px 10px;cursor:pointer;font-size:11px;';
+                        b.onclick = () => { ta.value = text; say('Loaded «' + label + '» — edit and Save to update.', null); };
+                        list.appendChild(b);
+                    };
+                    if (ENG && ENG.USER_IND_PRESET_MAMAX) mkBtn('MamaX (preset)', ENG.USER_IND_PRESET_MAMAX);
+                    const store = loadStore();
+                    for (const nm of Object.keys(store)) mkBtn(nm, String(store[nm]));
+                };
+                ov.querySelector('.uind-preset').onclick = () => {
+                    if (ENG && ENG.USER_IND_PRESET_MAMAX) { ta.value = ENG.USER_IND_PRESET_MAMAX; say('MamaX preset loaded — tune div / aSmooth / hMode / fftWin, then Save.', null); }
+                    else say('Engine not ready yet.', false);
+                };
+                ov.querySelector('.uind-save').onclick = () => {
+                    if (!ENG || typeof ENG.registerUserIndicator !== 'function') { say('Engine is not ready yet — try again in a second.', false); return; }
+                    let res = null;
+                    try { res = ENG.registerUserIndicator(ta.value); } catch (e) { say('Register failed: ' + e, false); return; }
+                    if (!res || !res.ok) { say('Errors: ' + (((res && res.errors) || ['unknown error']).join(' · ')), false); return; }
+                    const store = loadStore(); store[res.name] = ta.value; saveStore(store);
+                    say('Saved «' + res.name + '» — find it in the picker under Composite; in strategies: ' + res.name + '(...).' + (res.outputs[0] || ''), true);
+                    refreshList();
+                };
+                ov.querySelector('.uind-del').onclick = () => {
+                    const m = ta.value.match(/@indicator\s+([A-Za-z_][A-Za-z0-9_]*)/);
+                    const nm = m && m[1];
+                    if (!nm) { say('No @indicator Name in the text.', false); return; }
+                    try { if (ENG && ENG.unregisterUserIndicator) ENG.unregisterUserIndicator(nm); } catch (_) {}
+                    const store = loadStore(); delete store[nm]; saveStore(store);
+                    say('Deleted «' + nm + '».', true);
+                    refreshList();
+                };
+                const close = () => { try { ov.remove(); } catch (_) {} };
+                ov.querySelector('.uind-close').onclick = close;
+                ov.addEventListener('mousedown', (e) => { if (e.target === ov) close(); });
+                refreshList();
+                say('Write a definition or load the MamaX preset.', null);
+            }
             backdrop.querySelector('.ind-dsl-open').onclick = () => {
                 // V384: the Lab opened from the indicators — its marks are
                 // 'indicators'-owned (persistent).
                 try { window.__stratLabSource = { kind: 'indicators', owner: null }; } catch (_) {}
                 window._renderStrategyLab(backdrop, rerender, api);
             };
+            backdrop.querySelector('.ind-uind-open').onclick = () => { _openUindEditor(); };
 
             // V128: system cards → their settings views. The whole card is
             //   clickable (same as its gear button); there is deliberately NO
@@ -95731,6 +95800,7 @@ class ChartFactory {
             sinwma: 'Sine Weighted MA — smooth bell weights',
             // V454 — academic overlays
             mama: 'Ehlers MESA Adaptive — Hilbert homodyne alpha (Rocket Science for Traders, 1998)',
+            mamax: 'MAMA/FAMA with knobs (DSL composite primitive): mamax(fast, slow, div, aSmooth, mode, fftWin) — div = FAMA slow divisor (2 = classic), aSmooth = SuperSmoother on alpha (0 = off), mode 0 homodyne delta-phase / 1 homodyne period-law / 2 FFT Hilbert window (.mama/.fama/.alpha)',
             itr: 'Ehlers Instantaneous Trendline — alpha = 2/(dominant cycle+1)',
             btr: 'Ehlers 2-pole Butterworth — maximally flat low-pass (1930/2013)',
             bde: 'Brown linear smoothing — double exponential, one alpha (1963)',
@@ -117563,6 +117633,61 @@ CE.registerModule('chart-engine-app', ['ce-engine', 'chart-engine-adapters', 'ce
             classes: created,
             bridge: DSLB,
             types: () => DSL_SPECS.map(s => s.type),
+            // V494 — dynamic registration for user DSL composite
+            // indicators (called by the engine at register time; the
+            // brick then joins picker/settings/presets/restore like
+            // any built-in, with the settings panel generated from
+            // the definition's @param list).
+            addSpec(desc) {
+                try {
+                    const spec = {
+                        type: desc.type, label: desc.label, shortLabel: desc.shortLabel || desc.label,
+                        description: desc.description || '', category: desc.category || 'composite',
+                        panelMode: desc.panelMode || 'overlay', color: desc.color || '#888888',
+                        tags: desc.tags || ['user', 'dsl'],
+                        params: (desc.params || []).map((p) => {
+                            const o = { name: p.name, label: p.label, default: p.default };
+                            if (p.min != null) o.min = p.min;
+                            if (p.max != null) o.max = p.max;
+                            if (p.step != null) o.step = p.step;
+                            o.group = p.group || 'Calculation';
+                            return new _BP(o);
+                        }),
+                        inputs: [],
+                        outputs: (desc.outputs || []).map((o) => new _BO({ name: o.name, label: o.label || o.name, type: 'line', color: o.color || desc.color || '#888888' })),
+                        compute(params, inputs, count, ohlc) {
+                            const vals = (desc.params || []).map((p) => params[p.name]);
+                            const pk = DSLB.getter(ohlc, count, 'getUserIndSeries', [desc.indName, ...vals]);
+                            if (!pk) return null;
+                            const out = {};
+                            for (const o of (desc.outputs || [])) out[o.name] = DSLB.mapArr(pk[o.name], count);
+                            return out;
+                        },
+                    };
+                    const existing = DSL_SPECS.findIndex((s2) => s2.type === spec.type);
+                    if (existing >= 0) DSL_SPECS[existing] = spec; else DSL_SPECS.push(spec);
+                    const cls = createDSLBrick(spec);
+                    brickRegistry.register(spec.type, cls);
+                    try {
+                        const IT = (typeof INDICATOR_TYPES !== 'undefined') ? INDICATOR_TYPES : ((typeof window !== 'undefined') ? window.INDICATOR_TYPES : null);
+                        if (IT) IT[spec.type] = (cfg) => new cls(cfg);
+                    } catch (_e) {}
+                    created.push(cls);
+                    return true;
+                } catch (e) { try { console.error('[uind] addSpec failed', e); } catch (_) {} return false; }
+            },
+            removeSpec(type) {
+                try {
+                    const i = DSL_SPECS.findIndex((s2) => s2.type === type);
+                    if (i >= 0) DSL_SPECS.splice(i, 1);
+                    try { brickRegistry._bricks.delete(type); } catch (_) {}
+                    try {
+                        const IT = (typeof INDICATOR_TYPES !== 'undefined') ? INDICATOR_TYPES : ((typeof window !== 'undefined') ? window.INDICATOR_TYPES : null);
+                        if (IT) delete IT[type];
+                    } catch (_) {}
+                    return true;
+                } catch (_) { return false; }
+            },
             audit() {
                 const have = new Set(brickRegistry.list().map(b => b.type));
                 return DSL_SPECS.map(s => ({
@@ -117574,6 +117699,66 @@ CE.registerModule('chart-engine-app', ['ce-engine', 'chart-engine-adapters', 'ce
             },
         };
     } catch (_) { /* window missing in exotic embeds */ }
+
+    // V494c — EARLY user-indicator brick registration: descriptors for
+    //   the MamaX preset + persisted localStorage definitions register
+    //   HERE (bricks block — parse order before chart restore paths),
+    //   so saved layouts referencing uind_* bricks restore cleanly no
+    //   matter when restore fires. Only brick metadata is needed here
+    //   (names/ranges/outputs — regex mini-parse, no AST compile); the
+    //   engine compiles the definitions at load and re-registers
+    //   idempotently via addSpec.
+    try {
+        const _B494 = window.__dslBricksV388;
+        if (_B494 && typeof _B494.addSpec === 'function') {
+            const _pal494 = ['#ff9800', '#58a6ff', '#bc8cff', '#3fb950', '#f778ba', '#79c0ff', '#d29922', '#56d4dd'];
+            const _mini494 = (txt) => {
+                let nm = null; const params = [], outputs = [];
+                const num = '-?(?:\\d+\\.?\\d*|\\.\\d+)(?:[eE][+-]?\\d+)?';
+                const pRe = new RegExp('^@param\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*=\\s*(' + num + ')\\s*(?:\\[\\s*(?:(' + num + ')\\s*\\.\\.\\s*(' + num + ')(?:\\s+step\\s+(' + num + '))?|(' + num + ')\\s*,\\s*(' + num + ')(?:\\s*,\\s*(' + num + '))?)\\s*\\])?\\s*(.*)$');
+                for (const raw of String(txt || '').split(/\r?\n/)) {
+                    const line = raw.trim();
+                    let m;
+                    if (!nm && (m = /^@indicator\s+([A-Za-z_][A-Za-z0-9_]*)$/.exec(line))) nm = m[1];
+                    else if ((m = pRe.exec(line))) {
+                        const p = { name: m[1], label: (m[9] || '').trim() || m[1], default: parseFloat(m[2]), group: 'Calculation' };
+                        const mn = m[3] !== undefined ? m[3] : m[6], mx = m[4] !== undefined ? m[4] : m[7], st = m[5] !== undefined ? m[5] : m[8];
+                        if (mn !== undefined) p.min = parseFloat(mn);
+                        if (mx !== undefined) p.max = parseFloat(mx);
+                        if (st !== undefined) p.step = parseFloat(st);
+                        params.push(p);
+                    } else if ((m = /^(?:out|output)\s+([A-Za-z_][A-Za-z0-9_]*)\s*=/.exec(line))) {
+                        outputs.push({ name: m[1], label: m[1], color: _pal494[outputs.length % _pal494.length] });
+                    }
+                }
+                if (!nm || !outputs.length) return null;
+                return { type: 'uind_' + nm, indName: nm, label: nm, shortLabel: nm,
+                    description: 'User DSL composite indicator "' + nm + '" — outputs: ' + outputs.map((o) => o.name).join(', ') + '.',
+                    category: 'composite', panelMode: 'overlay', color: _pal494[0], tags: ['user', 'dsl', 'composite'],
+                    params, outputs };
+            };
+            const _preset494 = _mini494([
+                '@indicator MamaX',
+                '@param fast = 0.5 [0.05, 1, 0.05] Fast limit',
+                '@param slow = 0.05 [0.01, 0.5, 0.01] Slow limit',
+                '@param div = 2 [1, 30, 0.5] FAMA slow divisor (2 = classic 0.5*alpha)',
+                '@param aSmooth = 0 [0, 40, 1] Alpha SuperSmoother length (0 = off)',
+                '@param hMode = 0 [0, 2, 1] Alpha engine: 0 homodyne delta-phase, 1 homodyne period-law, 2 FFT Hilbert window',
+                '@param fftWin = 128 [32, 512, 32] FFT window (engine 2 only)',
+                'out mama = mamax(fast, slow, div, aSmooth, hMode, fftWin).mama',
+                'out fama = mamax(fast, slow, div, aSmooth, hMode, fftWin).fama',
+                'out alpha = mamax(fast, slow, div, aSmooth, hMode, fftWin).alpha',
+            ].join('\n'));
+            if (_preset494) { try { _B494.addSpec(_preset494); } catch (_) {} }
+            try {
+                const _store494 = JSON.parse(localStorage.getItem('ce_dsl_user_indicators_v1') || '{}') || {};
+                for (const _nm494 of Object.keys(_store494)) {
+                    const _d494 = _mini494(String(_store494[_nm494]));
+                    if (_d494) { try { _B494.addSpec(_d494); } catch (_) {} }
+                }
+            } catch (_) {}
+        }
+    } catch (_) { /* early uind registration is best-effort */ }
 })();
 </script>
 
@@ -135534,12 +135719,205 @@ const _OP_BSV = new Map([['rsi',0], ['atr',1], ['chop',2], ['cmf',3], ['coppock'
   ['rma',90], ['trima',91], ['fibwma',92], ['rainbow',93], ['kairi',94],
   ['seosc',95], ['pgo',96], ['vixfix',97], ['fdi',98], ['spear',99],
   ['chaosc',100], ['heikin',101], ['pivots',102], ['fractal',103], ['facil',104],
-  ['parkvol',105], ['env',106], ['cvol',107], ['sinewave',108], ['prank',109], ['oef', 110], ['frama', 111], ['rema', 112], ['evwma', 113], ['macd', 114], ['bb', 115], ['kc', 116], ['ppo', 117], ['pvo', 118], ['stochf', 119], ['kvo', 120], ['ichimoku', 121], ['alligator', 122], ['wavetrend', 123], ['elderray', 124], ['adx', 125], ['stoch', 126], ['supertrend', 127], ['donchian', 128], ['aroon', 129], ['stoch_rsi', 130], ['chandelier', 131], ['fisher', 132], ['vi', 133], ['rvi', 134], ['rwi', 135], ['td_seq', 136], ['tdrp', 137], ['cam', 138], ['safezone', 139], ['ckstop', 140]]);
+  ['parkvol',105], ['env',106], ['cvol',107], ['sinewave',108], ['prank',109], ['oef', 110], ['frama', 111], ['rema', 112], ['evwma', 113], ['macd', 114], ['bb', 115], ['kc', 116], ['ppo', 117], ['pvo', 118], ['stochf', 119], ['kvo', 120], ['ichimoku', 121], ['alligator', 122], ['wavetrend', 123], ['elderray', 124], ['adx', 125], ['stoch', 126], ['supertrend', 127], ['donchian', 128], ['aroon', 129], ['stoch_rsi', 130], ['chandelier', 131], ['fisher', 132], ['vi', 133], ['rvi', 134], ['rwi', 135], ['td_seq', 136], ['tdrp', 137], ['cam', 138], ['safezone', 139], ['ckstop', 140], ['mamax', 141]]);
 const _OP_DISPATCH = new Map([['rsi',0], ['ema',1], ['sma',2], ['wma',3], ['vwma',4], ['hma',5], ['dema',6], ['tema',7], ['kama',8], ['atr',9], ['zig_dir',10], ['zig_pct',11], ['entropy',12], ['hurst',13], ['ppo',14], ['atr_pct',15], ['vol',16], ['volatility',17], ['strat_vol',18], ['strategy_vol',19], ['stochf',20], ['mass_index',21], ['bop',22], ['eom',23], ['kvo',24], ['force_index',25], ['ichimoku',26], ['alligator',27], ['wavetrend',28], ['cmo',29], ['qstick',30], ['smi',31], ['kst',32], ['pvo',33], ['ulcer',34], ['crsi',35], ['elderray',36], ['cog',37], ['cfo',38], ['mcgd',39], ['ssf',40], ['sinwma',41], ['mama',42], ['itr',43], ['btr',44], ['bde',45], ['hpt',46], ['tsn',47], ['sgv',48], ['sp15',49], ['lvs',50], ['nw',51], ['inertia',52], ['vhf',53], ['pfe',54], ['pno',55], ['hilo',56], ['asi',57], ['r2',58], ['gapo',59], ['yz',60], ['psr',61], ['vr',62], ['pe',63], ['mk',64], ['tii',65], ['vidya',66], ['laguerre',67], ['roof',68], ['ifish',69], ['ac',70], ['rwi',71], ['td_seq',72], ['tdrp',73], ['cam',74], ['safezone',75], ['ckstop',76], ['sqzmom',77], ['nvi',78], ['pvi',79], ['vwap',80], ['obv',81], ['kalman',82], ['macd',83], ['bb',84], ['adx',85], ['cci',86], ['mfi',87], ['stoch',88], ['roc',89], ['mom',90], ['willr',91], ['psar',92], ['supertrend',93], ['donchian',94], ['kc',95], ['aroon',96], ['tsi',97], ['chop',98], ['uo',99], ['cmf',100], ['coppock',101], ['stoch_rsi',102], ['ao',103], ['stc',104], ['alma',105], ['zlema',106], ['t3',107], ['ad',108], ['trix',109], ['er',110], ['pvt',111], ['rvol',112], ['bbw',113], ['chandelier',114], ['fisher',115], ['vi',116], ['rvi',117], ['cross_up',118], ['cross_down',119], ['cross',120], ['crossed',121], ['crossed_up',122], ['crossed_down',123], ['cloud_top',124], ['cloud_bot',125], ['in_cloud',126], ['above_cloud',127], ['below_cloud',128], ['sum',129], ['avg',130], ['stdev',131], ['highest',132], ['lowest',133], ['min',134], ['max',135], ['change',136], ['pct_change',137], ['above_zone',138], ['below_zone',139], ['cross_up_zone',140], ['cross_down_zone',141], ['bars_since',142], ['count',143], ['all',144], ['any',145], ['abs',146], ['sqrt',147], ['pow',148], ['log',149], ['exp',150], ['floor',151], ['ceil',152], ['round',153], ['clamp',154], ['clip',155], ['sign',156], ['linreg',157], ['slope',158], ['vwlr',159], ['vwls',160], ['range_pos',161], ['avwap',162], ['dpo',163], ['zscore',164], ['correlation',165], ['median',166], ['tr',167], ['all_of',168], ['any_of',169], ['none_of',170], ['n_of',171], ['at_least',172], ['xor',173], ['iff',174], ['if',175], ['rising',176], ['falling',177], ['value_when',178], ['near',179], ['between',180], ['breakout',181], ['breakdown',182], ['new_high',183], ['new_low',184], ['bars_since_high',185], ['bars_since_low',186], ['pivot_high',187], ['pivot_low',188], ['bullish_divergence',189], ['bearish_divergence',190], ['is_doji',191], ['is_hammer',192], ['is_shooting_star',193], ['is_engulfing_bull',194], ['is_engulfing_bear',195], ['is_marubozu',196], ['is_inside_bar',197], ['is_outside_bar',198], ['is_bullish_harami',199], ['is_bearish_harami',200], ['is_piercing',201], ['is_dark_cloud',202], ['is_three_white_soldiers',203], ['is_three_black_crows',204], ['is_tweezer_bottom',205], ['is_tweezer_top',206], ['gap_up',207], ['gap_down',208], ['uptrend',209], ['downtrend',210], ['sideways',211], ['higher_high',212], ['lower_low',213], ['is_volatile',214], ['is_quiet',215], ['squeeze',216],
   ['rma',217], ['trima',218], ['fibwma',219], ['rainbow',220], ['kairi',221],
   ['seosc',222], ['pgo',223], ['vixfix',224], ['fdi',225], ['spear',226],
   ['chaosc',227], ['heikin',228], ['pivots',229], ['fractal',230], ['facil',231],
-  ['parkvol',232], ['env',233], ['cvol',234], ['sinewave',235], ['prank',236], ['oef',237], ['frama',238], ['rema',239], ['evwma',240]]);
+  ['parkvol',232], ['env',233], ['cvol',234], ['sinewave',235], ['prank',236], ['oef',237], ['frama',238], ['rema',239], ['evwma',240], ['mamax',241]]);
+
+// ═══════════════════════════════════════════════════════════════════
+// V494 — USER COMPOSITE INDICATORS (DSL-authored) + MAMAX primitive.
+// A user indicator is a text definition:
+//   @indicator Name
+//   @param fast = 0.5 [0.05..1 step 0.05] Fast limit
+//   out mama = mamax(fast, slow, div, aSmooth, hMode, fftWin).mama
+//   out fama = mamax(fast, slow, div, aSmooth, hMode, fftWin).fama
+// @param lines become the chart brick's settings panel (auto-generated
+// via window.__dslBricksV388.addSpec); outputs become chart lines AND
+// strategy-callable props (Name(...).out; bare Name(...) = first out).
+// Output expressions are ordinary strategy-DSL expressions evaluated
+// per bar by the runner (series getters cached as usual); @param names
+// and EARLIER output names are substituted at build time. Definitions
+// persist in localStorage (UI editor) and re-register at engine load.
+const USER_IND_DEFS = new Map();   // name → {name, params:[{name,label,default,min,max,step,group}], outputs:[{name,ast}], text}
+
+function __uindParseExpr494(text) {
+  const _lx = new Lexer(String(text));
+  const _ps = new Parser(_lx.tokenize());
+  return _ps.parseExpression();
+}
+
+function __uindParseDef494(text) {
+  const errors = [];
+  const def = { name: null, params: [], outputs: [], text: String(text || '') };
+  const _num = '-?(?:\\d+\\.?\\d*|\\.\\d+)(?:[eE][+-]?\\d+)?';
+  const _paramRe = new RegExp('^@param\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*=\\s*(' + _num + ')\\s*(?:\\[\\s*(?:(' + _num + ')\\s*\\.\\.\\s*(' + _num + ')(?:\\s+step\\s+(' + _num + '))?|(' + _num + ')\\s*,\\s*(' + _num + ')(?:\\s*,\\s*(' + _num + '))?)\\s*\\])?\\s*(.*)$');   // V494c — bracket accepts canonical DSL [min, max, step] AND [min..max step s]; groups: 3/4/5 range, 6/7/8 comma, 9 label
+  const _outRe = /^(?:out|output)\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.+)$/;
+  const _indRe = /^@indicator\s+([A-Za-z_][A-Za-z0-9_]*)$/;
+  const lines = String(text || '').split(/\r?\n/);
+  const _pNames = new Set(), _oNames = new Set();
+  lines.forEach((raw, li) => {
+    const line = raw.trim();
+    if (!line || line.startsWith('#') || line.startsWith('//')) return;
+    let m;
+    if ((m = _indRe.exec(line))) {
+      if (def.name) errors.push('line ' + (li + 1) + ': duplicate @indicator');
+      def.name = m[1];
+    } else if ((m = _paramRe.exec(line))) {
+      const nm = m[1];
+      if (_pNames.has(nm)) { errors.push('line ' + (li + 1) + ': duplicate @param ' + nm); return; }
+      _pNames.add(nm);
+      const p = { name: nm, label: (m[9] || '').trim() || nm, default: parseFloat(m[2]), group: 'Calculation' };
+      const _mn494 = m[3] !== undefined ? m[3] : m[6];
+      const _mx494 = m[4] !== undefined ? m[4] : m[7];
+      const _st494 = m[5] !== undefined ? m[5] : m[8];
+      if (_mn494 !== undefined) p.min = parseFloat(_mn494);
+      if (_mx494 !== undefined) p.max = parseFloat(_mx494);
+      if (_st494 !== undefined) p.step = parseFloat(_st494);
+      def.params.push(p);
+    } else if ((m = _outRe.exec(line))) {
+      const nm = m[1];
+      if (_oNames.has(nm)) { errors.push('line ' + (li + 1) + ': duplicate out ' + nm); return; }
+      _oNames.add(nm);
+      try { def.outputs.push({ name: nm, ast: __uindParseExpr494(m[2]) }); }
+      catch (e) { errors.push('line ' + (li + 1) + ': cannot parse expression for out ' + nm + ' — ' + (e && e.message ? String(e.message).split('\n')[0] : e)); }
+    } else {
+      errors.push('line ' + (li + 1) + ': unrecognized line (expected @indicator / @param / out)');
+    }
+  });
+  if (!def.name) errors.push('missing @indicator Name line');
+  if (!def.outputs.length) errors.push('no out lines — an indicator needs at least one output');
+  for (const pn of _pNames) if (_oNames.has(pn)) errors.push('name ' + pn + ' is both a @param and an out — rename one');
+  return { def, errors };
+}
+
+function __uindClone494(node) {
+  if (!node || typeof node !== 'object') return node;
+  if (Array.isArray(node)) return node.map((x) => __uindClone494(x));
+  const out = {};
+  for (const k of Object.keys(node)) {
+    // skip evaluator cache slots (__rsvR/__nsR/__rsvS/__nsS...) — they
+    // create cycles (node -> runner -> _nsNodes -> node) once a node
+    // has been evaluated, and must never be cloned into a fresh AST
+    if (k.startsWith('__') || k === '_nsBuilding') continue;
+    out[k] = __uindClone494(node[k]);
+  }
+  return out;
+}
+
+function __uindSubst494(node, paramVals, outAsts) {
+  if (!node || typeof node !== 'object') return node;
+  if (Array.isArray(node)) return node.map((x) => __uindSubst494(x, paramVals, outAsts));
+  if (node.type === 'Identifier' && typeof node.name === 'string') {
+    if (paramVals && paramVals.has(node.name)) return { type: 'Number', value: paramVals.get(node.name) };
+    if (outAsts && outAsts.has(node.name)) return __uindClone494(outAsts.get(node.name));
+  }
+  const out = {};
+  for (const k of Object.keys(node)) {
+    // never rewrite a call's callee — substitution applies to arg position
+    out[k] = (node.type === 'Call' && k === 'callee')
+      ? ((node[k] && typeof node[k] === 'object') ? __uindClone494(node[k]) : node[k])
+      : __uindSubst494(node[k], paramVals, outAsts);
+  }
+  return out;
+}
+
+function __uindBrickDesc494(def) {
+  const palette = ['#ff9800', '#58a6ff', '#bc8cff', '#3fb950', '#f778ba', '#79c0ff', '#d29922', '#56d4dd'];
+  return {
+    type: 'uind_' + def.name, indName: def.name,
+    label: def.name, shortLabel: def.name,
+    description: 'User DSL composite indicator "' + def.name + '" — outputs: ' + def.outputs.map((o) => o.name).join(', ') + '.',
+    category: 'composite', panelMode: 'overlay', color: palette[0],
+    tags: ['user', 'dsl', 'composite'],
+    params: def.params.map((p) => ({ name: p.name, label: p.label, default: p.default, min: p.min, max: p.max, step: p.step, group: p.group })),
+    outputs: def.outputs.map((o, i) => ({ name: o.name, label: o.name, color: palette[i % palette.length] })),
+  };
+}
+
+function __uindSyncChart494(def) {
+  try {
+    const B = (typeof window !== 'undefined') ? window.__dslBricksV388 : null;
+    if (!B || typeof B.addSpec !== 'function') return false;
+    return B.addSpec(__uindBrickDesc494(def));
+  } catch (_) { return false; }
+}
+
+function registerUserIndicatorV494(text) {
+  const { def, errors } = __uindParseDef494(text);
+  if (def.name && KNOWN_FUNCTION_NAMES.has(def.name) && !USER_IND_DEFS.has(def.name)) {
+    errors.push('"' + def.name + '" collides with a built-in DSL function — pick another @indicator name');
+  }
+  if (errors.length || !def.name) return { ok: false, errors: errors.length ? errors : ['invalid definition'] };
+  USER_IND_DEFS.set(def.name, def);
+  try { KNOWN_FUNCTION_NAMES.add(def.name); } catch (_) {}
+  try { if (typeof StrategyRunner !== 'undefined') StrategyRunner.PACK_CALLS.add(def.name); } catch (_) {}
+  __uindSyncChart494(def);
+  return { ok: true, name: def.name, outputs: def.outputs.map((o) => o.name), params: def.params.map((p) => p.name) };
+}
+
+function unregisterUserIndicatorV494(name) {
+  const had = USER_IND_DEFS.delete(name);
+  if (had) {
+    try { KNOWN_FUNCTION_NAMES.delete(name); } catch (_) {}
+    try { if (typeof StrategyRunner !== 'undefined') StrategyRunner.PACK_CALLS.delete(name); } catch (_) {}
+    try {
+      const B = (typeof window !== 'undefined') ? window.__dslBricksV388 : null;
+      if (B && typeof B.removeSpec === 'function') B.removeSpec('uind_' + name);
+    } catch (_) {}
+  }
+  return had;
+}
+
+const USER_IND_PRESET_MAMAX_V494 = [
+  '@indicator MamaX',
+  '@param fast = 0.5 [0.05, 1, 0.05] Fast limit',
+  '@param slow = 0.05 [0.01, 0.5, 0.01] Slow limit',
+  '@param div = 2 [1, 30, 0.5] FAMA slow divisor (2 = classic 0.5*alpha)',
+  '@param aSmooth = 0 [0, 40, 1] Alpha SuperSmoother length (0 = off)',
+  '@param hMode = 0 [0, 2, 1] Alpha engine: 0 homodyne delta-phase, 1 homodyne period-law, 2 FFT Hilbert window',
+  '@param fftWin = 128 [32, 512, 32] FFT window (engine 2 only)',
+  'out mama = mamax(fast, slow, div, aSmooth, hMode, fftWin).mama',
+  'out fama = mamax(fast, slow, div, aSmooth, hMode, fftWin).fama',
+  'out alpha = mamax(fast, slow, div, aSmooth, hMode, fftWin).alpha',
+].join('\n');
+
+// Iterative radix-2 FFT (Cooley–Tukey), in-place on Float64Arrays.
+// invert=true applies the 1/N scaling (the inverse transform).
+function _uindFFT494(re, im, invert) {
+  const n = re.length;
+  for (let i = 1, j = 0; i < n; i++) {
+    let bit = n >> 1;
+    for (; j & bit; bit >>= 1) j ^= bit;
+    j ^= bit;
+    if (i < j) {
+      const tr = re[i]; re[i] = re[j]; re[j] = tr;
+      const ti = im[i]; im[i] = im[j]; im[j] = ti;
+    }
+  }
+  for (let len = 2; len <= n; len <<= 1) {
+    const ang = (2 * Math.PI / len) * (invert ? 1 : -1);
+    const wr = Math.cos(ang), wi = Math.sin(ang);
+    for (let i = 0; i < n; i += len) {
+      let cwr = 1, cwi = 0;
+      const half = len >> 1;
+      for (let j = 0; j < half; j++) {
+        const ur = re[i + j], ui = im[i + j];
+        const xr = re[i + j + half], xi = im[i + j + half];
+        const vr = xr * cwr - xi * cwi;
+        const vi = xr * cwi + xi * cwr;
+        re[i + j] = ur + vr; im[i + j] = ui + vi;
+        re[i + j + half] = ur - vr; im[i + j + half] = ui - vi;
+        const nwr = cwr * wr - cwi * wi;
+        cwi = cwr * wi + cwi * wr;
+        cwr = nwr;
+      }
+    }
+  }
+  if (invert) { for (let i = 0; i < n; i++) { re[i] /= n; im[i] /= n; } }
+}
+
 class StrategyRunner {
   constructor(ast, ohlcvData, options = {}) {
     this.ast = ast;
@@ -138728,6 +139106,169 @@ class StrategyRunner {
       mPrev = m; fPrev = f; phPrev = ph;
     }
     this._xsPut('mama', key, pack);
+    return pack;
+  }
+
+  // V494 — MAMA/FAMA with exposed knobs (the "modify the mama/fama
+  //   lines" family): div = FAMA slow divisor (classic 0.5α ⇔ div 2),
+  //   aSmooth = SuperSmoother length applied to the α series (0/<2 =
+  //   off), mode = α engine: 0 homodyne Δphase (Ehlers 1998 —
+  //   bit-identical to getMamaSeries at div=2/aSmooth=0), 1 homodyne
+  //   period-law α = clamp(2/(smoothPeriod+1), slow..fast) (no Δphase
+  //   stair-steps), 2 trailing-window FFT Hilbert (Hann window over
+  //   the detrended cycle → analytic phase → instantaneous period →
+  //   period-law α; causal — only trailing bars are read).
+  //   Pack {mama, fama, alpha}.
+  getMamaXSeries(fastLimit, slowLimit, divIn, aSmoothIn, modeIn, fftWinIn) {
+    const fl = Number.isFinite(fastLimit) ? Math.min(1, Math.max(0.01, fastLimit)) : 0.5;
+    const sl = Number.isFinite(slowLimit) ? Math.min(fl, Math.max(0.001, slowLimit)) : 0.05;
+    const div = Number.isFinite(divIn) ? Math.min(50, Math.max(1, divIn)) : 2;
+    const aSm = Number.isFinite(aSmoothIn) ? Math.min(200, Math.max(0, Math.round(aSmoothIn))) : 0;
+    const mode = Number.isFinite(modeIn) ? Math.min(2, Math.max(0, Math.round(modeIn))) : 0;
+    const fftW = Number.isFinite(fftWinIn) ? Math.min(512, Math.max(32, Math.round(fftWinIn))) : 128;
+    const key = `mamax_${fl}_${sl}_${div}_${aSm}_${mode}_${fftW}`;
+    if (this._u28Series[key]) return this._u28Series[key];
+    { const _xc = this._xsTake('mamax', key); if (_xc) { this._u28Series[key] = _xc; return _xc; } }
+
+    const n = this.data.length;
+    const mama = new Float64Array(n).fill(NaN);
+    const fama = new Float64Array(n).fill(NaN);
+    const alphaRaw = new Float64Array(n).fill(NaN);
+    const pack = { mama, fama, alpha: alphaRaw };
+    this._u28Series[key] = pack;
+    let seedIdx = 6;
+    if (n < 7) return pack;
+
+    if (mode === 2) {
+      // FFT Hilbert over a trailing Hann window of the detrended cycle
+      // (SuperSmoother(10) − SuperSmoother(40), both causal).
+      seedIdx = fftW - 1;
+      const fastS = this.getSsfSeries(10), slowS = this.getSsfSeries(40);
+      const cyc = new Float64Array(n);
+      for (let i = 0; i < n; i++) cyc[i] = fastS[i] - slowS[i];
+      const W = fftW;
+      let N = 1; while (N < W) N <<= 1;
+      const win = new Float64Array(W);
+      for (let k = 0; k < W; k++) win[k] = 0.5 - 0.5 * Math.cos((2 * Math.PI * k) / (W - 1));
+      const re = new Float64Array(N), im = new Float64Array(N);
+      let prevPhase = null, perPrev = 0, spPrev = 0;
+      for (let i = W - 1; i < n; i++) {
+        let mean = 0;
+        for (let k = 0; k < W; k++) mean += cyc[i - W + 1 + k];
+        mean /= W;
+        re.fill(0); im.fill(0);
+        for (let k = 0; k < W; k++) re[k] = (cyc[i - W + 1 + k] - mean) * win[k];
+        _uindFFT494(re, im, false);
+        for (let k = 1; k < N / 2; k++) { re[k] *= 2; im[k] *= 2; }
+        for (let k = N / 2 + 1; k < N; k++) { re[k] = 0; im[k] = 0; }
+        _uindFFT494(re, im, true);
+        const ph = Math.atan2(im[W - 1], re[W - 1]);
+        if (prevPhase !== null) {
+          let d = ph - prevPhase;
+          while (d > Math.PI) d -= 2 * Math.PI;
+          while (d < -Math.PI) d += 2 * Math.PI;
+          let per = perPrev;
+          if (Math.abs(d) > 1e-9) per = (2 * Math.PI) / Math.abs(d);
+          if (perPrev > 0) {
+            if (per > 1.5 * perPrev) per = 1.5 * perPrev;
+            if (per < 0.67 * perPrev) per = 0.67 * perPrev;
+          }
+          if (per < 6) per = 6;
+          if (per > 50) per = 50;
+          const sp = 0.33 * per + 0.67 * spPrev;
+          alphaRaw[i] = Math.max(sl, Math.min(fl, 2 / (sp + 1)));
+          perPrev = per; spPrev = sp;
+        }
+        prevPhase = ph;
+      }
+    } else {
+      const H = this._getEhlersHomo();
+      let phPrev = NaN;
+      for (let i = 6; i < n; i++) {
+        if (mode === 1) {
+          const sp = H.smoothPeriod[i];
+          if (isFinite(sp)) alphaRaw[i] = Math.max(sl, Math.min(fl, 2 / (sp + 1)));
+        } else {
+          const ph = H.phase[i];
+          if (phPrev !== phPrev) { phPrev = ph; continue; }   // seed bar — no α yet (parity with getMamaSeries)
+          const deltaphase = Math.max(1, phPrev - ph);
+          alphaRaw[i] = Math.max(sl, fl / deltaphase);
+          phPrev = ph;
+        }
+      }
+    }
+
+    // α smoothing — Ehlers SuperSmoother recurrence (identical
+    // coefficients/seeding to getSsfSeries) over the α series itself.
+    if (aSm >= 2) {
+      const x = (1.414 * Math.PI) / aSm;
+      const a = Math.exp(-x);
+      const b = 2 * a * Math.cos(x);
+      const c1 = 1 - b + a * a, c2 = b, c3 = -a * a;
+      let s1 = NaN, s2 = NaN, pv = NaN;
+      for (let i = 0; i < n; i++) {
+        const v = alphaRaw[i];
+        if (!isFinite(v)) continue;
+        if (!isFinite(s1)) { s1 = v; pv = v; continue; }
+        if (!isFinite(s2)) { s2 = (s1 + v) / 2; pv = v; alphaRaw[i] = Math.min(1, Math.max(0.001, s2)); continue; }
+        const s = c1 * (v + pv) / 2 + c2 * s1 + c3 * s2;
+        pv = v; s2 = s1; s1 = s;
+        alphaRaw[i] = Math.min(1, Math.max(0.001, s));
+      }
+    }
+
+    let mPrev = NaN, fPrev = NaN;
+    for (let i = seedIdx; i < n; i++) {
+      const price = this.data[i].close;
+      const a = alphaRaw[i];
+      if (!isFinite(mPrev)) {   // seed bar (parity with getMamaSeries)
+        mama[i] = price; fama[i] = price; mPrev = price; fPrev = price;
+        continue;
+      }
+      if (!isFinite(a)) { mama[i] = mPrev; fama[i] = fPrev; continue; }
+      const m = a * price + (1 - a) * mPrev;
+      const fa = a / div;
+      const f = fa * m + (1 - fa) * fPrev;
+      mama[i] = m; fama[i] = f;
+      mPrev = m; fPrev = f;
+    }
+    this._xsPut('mamax', key, pack);
+    return pack;
+  }
+
+  // V494 — user composite indicator pack (see USER_IND_DEFS / register).
+  // Params are baked into cloned ASTs (Number substitution) and earlier
+  // outputs are visible to later ones; each output evaluates per-bar
+  // through the ordinary expression evaluator, so semantics match the
+  // same expression written inline in a strategy.
+  getUserIndSeries(name, ...vals) {
+    const def = USER_IND_DEFS.get(name);
+    if (!def) return null;
+    const n = this.data.length;
+    const pv = def.params.map((p, i) => { const v = Number(vals[i]); return isFinite(v) ? v : p.default; });
+    const key = 'uind_' + name + '_' + pv.join('_');
+    if (this._u28Series[key]) return this._u28Series[key];
+    { const _xc = this._xsTake('uind', key); if (_xc) { this._u28Series[key] = _xc; return _xc; } }
+    const pack = {};
+    this._u28Series[key] = pack;
+    const paramMap = new Map(def.params.map((p, i) => [p.name, pv[i]]));
+    const outAsts = new Map();
+    const savedBar = this.currentBar;
+    try {
+      for (const o of def.outputs) {
+        const ast = __uindSubst494(o.ast, paramMap, outAsts);
+        outAsts.set(o.name, ast);
+        const arr = new Float64Array(n).fill(NaN);
+        for (let i = 0; i < n; i++) {
+          this.currentBar = i;
+          let v;
+          try { v = this.evaluateNode(ast); } catch (_e) { v = NaN; }
+          arr[i] = (typeof v === 'number' && isFinite(v)) ? v : (v === true ? 1 : (v === false ? 0 : NaN));
+        }
+        pack[o.name] = arr;
+      }
+    } finally { this.currentBar = savedBar; }
+    this._xsPut('uind', key, pack);
     return pack;
   }
 
@@ -143715,6 +144256,26 @@ class StrategyRunner {
 
       // ── V454: academic overlays (scalar resolution — same getters the
       // dispatch and the chart bricks read; the cross family stays exact) ──
+      if (name === 'mamax') {
+        const s = this._rsvPure(exprNode, () => this.getMamaXSeries(
+          args[0] ? this.extractNumber(this.evaluateNode(args[0])) : 0.5,
+          args[1] ? this.extractNumber(this.evaluateNode(args[1])) : 0.05,
+          args[2] ? this.extractNumber(this.evaluateNode(args[2])) : 2,
+          args[3] ? this.extractNumber(this.evaluateNode(args[3])) : 0,
+          args[4] ? this.extractNumber(this.evaluateNode(args[4])) : 0,
+          args[5] ? this.extractNumber(this.evaluateNode(args[5])) : 128).mama);
+        return s[barIndex] ?? NaN;
+      }
+      // V494 — user composite indicators: scalar call = first output.
+      if (typeof USER_IND_DEFS !== 'undefined' && USER_IND_DEFS.has(name)) {
+        const _def494 = USER_IND_DEFS.get(name);
+        const _vals494 = (args || []).map((a) => this.extractNumber(this.evaluateNode(a)));
+        const _s494 = this._rsvPure(exprNode, () => {
+          const _pk494 = this.getUserIndSeries(name, ..._vals494);
+          return _pk494 ? _pk494[_def494.outputs[0].name] : null;
+        });
+        return _s494 ? (_s494[barIndex] ?? NaN) : NaN;
+      }
       if (name === 'mama') {
         const s = this._rsvPure(exprNode, () => this.getMamaSeries(
           args[0] ? this.extractNumber(this.evaluateNode(args[0])) : 0.5,
@@ -145651,6 +146212,7 @@ class StrategyRunner {
       }
       // V454 — academic overlays (price-scale curves, same NaN→close
       // convention as the ssf group; bit-identical getters everywhere).
+      case 141: /* mamax */
       case 26: /* mama */
       case 27: /* itr */
       case 28: /* btr */
@@ -145665,6 +146227,13 @@ class StrategyRunner {
         if (name === 'mama') _a = this.getMamaSeries(
             args[0] ? this.extractNumber(this.evaluateNode(args[0])) : 0.5,
             args[1] ? this.extractNumber(this.evaluateNode(args[1])) : 0.05).mama;
+        else if (name === 'mamax') _a = this.getMamaXSeries(
+            args[0] ? this.extractNumber(this.evaluateNode(args[0])) : 0.5,
+            args[1] ? this.extractNumber(this.evaluateNode(args[1])) : 0.05,
+            args[2] ? this.extractNumber(this.evaluateNode(args[2])) : 2,
+            args[3] ? this.extractNumber(this.evaluateNode(args[3])) : 0,
+            args[4] ? this.extractNumber(this.evaluateNode(args[4])) : 0,
+            args[5] ? this.extractNumber(this.evaluateNode(args[5])) : 128).mama;
         else if (name === 'itr') _a = this.getItrSeries().line;
         else if (name === 'btr') _a = this.getBtrSeries(this.resolvePeriodArg(args[0], 10));
         else if (name === 'bde') _a = this.getBdeSeries(this.resolvePeriodArg(args[0], 10));
@@ -146912,6 +147481,29 @@ class StrategyRunner {
         return out;
       }
 
+      // ── V494: MAMAX pack props (mama/fama/alpha) — same arg defaults
+      // and NaN passthrough as the scalar mamax() resolution.
+      if (name === 'mamax') {
+        if (prop !== 'mama' && prop !== 'fama' && prop !== 'alpha') return null;
+        const fl = args[0] ? this.extractNumber(this.evaluateNode(args[0])) : 0.5;
+        const sl = args[1] ? this.extractNumber(this.evaluateNode(args[1])) : 0.05;
+        const dv = args[2] ? this.extractNumber(this.evaluateNode(args[2])) : 2;
+        const asm = args[3] ? this.extractNumber(this.evaluateNode(args[3])) : 0;
+        const md = args[4] ? this.extractNumber(this.evaluateNode(args[4])) : 0;
+        const fw = args[5] ? this.extractNumber(this.evaluateNode(args[5])) : 128;
+        const _pk = 'mamax|' + prop + '|' + fl + '|' + sl + '|' + dv + '|' + asm + '|' + md + '|' + fw;
+        { const _xc = this._xsTake('pack', _pk); if (_xc) return _xc; }
+        const pack = this.getMamaXSeries(fl, sl, dv, asm, md, fw);
+        const src = pack[prop];
+        const out = new Float64Array(n);
+        for (let i = 0; i < n; i++) {
+          const v = src[i];
+          out[i] = (v === undefined || v === null) ? NaN : v;
+        }
+        this._xsPut('pack', _pk, out);
+        return out;
+      }
+
       // ── V482: ITR pair — scalar dispatch extracts .line only, and itr
       // was missing from PACK_CALLS, so .line/.trigger died in cross
       // contexts. Mirror the _rsvPure scalar resolution (raw getter
@@ -147338,6 +147930,23 @@ class StrategyRunner {
         for (let i = 0; i < n; i++) out[i] = src[i] ?? 0;
         this._xsPut('pack', _pk, out);
         return out;
+      }
+      // V494 — user composite indicators: prop = output name (the
+      // PropertyAccess gate already required PACK_CALLS membership,
+      // added at registration).
+      if (typeof USER_IND_DEFS !== 'undefined' && USER_IND_DEFS.has(name)) {
+        const _def494 = USER_IND_DEFS.get(name);
+        if (!_def494.outputs.some((o) => o.name === prop)) return null;
+        const _vals494 = (args || []).map((a) => this.extractNumber(this.evaluateNode(a)));
+        const _pk494 = 'uind|' + name + '|' + prop + '|' + _vals494.join(',');
+        { const _xc = this._xsTake('pack', _pk494); if (_xc) return _xc; }
+        const _pack494 = this.getUserIndSeries(name, ..._vals494);
+        if (!_pack494 || !_pack494[prop]) return null;
+        const _src494 = _pack494[prop];
+        const _out494 = new Float64Array(n);
+        for (let i = 0; i < n; i++) { const _v = _src494[i]; _out494[i] = (_v === undefined || _v === null) ? NaN : _v; }
+        this._xsPut('pack', _pk494, _out494);
+        return _out494;
       }
     } catch (_e) {
       return null;
@@ -147817,6 +148426,7 @@ class StrategyRunner {
       }
       // V454 — academic overlays: same getter, same NaN→close warmup
       // fallback, so the per-bar path and the materialized path agree.
+      case 241: /* mamax */
       case 42: /* mama */
       case 43: /* itr */
       case 44: /* btr */
@@ -147831,6 +148441,13 @@ class StrategyRunner {
         if (name === 'mama') _s = this.getMamaSeries(
             args[0] ? this.extractNumber(this.evaluateNode(args[0])) : 0.5,
             args[1] ? this.extractNumber(this.evaluateNode(args[1])) : 0.05).mama;
+        else if (name === 'mamax') _s = this.getMamaXSeries(
+            args[0] ? this.extractNumber(this.evaluateNode(args[0])) : 0.5,
+            args[1] ? this.extractNumber(this.evaluateNode(args[1])) : 0.05,
+            args[2] ? this.extractNumber(this.evaluateNode(args[2])) : 2,
+            args[3] ? this.extractNumber(this.evaluateNode(args[3])) : 0,
+            args[4] ? this.extractNumber(this.evaluateNode(args[4])) : 0,
+            args[5] ? this.extractNumber(this.evaluateNode(args[5])) : 128).mama;
         else if (name === 'itr') _s = this.getItrSeries().line;
         else if (name === 'btr') _s = this.getBtrSeries(this.resolvePeriodArg(args[0], 10));
         else if (name === 'bde') _s = this.getBdeSeries(this.resolvePeriodArg(args[0], 10));
@@ -148812,9 +149429,19 @@ class StrategyRunner {
         result = this.isSqueeze();
         break;
 
-      default:
-        result = 0;
+      default: {
+        // V494 — user-defined composite indicators (dynamic registry):
+        // scalar call reads the FIRST output at the current bar.
+        const _ui494 = (typeof USER_IND_DEFS !== 'undefined') ? USER_IND_DEFS.get(name) : null;
+        if (_ui494) {
+          const _vals494 = (args || []).map((a) => this.extractNumber(this.evaluateNode(a)));
+          const _pk494 = this.getUserIndSeries(name, ..._vals494);
+          const _arr494 = _pk494 ? _pk494[_ui494.outputs[0].name] : null;
+          const _v494 = _arr494 ? _arr494[this.currentBar] : NaN;
+          result = (_v494 === undefined || _v494 === null) ? NaN : _v494;
+        } else result = 0;
         break;
+      }
     }
 
     return result;
@@ -168922,6 +169549,33 @@ function proxChipText(p) {
     } catch (_) { return ''; }
 }
 __ENGINE_V376.proxChipText = proxChipText;
+
+// V494 — mamax is a built-in DSL name from load (before any editor
+// validation runs); the MamaX preset + persisted user definitions
+// auto-register so saved chart layouts referencing uind_* bricks
+// restore cleanly. Workers run the same tail (registry-only: no
+// localStorage, no chart bridge — both guarded).
+try { KNOWN_FUNCTION_NAMES.add('mamax'); } catch (_) {}
+try { if (typeof StrategyRunner !== 'undefined') StrategyRunner.PACK_CALLS.add('mamax'); } catch (_) {}
+try { registerUserIndicatorV494(USER_IND_PRESET_MAMAX_V494); } catch (_) {}
+try {
+  const _ls494 = (typeof localStorage !== 'undefined') ? localStorage : null;
+  if (_ls494) {
+    const _store494 = JSON.parse(_ls494.getItem('ce_dsl_user_indicators_v1') || '{}') || {};
+    for (const _nm494 of Object.keys(_store494)) {
+      try { registerUserIndicatorV494(String(_store494[_nm494])); } catch (_) {}
+    }
+  }
+} catch (_) {}
+__ENGINE_V376.parseDSLExpression = function (text) {
+  const _lx = new Lexer(String(text));
+  const _ps = new Parser(_lx.tokenize());
+  return _ps.parseExpression();
+};
+__ENGINE_V376.registerUserIndicator = registerUserIndicatorV494;
+__ENGINE_V376.unregisterUserIndicator = unregisterUserIndicatorV494;
+__ENGINE_V376.USER_IND_DEFS = USER_IND_DEFS;
+__ENGINE_V376.USER_IND_PRESET_MAMAX = USER_IND_PRESET_MAMAX_V494;
 
 window.__DSLEngineV376 = __ENGINE_V376;
 window.__DSLEngineV375 = __ENGINE_V376;   // backward-compat alias
