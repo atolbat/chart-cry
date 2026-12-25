@@ -162501,6 +162501,42 @@ function labEntryLite(e) {
   };
 }
 
+// V493 — LIVE POOL RESERVOIR: the payload board used to carry ONLY the
+//   shard leaderboard (top-12 by rank). Mid-run that board is captured
+//   by one family's twins («потом снова всё занял чайкин») while the
+//   MAP-Elites niche archive quietly keeps diverse champions —
+//   invisible in the live UI AND absent from the parallel checkpoint
+//   pool (RT.board <- aggregator <- payload), so a refresh during the
+//   takeover resumed from a monocultural snapshot. The board now also
+//   carries the best niche champion(s) per family (<=2 by rank, <=40
+//   rows total, deduped by code): the V489 display round-robin
+//   interleaves them live and _ckptObj's V492 round-robin keeps them
+//   across refreshes. Search dynamics untouched — leaderboard[0] first.
+function labLivePoolBoard(lab) {
+  const out = [];
+  const seen = new Set();
+  const push = (e) => {
+    if (e && e.code && !seen.has(e.code)) { seen.add(e.code); out.push(labEntryLite(e)); }
+  };
+  for (const e of (lab.leaderboard || [])) push(e);
+  try {
+    const byFam = new Map();
+    for (const e of (lab.niches ? lab.niches.values() : [])) {
+      if (!e || !e.code || e.seedRow || e.reference) continue;
+      const f = e.fam || 'other';
+      let a = byFam.get(f);
+      if (!a) { a = []; byFam.set(f, a); }
+      a.push(e);
+    }
+    for (const a of byFam.values()) {
+      a.sort((x, y) => (y.rank ?? y.fitness ?? -Infinity) - (x.rank ?? x.fitness ?? -Infinity));
+      for (let i = 0; i < a.length && i < 2; i++) push(a[i]);
+      if (out.length >= 40) break;
+    }
+  } catch (_) {}
+  return out.slice(0, 40);
+}
+
 // V475 — "Use fns" list parser (Invent): raw UI tokens → { only, exclude }.
 //   A token prefixed with '!' EXCLUDES that fn («если перед названием
 //   поставить ! — то наоборот исключается»): built strategies must never
@@ -165929,7 +165965,7 @@ class StrategyLab {
       ...(sessNewSeen.length ? { newSeen: sessNewSeen } : {}),
       // U17 — region-map points collected since the previous post
       ...(sessMap.length ? { mapPts: sessMap, ...(mapFams ? { mapFams } : {}) } : {}),
-      ...(sessBoard ? { board: this.leaderboard.map(labEntryLite) } : {}),
+      ...(sessBoard ? { board: labLivePoolBoard(this) } : {}),   // V493 — leaderboard lite + niche-champion reservoir (was leaderboard only: mid-run monoculture capture)
       best: this.leaderboard.length
         ? {
             fitness: this.leaderboard[0].fitness,
