@@ -116176,7 +116176,7 @@ CE.registerModule('chart-engine-app', ['ce-engine', 'chart-engine-adapters', 'ce
 
         // ─── Overlay · Classic Pivots (V483) ─────────────────────────────
         {
-            type: 'pivots', label: 'Classic Pivots', shortLabel: 'PIV',
+            type: 'classicpivots', label: 'Classic Pivots', shortLabel: 'PIV',
             description: 'Classic pivot levels from the previous UTC day (Lab: pivots(), .p/.r1/.s1/.r2/.s2/.r3/.s3) — P=(H+L+C)/3, R1/S1, R2/S2, R3/S3 step levels for the whole day.',
             category: 'trend', panelMode: 'overlay', color: '#e6edf3',
             tags: ['pivots', 'classic', 'levels', 'support', 'resistance'],
@@ -116405,22 +116405,6 @@ CE.registerModule('chart-engine-app', ['ce-engine', 'chart-engine-adapters', 'ce
             outputs: [new _BO({ name: 'line', label: 'eVWMA', type: 'line', color: '#ffb300' })],
             compute(params, inputs, count, ohlc) {
                 const a = DSLB.getter(ohlc, count, 'getEvwmaSeries', [_clampI(params.length, 1, 200)]);
-                if (!a) return null;
-                return { line: DSLB.mapArr(a, count) };
-            },
-        },
-
-        // ─── Overlay · VIDYA (V456) ─────────────────────────────────────
-        {
-            type: 'vidya', label: 'VIDYA', shortLabel: 'VIDYA',
-            description: 'Chande VIDYA (Lab: vidya(14)) — EMA whose alpha scales with |CMO| of the window: fast in trends, inert in chop. Tushar Chande, 1992.',
-            category: 'trend', panelMode: 'overlay', color: '#ef5350',
-            tags: ['adaptive', 'cmo', 'momentum-scaled', 'ema'],
-            params: [P('length', 'Period', 14, 2, 200, 1, 'Calculation')],
-            inputs: [new _BI({ name: 'source', label: 'Source', default: 'close' })],
-            outputs: [new _BO({ name: 'line', label: 'VIDYA', type: 'line', color: '#ef5350' })],
-            compute(params, inputs, count, ohlc) {
-                const a = DSLB.getter(ohlc, count, 'getVidyaSeries', [_clampI(params.length, 2, 200)]);
                 if (!a) return null;
                 return { line: DSLB.mapArr(a, count) };
             },
@@ -134806,6 +134790,7 @@ const KNOWN_FUNCTION_NAMES = new Set([
   'mama','itr','btr','bde','hpt','tsn','sgv','sp15','lvs','nw','chaosc','heikin','pivots','fractal','facil','parkvol','env','cvol','sinewave','prank',
   'alba',   // V457 — AlbaMA (experimental bagged-tree MA)
   'reflex','fmd','macdv','tsx','rtrend',   // V459 — 2020+ research batch
+  'oef','frama','rema','evwma','volatility',   // V484 — audit fix: wired scalars (volatility was dispatch-only)
 ]);
 
 const KNOWN_MODIFIER_NAMES = new Set([
@@ -135495,12 +135480,12 @@ const _OP_BSV = new Map([['rsi',0], ['atr',1], ['chop',2], ['cmf',3], ['coppock'
   ['rma',90], ['trima',91], ['fibwma',92], ['rainbow',93], ['kairi',94],
   ['seosc',95], ['pgo',96], ['vixfix',97], ['fdi',98], ['spear',99],
   ['chaosc',100], ['heikin',101], ['pivots',102], ['fractal',103], ['facil',104],
-  ['parkvol',105], ['env',106], ['cvol',107], ['sinewave',108], ['prank',109]]);
+  ['parkvol',105], ['env',106], ['cvol',107], ['sinewave',108], ['prank',109], ['oef', 110], ['frama', 111], ['rema', 112], ['evwma', 113], ['macd', 114], ['bb', 115], ['kc', 116], ['ppo', 117], ['pvo', 118], ['stochf', 119], ['kvo', 120], ['ichimoku', 121], ['alligator', 122], ['wavetrend', 123], ['elderray', 124], ['adx', 125], ['stoch', 126], ['supertrend', 127], ['donchian', 128], ['aroon', 129], ['stoch_rsi', 130], ['chandelier', 131], ['fisher', 132], ['vi', 133], ['rvi', 134], ['rwi', 135], ['td_seq', 136], ['tdrp', 137], ['cam', 138], ['safezone', 139], ['ckstop', 140]]);
 const _OP_DISPATCH = new Map([['rsi',0], ['ema',1], ['sma',2], ['wma',3], ['vwma',4], ['hma',5], ['dema',6], ['tema',7], ['kama',8], ['atr',9], ['zig_dir',10], ['zig_pct',11], ['entropy',12], ['hurst',13], ['ppo',14], ['atr_pct',15], ['vol',16], ['volatility',17], ['strat_vol',18], ['strategy_vol',19], ['stochf',20], ['mass_index',21], ['bop',22], ['eom',23], ['kvo',24], ['force_index',25], ['ichimoku',26], ['alligator',27], ['wavetrend',28], ['cmo',29], ['qstick',30], ['smi',31], ['kst',32], ['pvo',33], ['ulcer',34], ['crsi',35], ['elderray',36], ['cog',37], ['cfo',38], ['mcgd',39], ['ssf',40], ['sinwma',41], ['mama',42], ['itr',43], ['btr',44], ['bde',45], ['hpt',46], ['tsn',47], ['sgv',48], ['sp15',49], ['lvs',50], ['nw',51], ['inertia',52], ['vhf',53], ['pfe',54], ['pno',55], ['hilo',56], ['asi',57], ['r2',58], ['gapo',59], ['yz',60], ['psr',61], ['vr',62], ['pe',63], ['mk',64], ['tii',65], ['vidya',66], ['laguerre',67], ['roof',68], ['ifish',69], ['ac',70], ['rwi',71], ['td_seq',72], ['tdrp',73], ['cam',74], ['safezone',75], ['ckstop',76], ['sqzmom',77], ['nvi',78], ['pvi',79], ['vwap',80], ['obv',81], ['kalman',82], ['macd',83], ['bb',84], ['adx',85], ['cci',86], ['mfi',87], ['stoch',88], ['roc',89], ['mom',90], ['willr',91], ['psar',92], ['supertrend',93], ['donchian',94], ['kc',95], ['aroon',96], ['tsi',97], ['chop',98], ['uo',99], ['cmf',100], ['coppock',101], ['stoch_rsi',102], ['ao',103], ['stc',104], ['alma',105], ['zlema',106], ['t3',107], ['ad',108], ['trix',109], ['er',110], ['pvt',111], ['rvol',112], ['bbw',113], ['chandelier',114], ['fisher',115], ['vi',116], ['rvi',117], ['cross_up',118], ['cross_down',119], ['cross',120], ['crossed',121], ['crossed_up',122], ['crossed_down',123], ['cloud_top',124], ['cloud_bot',125], ['in_cloud',126], ['above_cloud',127], ['below_cloud',128], ['sum',129], ['avg',130], ['stdev',131], ['highest',132], ['lowest',133], ['min',134], ['max',135], ['change',136], ['pct_change',137], ['above_zone',138], ['below_zone',139], ['cross_up_zone',140], ['cross_down_zone',141], ['bars_since',142], ['count',143], ['all',144], ['any',145], ['abs',146], ['sqrt',147], ['pow',148], ['log',149], ['exp',150], ['floor',151], ['ceil',152], ['round',153], ['clamp',154], ['clip',155], ['sign',156], ['linreg',157], ['slope',158], ['vwlr',159], ['vwls',160], ['range_pos',161], ['avwap',162], ['dpo',163], ['zscore',164], ['correlation',165], ['median',166], ['tr',167], ['all_of',168], ['any_of',169], ['none_of',170], ['n_of',171], ['at_least',172], ['xor',173], ['iff',174], ['if',175], ['rising',176], ['falling',177], ['value_when',178], ['near',179], ['between',180], ['breakout',181], ['breakdown',182], ['new_high',183], ['new_low',184], ['bars_since_high',185], ['bars_since_low',186], ['pivot_high',187], ['pivot_low',188], ['bullish_divergence',189], ['bearish_divergence',190], ['is_doji',191], ['is_hammer',192], ['is_shooting_star',193], ['is_engulfing_bull',194], ['is_engulfing_bear',195], ['is_marubozu',196], ['is_inside_bar',197], ['is_outside_bar',198], ['is_bullish_harami',199], ['is_bearish_harami',200], ['is_piercing',201], ['is_dark_cloud',202], ['is_three_white_soldiers',203], ['is_three_black_crows',204], ['is_tweezer_bottom',205], ['is_tweezer_top',206], ['gap_up',207], ['gap_down',208], ['uptrend',209], ['downtrend',210], ['sideways',211], ['higher_high',212], ['lower_low',213], ['is_volatile',214], ['is_quiet',215], ['squeeze',216],
   ['rma',217], ['trima',218], ['fibwma',219], ['rainbow',220], ['kairi',221],
   ['seosc',222], ['pgo',223], ['vixfix',224], ['fdi',225], ['spear',226],
   ['chaosc',227], ['heikin',228], ['pivots',229], ['fractal',230], ['facil',231],
-  ['parkvol',232], ['env',233], ['cvol',234], ['sinewave',235], ['prank',236]]);
+  ['parkvol',232], ['env',233], ['cvol',234], ['sinewave',235], ['prank',236], ['oef',237], ['frama',238], ['rema',239], ['evwma',240]]);
 class StrategyRunner {
   constructor(ast, ohlcvData, options = {}) {
     this.ast = ast;
@@ -139426,41 +139411,6 @@ class StrategyRunner {
     return series;
   }
 
-  // VIDYA — Tushar Chande, 1992 («A New Generation of Moving Averages»).
-  // EMA whose α scales with |CMO(n)|: runs fast in directional markets,
-  // goes inert in chop; α_eff = (2/(n+1))·|CMO|/100.
-  getVidyaSeries(period) {
-    const n = Math.min(200, Math.max(2, Math.floor(+period || 14)));
-    const key = `vidya_${n}`;
-    if (this._u28Series[key]) return this._u28Series[key];
-    { const _xc = this._xsTake('vidya', key); if (_xc) { this._u28Series[key] = _xc; return _xc; } }
-    const len = this.data.length;
-    const series = new Float64Array(len).fill(NaN);
-    this._u28Series[key] = series;
-    if (!len) return series;
-    const alpha = 2 / (n + 1);
-    let y = NaN;
-    for (let i = 0; i < len; i++) {
-      const x = this.data[i].close;
-      if (i < n - 1) continue;
-      if (!isFinite(y)) {
-        let sum = 0;
-        for (let k = i - n + 1; k <= i; k++) sum += this.data[k].close;
-        y = sum / n;
-        series[i] = y;
-        continue;
-      }
-      let up = 0, dn = 0;
-      for (let k = i - n + 1; k <= i; k++) {
-        const dx = this.data[k].close - this.data[k - 1].close;
-        if (dx > 0) up += dx; else dn -= dx;
-      }
-      const cmo = (up + dn > 0) ? 100 * (up - dn) / (up + dn) : 0;
-      y += alpha * Math.abs(cmo) / 100 * (x - y);
-      series[i] = y;
-    }
-    return series;
-  }
 
   // ═══ V457 — AlbaMA: Adaptive learning-based Moving Average ═══
   // arXiv:2501.13222 (econ.EM, Jan 2025): a bagged regression-tree MA whose
@@ -143900,6 +143850,136 @@ class StrategyRunner {
         const s = this._rsvPure(exprNode, () => this.getVidyaSeries(this.resolvePeriodArg(args[0], 14)));
         return s[barIndex] ?? NaN;
       }
+
+      // ── V484: pack scalars (scalar == main prop, raw warmup like mama).
+      // These 31 families returned the pack object / 0 in every context
+      // before (dispatch assigned the pack, _rsvPure had no branch,
+      // _buildSeriesVec had no case) — bare `macd()` etc. silently never
+      // traded while `.line`-style props worked.
+      if (name === 'macd') {
+        const s = this._rsvPure(exprNode, () => this._packPropFast('macd', args, 'line', this.data.length));
+        return s[barIndex] ?? NaN;
+      }
+      if (name === 'bb') {
+        const s = this._rsvPure(exprNode, () => this._packPropFast('bb', args, 'mid', this.data.length));
+        return s[barIndex] ?? NaN;
+      }
+      if (name === 'stoch') {
+        const s = this._rsvPure(exprNode, () => this._packPropFast('stoch', args, 'k', this.data.length));
+        return s[barIndex] ?? NaN;
+      }
+      if (name === 'donchian') {
+        const s = this._rsvPure(exprNode, () => this._packPropFast('donchian', args, 'mid', this.data.length));
+        return s[barIndex] ?? NaN;
+      }
+      if (name === 'adx') {
+        const s = this._rsvPure(exprNode, () => this._packPropFast('adx', args, 'adx', this.data.length));
+        return s[barIndex] ?? NaN;
+      }
+      if (name === 'pvo') {
+        const s = this._rsvPure(exprNode, () => this._packPropFast('pvo', args, 'line', this.data.length));
+        return s[barIndex] ?? NaN;
+      }
+      if (name === 'elderray') {
+        const s = this._rsvPure(exprNode, () => this._packPropFast('elderray', args, 'bull', this.data.length));
+        return s[barIndex] ?? NaN;
+      }
+      if (name === 'fisher') {
+        const s = this._rsvPure(exprNode, () => this._packPropFast('fisher', args, 'fisher', this.data.length));
+        return s[barIndex] ?? NaN;
+      }
+      if (name === 'vi') {
+        const s = this._rsvPure(exprNode, () => this._packPropFast('vi', args, 'plus', this.data.length));
+        return s[barIndex] ?? NaN;
+      }
+      if (name === 'rvi') {
+        const s = this._rsvPure(exprNode, () => this._packPropFast('rvi', args, 'rvi', this.data.length));
+        return s[barIndex] ?? NaN;
+      }
+      if (name === 'rwi') {
+        const s = this._rsvPure(exprNode, () => this._packPropFast('rwi', args, 'hi', this.data.length));
+        return s[barIndex] ?? NaN;
+      }
+      if (name === 'td_seq') {
+        const s = this._rsvPure(exprNode, () => this._packPropFast('td_seq', args, 'up', this.data.length));
+        return s[barIndex] ?? NaN;
+      }
+      if (name === 'tdrp') {
+        const s = this._rsvPure(exprNode, () => this._packPropFast('tdrp', args, 'hi', this.data.length));
+        return s[barIndex] ?? NaN;
+      }
+      if (name === 'chandelier') {
+        const s = this._rsvPure(exprNode, () => this._packPropFast('chandelier', args, 'long', this.data.length));
+        return s[barIndex] ?? NaN;
+      }
+      if (name === 'cam') {
+        const s = this._rsvPure(exprNode, () => this._packPropFast('cam', args, 'h3', this.data.length));
+        return s[barIndex] ?? NaN;
+      }
+      if (name === 'safezone') {
+        const s = this._rsvPure(exprNode, () => this._packPropFast('safezone', args, 'long', this.data.length));
+        return s[barIndex] ?? NaN;
+      }
+      if (name === 'ckstop') {
+        const s = this._rsvPure(exprNode, () => this._packPropFast('ckstop', args, 'hi', this.data.length));
+        return s[barIndex] ?? NaN;
+      }
+      if (name === 'ppo') {
+        const s = this._rsvPure(exprNode, () => this._packPropFast('ppo', args, 'line', this.data.length));
+        return s[barIndex] ?? NaN;
+      }
+      if (name === 'stochf') {
+        const s = this._rsvPure(exprNode, () => this._packPropFast('stochf', args, 'k', this.data.length));
+        return s[barIndex] ?? NaN;
+      }
+      if (name === 'kvo') {
+        const s = this._rsvPure(exprNode, () => this._packPropFast('kvo', args, 'line', this.data.length));
+        return s[barIndex] ?? NaN;
+      }
+      if (name === 'ichimoku') {
+        const s = this._rsvPure(exprNode, () => this._packPropFast('ichimoku', args, 'tenkan', this.data.length));
+        return s[barIndex] ?? NaN;
+      }
+      if (name === 'alligator') {
+        const s = this._rsvPure(exprNode, () => this._packPropFast('alligator', args, 'lips', this.data.length));
+        return s[barIndex] ?? NaN;
+      }
+      if (name === 'wavetrend') {
+        const s = this._rsvPure(exprNode, () => this._packPropFast('wavetrend', args, 'wt1', this.data.length));
+        return s[barIndex] ?? NaN;
+      }
+      if (name === 'kc') {
+        const s = this._rsvPure(exprNode, () => this._packPropFast('kc', args, 'mid', this.data.length));
+        return s[barIndex] ?? NaN;
+      }
+      if (name === 'supertrend') {
+        const s = this._rsvPure(exprNode, () => this._packPropFast('supertrend', args, 'value', this.data.length));
+        return s[barIndex] ?? NaN;
+      }
+      if (name === 'aroon') {
+        const s = this._rsvPure(exprNode, () => this._packPropFast('aroon', args, 'up', this.data.length));
+        return s[barIndex] ?? NaN;
+      }
+      if (name === 'stoch_rsi') {
+        const s = this._rsvPure(exprNode, () => this._packPropFast('stoch_rsi', args, 'k', this.data.length));
+        return s[barIndex] ?? NaN;
+      }
+      if (name === 'oef') {
+        const s = this._rsvPure(exprNode, () => { const s0 = this.getOefSeries(this.resolvePeriodArg(args[0], 20), args[1] ? this.extractNumber(this.evaluateNode(args[1])) : 2); const o = new Float64Array(s0.length); for (let k = 0; k < s0.length; k++) o[k] = isNaN(s0[k]) ? this.getRawField('c', k) : s0[k]; return o; });
+        return s[barIndex] ?? NaN;
+      }
+      if (name === 'frama') {
+        const s = this._rsvPure(exprNode, () => { const s0 = this.getFramaSeries(this.resolvePeriodArg(args[0], 21)); const o = new Float64Array(s0.length); for (let k = 0; k < s0.length; k++) o[k] = isNaN(s0[k]) ? this.getRawField('c', k) : s0[k]; return o; });
+        return s[barIndex] ?? NaN;
+      }
+      if (name === 'rema') {
+        const s = this._rsvPure(exprNode, () => { const s0 = this.getRemaSeries(this.resolvePeriodArg(args[0], 21), args[1] ? this.extractNumber(this.evaluateNode(args[1])) : 0.5); const o = new Float64Array(s0.length); for (let k = 0; k < s0.length; k++) o[k] = isNaN(s0[k]) ? this.getRawField('c', k) : s0[k]; return o; });
+        return s[barIndex] ?? NaN;
+      }
+      if (name === 'evwma') {
+        const s = this._rsvPure(exprNode, () => { const s0 = this.getEvwmaSeries(this.resolvePeriodArg(args[0], 20)); const o = new Float64Array(s0.length); for (let k = 0; k < s0.length; k++) o[k] = isNaN(s0[k]) ? this.getRawField('c', k) : s0[k]; return o; });
+        return s[barIndex] ?? NaN;
+      }
       if (name === 'laguerre') {
         const s = this._rsvPure(exprNode, () => this.getLaguerreSeries(
           args[0] ? this.extractNumber(this.evaluateNode(args[0])) : 0.5));
@@ -144065,44 +144145,6 @@ class StrategyRunner {
       if (objNode.type === 'Call') {
         const indName = objNode.callee?.name || objNode.callee;
         const args    = objNode.args || [];
-        if (indName === 'macd') {
-          const fast   = this.resolvePeriodArg(args[0], 12);
-          const slow   = this.resolvePeriodArg(args[1], 26);
-          const signal = this.resolvePeriodArg(args[2], 9);
-          const fastS  = this.getEMASeries('c', fast);
-          const slowS  = this.getEMASeries('c', slow);
-          const sigS   = this.getMACDSignalSeries(fast, slow, signal);
-          if (prop === 'line')   return (fastS[barIndex] ?? NaN) - (slowS[barIndex] ?? NaN);
-          if (prop === 'signal') return sigS[barIndex] ?? NaN;
-          if (prop === 'hist') {
-            const line = (fastS[barIndex] ?? NaN) - (slowS[barIndex] ?? NaN);
-            return line - (sigS[barIndex] ?? NaN);
-          }
-        }
-        if (indName === 'bb') {
-          const period = this.resolvePeriodArg(args[0], 20);
-          const mult   = args[1] ? this.extractNumber(this.evaluateNode(args[1])) : 2;
-          const sma    = this.getSMASeries('c', period)[barIndex];
-          const std    = this.getBBStdSeries(period)[barIndex];
-          if (isNaN(sma) || isNaN(std)) return NaN;
-          if (prop === 'upper') return sma + mult * std;
-          if (prop === 'mid')   return sma;
-          if (prop === 'lower') return sma - mult * std;
-        }
-        if (indName === 'stoch') {
-          const saved = this.currentBar;
-          this.currentBar = barIndex;
-          try {
-            const result = this.calculateStochastic(
-              this.resolvePeriodArg(args[0], 14),
-              this.resolvePeriodArg(args[1], 3),
-              this.resolvePeriodArg(args[2], 3)
-            );
-            return result[prop] ?? NaN;
-          } finally {
-            this.currentBar = saved;
-          }
-        }
         // Round 12 multi-output packs: direct cached-series reads
         if (indName === 'stoch_rsi') {
           const pack = this.getStochRsiSeries(
@@ -146276,6 +146318,76 @@ class StrategyRunner {
         }
         return true;
       }
+      case 110: /* oef */
+      case 111: /* frama */
+      case 112: /* rema */
+      case 113: /* evwma */
+      case 114: /* macd */
+      case 115: /* bb */
+      case 116: /* kc */
+      case 117: /* ppo */
+      case 118: /* pvo */
+      case 119: /* stochf */
+      case 120: /* kvo */
+      case 121: /* ichimoku */
+      case 122: /* alligator */
+      case 123: /* wavetrend */
+      case 124: /* elderray */
+      case 125: /* adx */
+      case 126: /* stoch */
+      case 127: /* supertrend */
+      case 128: /* donchian */
+      case 129: /* aroon */
+      case 130: /* stoch_rsi */
+      case 131: /* chandelier */
+      case 132: /* fisher */
+      case 133: /* vi */
+      case 134: /* rvi */
+      case 135: /* rwi */
+      case 136: /* td_seq */
+      case 137: /* tdrp */
+      case 138: /* cam */
+      case 139: /* safezone */
+      case 140: /* ckstop */ {
+        let _a = null, _fm = 'close';
+        if (name === 'oef') { _a = this.getOefSeries(this.resolvePeriodArg(args[0], 20), args[1] ? this.extractNumber(this.evaluateNode(args[1])) : 2); }
+        if (name === 'frama') { _a = this.getFramaSeries(this.resolvePeriodArg(args[0], 21)); }
+        if (name === 'rema') { _a = this.getRemaSeries(this.resolvePeriodArg(args[0], 21), args[1] ? this.extractNumber(this.evaluateNode(args[1])) : 0.5); }
+        if (name === 'evwma') { _a = this.getEvwmaSeries(this.resolvePeriodArg(args[0], 20)); }
+        else if (name === 'macd') { _a = this._packPropFast('macd', args, 'line', n); _fm = 'raw'; }
+        else if (name === 'bb') { _a = this._packPropFast('bb', args, 'mid', n); _fm = 'raw'; }
+        else if (name === 'kc') { _a = this.getEMASeries('c', this.resolvePeriodArg(args[0], 20)); }
+        else if (name === 'ppo') { _a = this.getPpoSeries(this.resolvePeriodArg(args[0], 12), this.resolvePeriodArg(args[1], 26), this.resolvePeriodArg(args[2], 9)).line; _fm = 'zero'; }
+        else if (name === 'pvo') { _a = this._packPropFast('pvo', args, 'line', n); _fm = 'raw'; }
+        else if (name === 'stochf') { _a = this.getStochfSeries(this.resolvePeriodArg(args[0], 14), this.resolvePeriodArg(args[1], 3)).k; _fm = 'fifty'; }
+        else if (name === 'kvo') { _a = this.getKvoSeries(this.resolvePeriodArg(args[0], 34), this.resolvePeriodArg(args[1], 55), this.resolvePeriodArg(args[2], 13)).line; _fm = 'zero'; }
+        else if (name === 'ichimoku') { _a = this.getIchimokuSeries(this.resolvePeriodArg(args[0], 9), this.resolvePeriodArg(args[1], 26), this.resolvePeriodArg(args[2], 52)).tenkan; }
+        else if (name === 'alligator') { _a = this.getAlligatorSeries(this.resolvePeriodArg(args[0], 5), this.resolvePeriodArg(args[1], 8), this.resolvePeriodArg(args[2], 13)).lips; }
+        else if (name === 'wavetrend') { _a = this.getWavetrendSeries(this.resolvePeriodArg(args[0], 10), this.resolvePeriodArg(args[1], 21), this.resolvePeriodArg(args[2], 4)).wt1; _fm = 'zero'; }
+        else if (name === 'elderray') { _a = this._packPropFast('elderray', args, 'bull', n); _fm = 'raw'; }
+        else if (name === 'adx') { _a = this._packPropFast('adx', args, 'adx', n); _fm = 'raw'; }
+        else if (name === 'stoch') { _a = this._packPropFast('stoch', args, 'k', n); _fm = 'raw'; }
+        else if (name === 'supertrend') { _a = this.getSupertrendSeries(this.resolvePeriodArg(args[0], 10), args[1] ? this.extractNumber(this.evaluateNode(args[1])) : 3).value; }
+        else if (name === 'donchian') { _a = this._packPropFast('donchian', args, 'mid', n); _fm = 'raw'; }
+        else if (name === 'aroon') { _a = this.getAroonSeries(this.resolvePeriodArg(args[0], 25)).up; _fm = 'zero'; }
+        else if (name === 'stoch_rsi') { _a = this.getStochRsiSeries(this.resolvePeriodArg(args[0], 14), this.resolvePeriodArg(args[1], 14), this.resolvePeriodArg(args[2], 3), this.resolvePeriodArg(args[3], 3)).k; _fm = 'raw'; }
+        else if (name === 'chandelier') { _a = this._packPropFast('chandelier', args, 'long', n); _fm = 'raw'; }
+        else if (name === 'fisher') { _a = this._packPropFast('fisher', args, 'fisher', n); _fm = 'raw'; }
+        else if (name === 'vi') { _a = this._packPropFast('vi', args, 'plus', n); _fm = 'raw'; }
+        else if (name === 'rvi') { _a = this._packPropFast('rvi', args, 'rvi', n); _fm = 'raw'; }
+        else if (name === 'rwi') { _a = this._packPropFast('rwi', args, 'hi', n); _fm = 'raw'; }
+        else if (name === 'td_seq') { _a = this._packPropFast('td_seq', args, 'up', n); _fm = 'raw'; }
+        else if (name === 'tdrp') { _a = this._packPropFast('tdrp', args, 'hi', n); _fm = 'raw'; }
+        else if (name === 'cam') { _a = this._packPropFast('cam', args, 'h3', n); _fm = 'raw'; }
+        else if (name === 'safezone') { _a = this._packPropFast('safezone', args, 'long', n); _fm = 'raw'; }
+        else if (name === 'ckstop') { _a = this._packPropFast('ckstop', args, 'hi', n); _fm = 'raw'; }
+        if (!_a) return false;
+        for (let i = 0; i < n; i++) {
+          const v = _a[i];
+          out[i] = v !== v ? (_fm === 'close' ? this.getRawField('c', i) : (_fm === 'raw' ? v : (_fm === 'fifty' ? 50 : 0))) : v;
+        }
+        return true;
+      }
       default:
         break;
     }
@@ -146564,6 +146676,20 @@ class StrategyRunner {
         node.__nsOk = true;
       } else {
         node.__nsOk = false;
+      }
+    }
+    // V484c — pack slow path must mirror the fast path exactly: dispatch
+    // now returns a scalar number for pack calls, so
+    // getProperty(number, prop) yielded 0 for the first bars of every
+    // prop access (until the __nsS memo kicked in at call #8).
+    {
+      const obj = node.object;
+      const callee = obj && obj.type === 'Call'
+        ? (typeof obj.callee === 'string' ? obj.callee : obj.callee?.name)
+        : null;
+      if (callee && StrategyRunner.PACK_CALLS.has(callee)) {
+        const s = this.buildPackSeries(node, callee, obj.args || [], node.property);
+        if (s) return s[this.currentBar];
       }
     }
     return this.getProperty(node.object, node.property);
@@ -146994,6 +147120,153 @@ class StrategyRunner {
         this._xsPut('pack', _pk, out);
         return out;
       }
+      if (name === 'ppo') {
+        if (prop !== 'line' && prop !== 'signal' && prop !== 'hist') return null;
+        const f = this.resolvePeriodArg(args[0], 12);
+        const sl = this.resolvePeriodArg(args[1], 26);
+        const sg = this.resolvePeriodArg(args[2], 9);
+        const _pk = 'ppo|' + prop + '|' + f + '|' + sl + '|' + sg
+        { const _xc = this._xsTake('pack', _pk); if (_xc) return _xc; }
+        const pack = this.getPpoSeries(f, sl, sg);
+        const src = pack[prop];
+        const out = new Float64Array(n);
+        for (let i = 0; i < n; i++) { const v = src[i]; out[i] = isNaN(v) ? 0 : v; }
+        this._xsPut('pack', _pk, out);
+        return out;
+      }
+      if (name === 'stochf') {
+        if (prop !== 'k' && prop !== 'd') return null;
+        const p = this.resolvePeriodArg(args[0], 14);
+        const d = this.resolvePeriodArg(args[1], 3);
+        const _pk = 'stochf|' + prop + '|' + p + '|' + d
+        { const _xc = this._xsTake('pack', _pk); if (_xc) return _xc; }
+        const pack = this.getStochfSeries(p, d);
+        const src = pack[prop];
+        const out = new Float64Array(n);
+        for (let i = 0; i < n; i++) { const v = src[i]; out[i] = isNaN(v) ? 50 : v; }
+        this._xsPut('pack', _pk, out);
+        return out;
+      }
+      if (name === 'kvo') {
+        if (prop !== 'line' && prop !== 'signal') return null;
+        const f = this.resolvePeriodArg(args[0], 34);
+        const sl = this.resolvePeriodArg(args[1], 55);
+        const sg = this.resolvePeriodArg(args[2], 13);
+        const _pk = 'kvo|' + prop + '|' + f + '|' + sl + '|' + sg
+        { const _xc = this._xsTake('pack', _pk); if (_xc) return _xc; }
+        const pack = this.getKvoSeries(f, sl, sg);
+        const src = pack[prop];
+        const out = new Float64Array(n);
+        for (let i = 0; i < n; i++) { const v = src[i]; out[i] = isNaN(v) ? 0 : v; }
+        this._xsPut('pack', _pk, out);
+        return out;
+      }
+      if (name === 'ichimoku') {
+        if (prop !== 'tenkan' && prop !== 'kijun' && prop !== 'spanA' && prop !== 'spanB') return null;
+        const a = this.resolvePeriodArg(args[0], 9);
+        const b = this.resolvePeriodArg(args[1], 26);
+        const c = this.resolvePeriodArg(args[2], 52);
+        const _pk = 'ichimoku|' + prop + '|' + a + '|' + b + '|' + c
+        { const _xc = this._xsTake('pack', _pk); if (_xc) return _xc; }
+        const pack = this.getIchimokuSeries(a, b, c);
+        const src = pack[prop];
+        const out = new Float64Array(n);
+        for (let i = 0; i < n; i++) { const v = src[i]; out[i] = isNaN(v) ? (this.data[i].close || 0) : v; }
+        this._xsPut('pack', _pk, out);
+        return out;
+      }
+      if (name === 'alligator') {
+        if (prop !== 'lips' && prop !== 'teeth' && prop !== 'jaw') return null;
+        const a = this.resolvePeriodArg(args[0], 5);
+        const b = this.resolvePeriodArg(args[1], 8);
+        const c = this.resolvePeriodArg(args[2], 13);
+        const _pk = 'alligator|' + prop + '|' + a + '|' + b + '|' + c
+        { const _xc = this._xsTake('pack', _pk); if (_xc) return _xc; }
+        const pack = this.getAlligatorSeries(a, b, c);
+        const src = pack[prop];
+        const out = new Float64Array(n);
+        for (let i = 0; i < n; i++) { const v = src[i]; out[i] = isNaN(v) ? (this.data[i].close || 0) : v; }
+        this._xsPut('pack', _pk, out);
+        return out;
+      }
+      if (name === 'wavetrend') {
+        if (prop !== 'wt1' && prop !== 'wt2') return null;
+        const a = this.resolvePeriodArg(args[0], 10);
+        const b = this.resolvePeriodArg(args[1], 21);
+        const c = this.resolvePeriodArg(args[2], 4);
+        const _pk = 'wavetrend|' + prop + '|' + a + '|' + b + '|' + c
+        { const _xc = this._xsTake('pack', _pk); if (_xc) return _xc; }
+        const pack = this.getWavetrendSeries(a, b, c);
+        const src = pack[prop];
+        const out = new Float64Array(n);
+        for (let i = 0; i < n; i++) { const v = src[i]; out[i] = isNaN(v) ? 0 : v; }
+        this._xsPut('pack', _pk, out);
+        return out;
+      }
+      if (name === 'kc') {   // V484b — no getter exists; mirror the inline dispatch body
+        if (prop !== 'upper' && prop !== 'mid' && prop !== 'lower') return null;
+        const p = this.resolvePeriodArg(args[0], 20);
+        const m = args[1] ? this.extractNumber(this.evaluateNode(args[1])) : 2;
+        const _pk = 'kc|' + prop + '|' + p + '|' + m;
+        { const _xc = this._xsTake('pack', _pk); if (_xc) return _xc; }
+        const emaS = this.getEMASeries('c', p);
+        const atrS = this.getATRSeries(p);
+        const out = new Float64Array(n);
+        const data = this.data;
+        for (let i = 0; i < n; i++) {
+          const ema = emaS[i];
+          if (isNaN(ema)) { out[i] = data[i].close || 0; continue; }
+          if (prop === 'mid') { out[i] = ema; continue; }
+          const band = isNaN(atrS[i]) ? 0 : m * atrS[i];
+          out[i] = prop === 'upper' ? ema + band : ema - band;
+        }
+        this._xsPut('pack', _pk, out);
+        return out;
+      }
+      if (name === 'supertrend') {
+        if (prop !== 'value' && prop !== 'trend' && prop !== 'upper' && prop !== 'lower') return null;
+        const p = this.resolvePeriodArg(args[0], 10);
+        const m = args[1] ? this.extractNumber(this.evaluateNode(args[1])) : 3;
+        const _pk = 'supertrend|' + prop + '|' + p + '|' + m;
+        { const _xc = this._xsTake('pack', _pk); if (_xc) return _xc; }
+        const pack = this.getSupertrendSeries(p, m);
+        const src = pack[prop];
+        const out = new Float64Array(n);
+        if (prop === 'trend') {
+          for (let i = 0; i < n; i++) out[i] = src[i] || 0;
+        } else {
+          for (let i = 0; i < n; i++) { const v = src[i]; out[i] = isNaN(v) ? (this.data[i].close || 0) : v; }
+        }
+        this._xsPut('pack', _pk, out);
+        return out;
+      }
+      if (name === 'aroon') {
+        if (prop !== 'up' && prop !== 'down' && prop !== 'osc') return null;
+        const p = this.resolvePeriodArg(args[0], 25);
+        const _pk = 'aroon|' + prop + '|' + p;
+        { const _xc = this._xsTake('pack', _pk); if (_xc) return _xc; }
+        const pack = this.getAroonSeries(p);
+        const srcA = pack[prop];
+        const out = new Float64Array(n);
+        for (let i = 0; i < n; i++) { const v = srcA[i]; out[i] = isNaN(v) ? 0 : v; }
+        this._xsPut('pack', _pk, out);
+        return out;
+      }
+      if (name === 'stoch_rsi') {
+        if (prop !== 'k' && prop !== 'd') return null;
+        const a = this.resolvePeriodArg(args[0], 14);
+        const b = this.resolvePeriodArg(args[1], 14);
+        const c = this.resolvePeriodArg(args[2], 3);
+        const d = this.resolvePeriodArg(args[3], 3);
+        const _pk = 'stoch_rsi|' + prop + '|' + a + '|' + b + '|' + c + '|' + d
+        { const _xc = this._xsTake('pack', _pk); if (_xc) return _xc; }
+        const pack = this.getStochRsiSeries(a, b, c, d);
+        const src = pack[prop];
+        const out = new Float64Array(n);
+        for (let i = 0; i < n; i++) out[i] = src[i] ?? 0;
+        this._xsPut('pack', _pk, out);
+        return out;
+      }
     } catch (_e) {
       return null;
     }
@@ -147185,11 +147458,7 @@ class StrategyRunner {
         const signal = this.resolvePeriodArg(args[2], 9);
         const pack = this.getPpoSeries(fast, slow, signal);
         const bar  = this.currentBar;
-        result = {
-          line:   isNaN(pack.line[bar])   ? 0 : pack.line[bar],
-          signal: isNaN(pack.signal[bar]) ? 0 : pack.signal[bar],
-          hist:   isNaN(pack.hist[bar])   ? 0 : pack.hist[bar],
-        };
+        result = isNaN(pack.line[bar]) ? 0 : pack.line[bar];
         break;
       }
 
@@ -147234,8 +147503,7 @@ class StrategyRunner {
         const dP = this.resolvePeriodArg(args[1], 3);
         const pack = this.getStochfSeries(kP, dP);
         const bar  = this.currentBar;
-        result = { k: isNaN(pack.k[bar]) ? 50 : pack.k[bar],
-                   d: isNaN(pack.d[bar]) ? 50 : pack.d[bar] };
+        result = isNaN(pack.k[bar]) ? 50 : pack.k[bar];
         break;
       }
 
@@ -147360,8 +147628,7 @@ class StrategyRunner {
         const signal = this.resolvePeriodArg(args[2], 13);
         const pack = this.getKvoSeries(fast, slow, signal);
         const bar  = this.currentBar;
-        result = { line: isNaN(pack.line[bar])   ? 0 : pack.line[bar],
-                   signal: isNaN(pack.signal[bar]) ? 0 : pack.signal[bar] };
+        result = isNaN(pack.line[bar]) ? 0 : pack.line[bar];
         break;
       }
 
@@ -147378,12 +147645,7 @@ class StrategyRunner {
         const pack  = this.getIchimokuSeries(conv, base, spanB);
         const bar   = this.currentBar;
         const px    = this.data[bar]?.close ?? 0;
-        result = {
-          tenkan: isNaN(pack.tenkan[bar]) ? px : pack.tenkan[bar],
-          kijun:  isNaN(pack.kijun[bar])  ? px : pack.kijun[bar],
-          spanA:  isNaN(pack.spanA[bar])  ? px : pack.spanA[bar],
-          spanB:  isNaN(pack.spanB[bar])  ? px : pack.spanB[bar],
-        };
+        result = isNaN(pack.tenkan[bar]) ? px : pack.tenkan[bar];
         break;
       }
 
@@ -147394,11 +147656,7 @@ class StrategyRunner {
         const pack  = this.getAlligatorSeries(lips, teeth, jaw);
         const bar   = this.currentBar;
         const px    = this.data[bar]?.close ?? 0;
-        result = {
-          lips:  isNaN(pack.lips[bar])  ? px : pack.lips[bar],
-          teeth: isNaN(pack.teeth[bar]) ? px : pack.teeth[bar],
-          jaw:   isNaN(pack.jaw[bar])   ? px : pack.jaw[bar],
-        };
+        result = isNaN(pack.lips[bar]) ? px : pack.lips[bar];
         break;
       }
 
@@ -147408,8 +147666,7 @@ class StrategyRunner {
         const smooth = this.resolvePeriodArg(args[2], 4);
         const pack = this.getWavetrendSeries(chan, avg, smooth);
         const bar  = this.currentBar;
-        result = { wt1: isNaN(pack.wt1[bar]) ? 0 : pack.wt1[bar],
-                   wt2: isNaN(pack.wt2[bar]) ? 0 : pack.wt2[bar] };
+        result = isNaN(pack.wt1[bar]) ? 0 : pack.wt1[bar];
         break;
       }
 
@@ -147441,9 +147698,7 @@ class StrategyRunner {
         const signal = this.resolvePeriodArg(args[2], 9);
         const pack = this.getPvoSeries(fast, slow, signal);
         const bar  = this.currentBar;
-        result = { line:   isNaN(pack.line[bar])   ? 0 : pack.line[bar],
-                   signal: isNaN(pack.signal[bar]) ? 0 : pack.signal[bar],
-                   hist:   isNaN(pack.hist[bar])   ? 0 : pack.hist[bar] };
+        result = (this._packPropFast('pvo', args, 'line', this.data.length) || [])[this.currentBar];
         break;
       }
       case 34: /* ulcer */ {
@@ -147462,8 +147717,7 @@ class StrategyRunner {
       case 36: /* elderray */ {
         const pack = this.getElderRaySeries(this.resolvePeriodArg(args[0], 13));
         const bar  = this.currentBar;
-        result = { bull: isNaN(pack.bull[bar]) ? 0 : pack.bull[bar],
-                   bear: isNaN(pack.bear[bar]) ? 0 : pack.bear[bar] };
+        result = (this._packPropFast('elderray', args, 'bull', this.data.length) || [])[this.currentBar];
         break;
       }
       case 37: /* cog */ {
@@ -147609,6 +147863,26 @@ class StrategyRunner {
         result = isNaN(val) ? (this.getRawField('c', this.currentBar) || 0) : val;
         break;
       }
+      case 237: /* oef */ {
+        const val = this.getOefSeries(this.resolvePeriodArg(args[0], 20), args[1] ? this.extractNumber(this.evaluateNode(args[1])) : 2)[this.currentBar];
+        result = isNaN(val) ? (this.getRawField('c', this.currentBar) || 0) : val;
+        break;
+      }
+      case 238: /* frama */ {
+        const val = this.getFramaSeries(this.resolvePeriodArg(args[0], 21))[this.currentBar];
+        result = isNaN(val) ? (this.getRawField('c', this.currentBar) || 0) : val;
+        break;
+      }
+      case 239: /* rema */ {
+        const val = this.getRemaSeries(this.resolvePeriodArg(args[0], 21), args[1] ? this.extractNumber(this.evaluateNode(args[1])) : 0.5)[this.currentBar];
+        result = isNaN(val) ? (this.getRawField('c', this.currentBar) || 0) : val;
+        break;
+      }
+      case 240: /* evwma */ {
+        const val = this.getEvwmaSeries(this.resolvePeriodArg(args[0], 20))[this.currentBar];
+        result = isNaN(val) ? (this.getRawField('c', this.currentBar) || 0) : val;
+        break;
+      }
       case 67: /* laguerre */ {
         const val = this.getLaguerreSeries(args[0] ? this.extractNumber(this.evaluateNode(args[0])) : 0.5)[this.currentBar];
         result = isNaN(val) ? (this.getRawField('c', this.currentBar) || 0) : val;
@@ -147636,22 +147910,17 @@ class StrategyRunner {
       case 71: /* rwi */ {
         const pack = this.getRandomWalkIndexSeries(this.resolvePeriodArg(args[0], 14));
         const bar = this.currentBar;
-        result = { hi: isNaN(pack.hi[bar]) ? 1 : pack.hi[bar],
-                   lo: isNaN(pack.lo[bar]) ? 1 : pack.lo[bar] };
+        result = (this._packPropFast('rwi', args, 'hi', this.data.length) || [])[this.currentBar];
         break;
       }
       case 72: /* td_seq */ {
         const pack = this.getTdSeqSeries();
         const bar = this.currentBar;
-        result = { up: pack.up[bar], down: pack.down[bar] };
+        result = (this._packPropFast('td_seq', args, 'up', this.data.length) || [])[this.currentBar];
         break;
       }
       case 73: /* tdrp */ {
-        const pack = this.getTdrpSeries();
-        const bar = this.currentBar;
-        const b = this.data[bar] || {};
-        result = { hi: isNaN(pack.hi[bar]) ? (b.high || 0) : pack.hi[bar],
-                   lo: isNaN(pack.lo[bar]) ? (b.low || 0) : pack.lo[bar] };
+        result = (this._packPropFast('tdrp', args, 'hi', this.data.length) || [])[this.currentBar];
         break;
       }
       case 74: /* cam */ {
@@ -147659,8 +147928,7 @@ class StrategyRunner {
         const bar = this.currentBar;
         const b = this.data[bar] || {};
         const fb = (v, dflt) => isNaN(v) ? dflt : v;
-        result = { h3: fb(pack.h3[bar], b.high || 0), h4: fb(pack.h4[bar], b.high || 0),
-                   l3: fb(pack.l3[bar], b.low || 0),  l4: fb(pack.l4[bar], b.low || 0) };
+        result = (this._packPropFast('cam', args, 'h3', this.data.length) || [])[this.currentBar];
         break;
       }
       case 75: /* safezone */ {
@@ -147669,8 +147937,7 @@ class StrategyRunner {
           args[1] ? this.extractNumber(this.evaluateNode(args[1])) : 2);
         const bar = this.currentBar;
         const b = this.data[bar] || {};
-        result = { long: isNaN(pack.long[bar]) ? (b.low || 0) : pack.long[bar],
-                   short: isNaN(pack.short[bar]) ? (b.high || 0) : pack.short[bar] };
+        result = (this._packPropFast('safezone', args, 'long', this.data.length) || [])[this.currentBar];
         break;
       }
       case 76: /* ckstop */ {
@@ -147680,8 +147947,11 @@ class StrategyRunner {
           this.resolvePeriodArg(args[2], 9));
         const bar = this.currentBar;
         const b = this.data[bar] || {};
-        result = { hi: isNaN(pack.hi[bar]) ? (b.high || 0) : pack.hi[bar],
-                   lo: isNaN(pack.lo[bar]) ? (b.low || 0) : pack.lo[bar] };
+        result = (this._packPropFast('ckstop', args, 'hi', this.data.length) || [])[this.currentBar];
+        break;
+      }
+
+      case 77: /* sqzmom */ {
         break;
       }
 
@@ -147727,7 +147997,7 @@ class StrategyRunner {
         const fast   = this.resolvePeriodArg(args[0], 12);
         const slow   = this.resolvePeriodArg(args[1], 26);
         const signal = this.resolvePeriodArg(args[2], 9);
-        result = this.calculateMACD(fast, slow, signal);
+        result = (this._packPropFast('macd', args, 'line', this.data.length) || [])[this.currentBar];
         break;
       }
 
@@ -147736,13 +148006,13 @@ class StrategyRunner {
         const mult   = args[1]
           ? this.extractNumber(this.evaluateNode(args[1]))
           : 2;
-        result = this.calculateBB(period, mult);
+        result = (this._packPropFast('bb', args, 'mid', this.data.length) || [])[this.currentBar];
         break;
       }
 
       case 85: /* adx */ {
         const period = this.resolvePeriodArg(args[0], 14);
-        result = this.calculateADX(period);
+        result = (this._packPropFast('adx', args, 'adx', this.data.length) || [])[this.currentBar];
         break;
       }
 
@@ -147762,7 +148032,7 @@ class StrategyRunner {
         const k = this.resolvePeriodArg(args[0], 14);
         const d = this.resolvePeriodArg(args[1], 3);
         const s = this.resolvePeriodArg(args[2], 3);
-        result  = this.calculateStochastic(k, d, s);
+        result = (this._packPropFast('stoch', args, 'k', this.data.length) || [])[this.currentBar];
         break;
       }
 
@@ -147798,12 +148068,7 @@ class StrategyRunner {
           : 3;
         const pack = this.getSupertrendSeries(period, mult);
         const bar  = this.currentBar;
-        result = {
-          value: isNaN(pack.value[bar]) ? this.data[bar].close : pack.value[bar],
-          trend: pack.trend[bar] || 0,
-          upper: isNaN(pack.upper[bar]) ? this.data[bar].close : pack.upper[bar],
-          lower: isNaN(pack.lower[bar]) ? this.data[bar].close : pack.lower[bar],
-        };
+        result = isNaN(pack.value[bar]) ? this.data[bar].close : pack.value[bar];
         break;
       }
 
@@ -147811,11 +148076,7 @@ class StrategyRunner {
         const period = this.resolvePeriodArg(args[0], 20);
         const pack   = this.getDonchianSeries(period);
         const bar    = this.currentBar;
-        result = {
-          upper: isNaN(pack.upper[bar]) ? this.data[bar].high : pack.upper[bar],
-          lower: isNaN(pack.lower[bar]) ? this.data[bar].low  : pack.lower[bar],
-          mid:   isNaN(pack.mid[bar])   ? this.data[bar].close: pack.mid[bar],
-        };
+        result = (this._packPropFast('donchian', args, 'mid', this.data.length) || [])[this.currentBar];
         break;
       }
 
@@ -147827,13 +148088,7 @@ class StrategyRunner {
         const bar  = this.currentBar;
         const ema  = this.getEMASeries('c', period)[bar];
         const atr  = this.getATRSeries(period)[bar];
-        if (isNaN(ema)) {
-          const price = this.data[bar].close;
-          result = { upper: price, mid: price, lower: price };
-        } else {
-          const band = isNaN(atr) ? 0 : mult * atr;
-          result = { upper: ema + band, mid: ema, lower: ema - band };
-        }
+        result = isNaN(ema) ? this.data[bar].close : ema;
         break;
       }
 
@@ -147841,11 +148096,7 @@ class StrategyRunner {
         const period = this.resolvePeriodArg(args[0], 25);
         const pack   = this.getAroonSeries(period);
         const bar    = this.currentBar;
-        result = {
-          up:   isNaN(pack.up[bar])   ? 0 : pack.up[bar],
-          down: isNaN(pack.down[bar]) ? 0 : pack.down[bar],
-          osc:  isNaN(pack.osc[bar])  ? 0 : pack.osc[bar],
-        };
+        result = isNaN(pack.up[bar]) ? 0 : pack.up[bar];
         break;
       }
 
@@ -147895,7 +148146,7 @@ class StrategyRunner {
         const dS       = this.resolvePeriodArg(args[3], 3);
         const pack = this.getStochRsiSeries(rsiLen, stochLen, kS, dS);
         const bar  = this.currentBar;
-        result = { k: pack.k[bar] ?? 0, d: pack.d[bar] ?? 0 };
+        result = pack.k[bar] ?? 0;
         break;
       }
 
@@ -147987,28 +148238,28 @@ class StrategyRunner {
         const mult = args[1] ? this.extractNumber(this.evaluateNode(args[1])) : 3;
         const pack = this.getChandelierSeries(len, mult);
         const bar  = this.currentBar;
-        result = { long: pack.long[bar] ?? 0, short: pack.short[bar] ?? 0 };
+        result = (this._packPropFast('chandelier', args, 'long', this.data.length) || [])[this.currentBar];
         break;
       }
 
       case 115: /* fisher */ {
         const pack = this.getFisherSeries(this.resolvePeriodArg(args[0], 9));
         const bar  = this.currentBar;
-        result = { fisher: pack.fisher[bar] ?? 0, trigger: pack.trigger[bar] ?? 0 };
+        result = (this._packPropFast('fisher', args, 'fisher', this.data.length) || [])[this.currentBar];
         break;
       }
 
       case 116: /* vi */ {
         const pack = this.getViSeries(this.resolvePeriodArg(args[0], 14));
         const bar  = this.currentBar;
-        result = { plus: pack.plus[bar] ?? 0, minus: pack.minus[bar] ?? 0 };
+        result = (this._packPropFast('vi', args, 'plus', this.data.length) || [])[this.currentBar];
         break;
       }
 
       case 117: /* rvi */ {
         const pack = this.getRviSeries(this.resolvePeriodArg(args[0], 10));
         const bar  = this.currentBar;
-        result = { rvi: pack.rvi[bar] ?? 0, signal: pack.signal[bar] ?? 0 };
+        result = (this._packPropFast('rvi', args, 'rvi', this.data.length) || [])[this.currentBar];
         break;
       }
 
@@ -150160,6 +150411,14 @@ class StrategyRunner {
 
   executeAction(action, ruleName, candle) {
     if (!action) return;
+    // V484 — NaN-bar guard: never fill at a non-finite base price. A bar
+    // with NaN close/open used to record NaN-price trades and poison the
+    // balance with NaN PnL for the rest of the run. Inert on clean data.
+    if (candle && (action.type === 'Buy' || action.type === 'Long' || action.type === 'Sell' ||
+        action.type === 'Short' || action.type === 'SellShort' || action.type === 'Close')) {
+      const _bp = this._renkoRealBase(candle);
+      if (!isFinite(_bp) || _bp <= 0) return;
+    }
     switch (action.type) {
       case 'Buy':
       case 'Long':
@@ -150898,7 +151157,7 @@ class StrategyRunner {
   }
 
   executeBuyWithAmount(amountToSpend, price, ruleName, candle, action = null) {
-    if (price <= 0 || amountToSpend <= 0 || !isFinite(amountToSpend)) return;
+    if (!(price > 0) || amountToSpend <= 0 || !isFinite(amountToSpend)) return;
 
     // amountToSpend is MARGIN. The bought notional is margin × leverage,
     // fees apply to the notional, and position.cost stores the margin.
@@ -158329,6 +158588,42 @@ const LAB_GENERIC_SIGNALS = [
     },
   },
   {
+    id: 'gen_oef_price', label: 'Price \u00d7 One-Euro Filter', family: 'trend', fn: 'oef', generic: true,
+    params: { p: [10, 40, 2] },
+    gen(p, side) {
+      const up   = `cross_up(c, oef(${p.p}, 2))`;
+      const down = `cross_down(c, oef(${p.p}, 2))`;
+      return side === 'long' ? { entry: up, exit: down } : { entry: down, exit: up };
+    },
+  },
+  {
+    id: 'gen_frama_price', label: 'Price \u00d7 FRAMA', family: 'trend', fn: 'frama', generic: true,
+    params: { p: [10, 40, 2] },
+    gen(p, side) {
+      const up   = `cross_up(c, frama(${p.p}))`;
+      const down = `cross_down(c, frama(${p.p}))`;
+      return side === 'long' ? { entry: up, exit: down } : { entry: down, exit: up };
+    },
+  },
+  {
+    id: 'gen_rema_price', label: 'Price \u00d7 REMA', family: 'trend', fn: 'rema', generic: true,
+    params: { p: [10, 40, 2] },
+    gen(p, side) {
+      const up   = `cross_up(c, rema(${p.p}, 0.5))`;
+      const down = `cross_down(c, rema(${p.p}, 0.5))`;
+      return side === 'long' ? { entry: up, exit: down } : { entry: down, exit: up };
+    },
+  },
+  {
+    id: 'gen_evwma_price', label: 'Price \u00d7 Elastic VWMA', family: 'trend', fn: 'evwma', generic: true,
+    params: { p: [10, 40, 2] },
+    gen(p, side) {
+      const up   = `cross_up(c, evwma(${p.p}))`;
+      const down = `cross_down(c, evwma(${p.p}))`;
+      return side === 'long' ? { entry: up, exit: down } : { entry: down, exit: up };
+    },
+  },
+  {
     id: 'gen_hpt_cross', label: 'Price × HP Trend', family: 'trend', fn: 'hpt', generic: true,
     params: { p: [10000, 5000000, 10000] },
     gen(p, side) {
@@ -158791,6 +159086,26 @@ const LAB_GENERIC_FILTERS
     params: { len: [50, 150, 10] },
     cond(p, side) {
       return side === 'long' ? `prank(c, ${p.len}) > 50` : `prank(c, ${p.len}) < 50`;
+    } },
+  { id: 'gen_oef_side_f', label: 'One-Euro Filter side', family: 'trend', fn: 'oef', generic: true,
+    params: { p: [10, 40, 2] },
+    cond(p, side) {
+      return side === 'long' ? `c > oef(${p.p}, 2)` : `c < oef(${p.p}, 2)`;
+    } },
+  { id: 'gen_frama_side_f', label: 'FRAMA side', family: 'trend', fn: 'frama', generic: true,
+    params: { p: [10, 40, 2] },
+    cond(p, side) {
+      return side === 'long' ? `c > frama(${p.p})` : `c < frama(${p.p})`;
+    } },
+  { id: 'gen_rema_side_f', label: 'REMA side', family: 'trend', fn: 'rema', generic: true,
+    params: { p: [10, 40, 2] },
+    cond(p, side) {
+      return side === 'long' ? `c > rema(${p.p}, 0.5)` : `c < rema(${p.p}, 0.5)`;
+    } },
+  { id: 'gen_evwma_side_f', label: 'Elastic VWMA side', family: 'trend', fn: 'evwma', generic: true,
+    params: { p: [10, 40, 2] },
+    cond(p, side) {
+      return side === 'long' ? `c > evwma(${p.p})` : `c < evwma(${p.p})`;
     } },
   { id: 'gen_hpt_side', label: 'HP Trend side', family: 'trend', fn: 'hpt', generic: true,
     params: { p: [10000, 5000000, 10000] },
@@ -161911,6 +162226,39 @@ function labYearsFromCurve(curve) {
   if (years.length < 2) return null;
   return years.map((o) => ({ y: o.y, pnl: o.open > 0 ? Math.round(((o.close / o.open) - 1) * 1000) / 10 : 0 }));
 }
+// V485 — hierarchical calendar-segment consistency of a full equity
+// curve: profitable segments / total segments at four nested scales
+// (calendar years, half-years, quarters, months — UTC buckets, same
+// open=first-point convention as labYearsFromCurve). A strategy can be
+// green every year yet bleed in half of its quarters; this exposes the
+// instability at every scale in one glance. Display-only evidence
+// (board pill) — never feeds fitness.
+function labCalSegs(curve) {
+  if (!Array.isArray(curve) || curve.length < 30) return null;
+  const buckets = { y: new Map(), h: new Map(), q: new Map(), m: new Map() };
+  const put = (map, key, v) => {
+    const b = map.get(key);
+    if (!b) map.set(key, { open: v, close: v }); else b.close = v;
+  };
+  for (const p of curve) {
+    if (!p || !isFinite(p.value) || !(p.value > 0) || !isFinite(p.time)) continue;
+    const d = new Date(p.time * 1000);
+    if (!isFinite(d.getTime())) continue;
+    const Y = d.getUTCFullYear(), Mo = d.getUTCMonth();
+    put(buckets.y, Y, p.value);
+    put(buckets.h, Y * 2 + (Mo >= 6 ? 1 : 0), p.value);
+    put(buckets.q, Y * 4 + (Mo / 3 | 0), p.value);
+    put(buckets.m, Y * 12 + Mo, p.value);
+  }
+  const sum = (map) => {
+    if (!map.size) return null;
+    let pos = 0;
+    for (const b of map.values()) if (b.open > 0 && b.close / b.open - 1 > 0) pos++;
+    return { pos, tot: map.size };
+  };
+  const out = { y: sum(buckets.y), h: sum(buckets.h), q: sum(buckets.q), m: sum(buckets.m) };
+  return out.y && out.y.tot >= 1 ? out : null;
+}
 // PSR (Bailey & López de Prado 2014): the probability that the TRUE
 // Sharpe of this equity curve is positive, given its skew/kurtosis.
 // Returns { srBar, psr, n, skew, kurt } or null (thin/broken data).
@@ -163591,6 +163939,8 @@ class StrategyLab {
     };
     const yrs = labYearsFromCurve(res.equityCurve);
     if (yrs) out.years = yrs;
+    const cs = labCalSegs(res.equityCurve);   // V485 — Y/H/Q/M segment consistency
+    if (cs) out.calSegs = cs;
     const pr = labPsrFromCurve(res.equityCurve);
     if (pr) {
       out.psr = Math.round(pr.psr * 1000) / 1000;
@@ -167556,6 +167906,7 @@ const __ENGINE_V376 = {
     labSmoothBonus,
     labShapeStats,
     labYearsFromCurve,
+    labCalSegs,
     labPsrFromCurve,
     labDeflatedSr,
     normCdf,
@@ -172761,7 +173112,7 @@ window.__dslTabsV376 = (function () {
                 field('Lev retarget', sel('dsl-lab-ret', [['inherit', 'As set'], ['rebuy', 'Rebuy'], ['silent', 'Silent'], ['both', 'Both']], cfg.retMode || 'inherit'), 'V439 — the dynamic-leverage retarget mode for INVENTED strategies: As set = whatever the backtest settings switches say; Rebuy = real top-up orders (fee + slippage, ▲ ADD, «докупка/перезаход»); Silent = leverage grows with NO re-pricing (no order, no fee — the size is rescaled, ▲ LEV); Both = half the shards run Rebuy, half run Silent — the final board compares both on the same candidate pool (rows are tagged with their mode)') +
                 field('Min trades', num('dsl-lab-mintr', cfg.minTrades, 2, 200, 1)) +
                 field('Max complexity', num('dsl-lab-maxcpx', cfg.maxCpx, 0, 99, 1), 'V428/V436 — hard cap on strategy complexity in DEGREES OF FREEDOM: rule lines + && / || / clamp + tunable numbers + n_of vote members (a k-of-m consensus). Invented strategies above the cap are discarded. 0 = unlimited') +
-                field('Max DD %', num('dsl-lab-maxdd', cfg.maxDD, 0, 100, 1), 'V435 — hard cap on the maximum drawdown a candidate may show, in percent (the same DD the board cards and the editor stats display). Candidates whose train/test windows exceed the cap are discarded before their test backtest is paid; board rows whose full-history DD still exceeds it are dropped at the final rescore. 0 = unlimited') +
+                field('Max DD %', num('dsl-lab-maxdd', cfg.maxDD, 0, 100, 1), 'V435/V485 — hard cap on the maximum drawdown a candidate may show, in percent (the same DD the board cards and the editor stats display). Candidates whose train/test windows exceed the cap are discarded before their test backtest is paid; board rows whose full-history DD still exceeds it are dropped at the final rescore — and the LIVE board hides liquidated rows and over-cap rows immediately while the search runs. 0 = unlimited (liquidated rows still hidden)') +
                 field('PnL shape', sel('dsl-lab-smooth', [['0', 'Off'], ['1', 'Mild'], ['2', 'Normal'], ['3', 'Strong']], String(cfg.smooth === undefined ? 2 : cfg.smooth)), 'V436 — prefer strategies whose equity rides close to a straight/exponential line with no deep troughs: log-equity R² + slope steadiness (K-ratio) + thirds consistency + an extra deep-DD charge. Strong = search aggressively for smooth compounding curves; Off = classic PnL ranking') +
                 field('Size %', num('dsl-lab-size', cfg.sizeLock || 0, 0, 100, 5), 'V442 — FIX the position size of every invented strategy: 0 (default) = the search freely tries sizes 10–100% as before; 1–100 = EVERY strategy opens with exactly THIS size % — the search never mutates it (size ops disabled, seeds/imports clamped; board cards and the exported code show buy(N%)/short(N%))') +
                 field('Seed', '<input type="text" id="dsl-lab-seed" style="width:86px" value="' + escH(cfg.seed) + '" placeholder="random" /><button class="ind-dsl-btn tiny" id="dsl-lab-dice" type="button" title="Clear the fixed seed — every Start then explores fresh random territory (a fixed seed + the same data reproduces the SAME search, whose finds are already cached and never re-publish)">🎲</button>', 'reproducible runs: any number or word. Empty (🎲) = a fresh random search every Start. A fixed seed + the same data + the same settings re-tests the SAME strategies — already-cached results never re-publish board rows') +
@@ -173043,8 +173394,32 @@ window.__dslTabsV376 = (function () {
             // local lastBoard is empty while RT holds the live/final board.
             // Without this the row buttons (→ Editor/Copy/Show) silently no-op.
             if (RT.board && RT.board.length) lastBoard = RT.board;
-            const rows = (RT.board || []).filter((e) => e && e.code && !e.seedRow && !e.reference);
-            if (!rows.length) return false;
+            const _rowsAll = (RT.board || []).filter((e) => e && e.code && !e.seedRow && !e.reference);
+            // V485 — display gate («в списке во время процесса не нужны
+            // стратегии с полной ликвидацией и те, что выше макс. ДД»):
+            // liquidated rows and rows over the Invent Max DD cap are
+            // hidden from the LIVE board immediately (the final rescore
+            // already drops over-cap rows for good; liquidated ones get
+            // filtered here at every stage). Display-level only — the
+            // search/checkpoint keep every row, so lifting the cap
+            // re-shows them on the next repaint.
+            const _capDD = Math.max(0, Number(cfg && cfg.maxDD) || 0);
+            const _boardHidden = (e) => {
+                const st = e.full || e.stats || null;
+                if (!st) return false;
+                if ((st.liquidations | 0) > 0) return true;
+                return _capDD > 0 && (st.maxDrawdown || 0) > _capDD;
+            };
+            const rows = _rowsAll.filter((e) => !_boardHidden(e));
+            const _hiddenN = _rowsAll.length - rows.length;
+            if (!rows.length) {
+                if (_rowsAll.length) {
+                    out.innerHTML = '<div class="ind-dsl-tblhead">' + (live ? 'Live board' : 'Leaderboard') +
+                        ' — 0 shown · ' + _rowsAll.length + ' hidden by LIQ / Max DD filters</div>';
+                    return true;
+                }
+                return false;
+            }
             // ── V392: STABLE BOARD DOM — the root cause of «открываю код
             // карточки — он сразу закрывается» + «не могу никак карточку
             // запустить»: the old drawBoard ran out.innerHTML=h on EVERY
@@ -173133,7 +173508,8 @@ window.__dslTabsV376 = (function () {
             // switch the leaderboard still belongs to the run's candles.
             let h = '<div class="ind-dsl-tblhead">' + (live ? 'Live board' : 'Leaderboard') + ' — ' + rows.length + ' strategies found' +
                 (RT.symbol ? ' · ' + escH(RT.symbol) + ' ' + escH(String(RT.tf || '')) : '') +
-                (live ? ' (search still running)' : '') + '</div>';
+                (live ? ' (search still running)' : '') +
+                (_hiddenN > 0 ? ' · ' + _hiddenN + ' hidden (LIQ/MaxDD)' : '') + '</div>';
             // ═══ V440: PARAMETER-VARIANT GROUPING ═══
             // «когда улучшаются только параметры, а остальной код тот же, нет
             // смысла забивать ими всю выдачу — можно сделать свёрнутую общую
@@ -173208,7 +173584,24 @@ window.__dslTabsV376 = (function () {
                         '<span class="ind-dsl-pill" title="complexity: ' + _cpx(e.code) + ' degrees of freedom — rule lines + &amp;&amp; / || / clamp + tunable numbers + n_of vote members. The «Max complexity» cap in settings discards candidates above it">ⓒ ' + _cpx(e.code) + '</span>' +
                         (dsrV436 != null ? '<span class="ind-dsl-pill" title="V436 — Deflated Sharpe (Bailey &amp; López de Prado 2014): the probability this strategy\'s full-period Sharpe is a real edge, corrected for return skew/kurtosis AND the number of candidates this run tested (multiple-testing haircut). ≥0.95 strong · 0.5–0.95 probable · &lt;0.5 likely luck">DSR ' + Math.round(dsrV436 * 100) + '%</span>' : '') +
                         (smV436 ? '<span class="ind-dsl-pill" title="V436 — equity shape: R² of the log-equity regression (1.0 = a perfect straight/exponential ride) · slope t-stat = steadiness (K-ratio)">R² ' + smV436.r2.toFixed(2) + '</span>' : '') +
-                        (yrV436 && yrV436.length >= 3 ? '<span class="ind-dsl-pill" title="V436 — profitable calendar years / all years of the full period">Y+ ' + yrV436.filter((y) => (y.pnl || 0) > 0).length + '/' + yrV436.length + '</span>' : '') +
+                        (() => {
+                            const cs = e.calSegs || (e.full && e.full.calSegs) || (e.stats && e.stats.calSegs) || null;
+                            if (!cs) return (yrV436 && yrV436.length >= 3 ? '<span class="ind-dsl-pill" title="V436 — profitable calendar years / all years of the full period">Y+ ' + yrV436.filter((y) => (y.pnl || 0) > 0).length + '/' + yrV436.length + '</span>' : '');
+                            const parts = [];
+                            let worst = 1;
+                            const bit = (k, lbl, min) => {
+                                const s = cs[k];
+                                if (s && s.tot >= min) {
+                                    parts.push(lbl + ' ' + s.pos + '/' + s.tot);
+                                    if (s.tot > 0) worst = Math.min(worst, s.pos / s.tot);
+                                }
+                            };
+                            bit('y', 'Y', 1); bit('h', 'H', 3); bit('q', 'Q', 6); bit('m', 'M', 12);
+                            if (!parts.length) return '';
+                            const col = worst >= 0.999 ? '#3fb950' : (worst >= 0.5 ? '#d29922' : '#f85149');
+                            return '<span class="ind-dsl-pill" style="color:' + col + '" title="V485 — calendar-segment consistency of the full-period equity: profitable segments / total segments at nested scales — Y calendar years · H half-years · Q quarters · M months (UTC). A strategy green every year can still bleed through half its quarters; the finer slices expose that. Colour = the WORST shown ratio (green all segments up · amber majority · red minority).">'
+                                + parts.join(' · ') + '</span>';
+                        })() +
                         (g.rest.length ? '<span class="ind-dsl-pill" style="color:#d2a8ff" title="V440 — ' + g.rest.length + ' more candidates share this code skeleton and differ ONLY in parameter numbers — collapsed into the «parameter variants» list below the card">+' + g.rest.length + ' var</span>' : '') +
                         '<span class="ind-dsl-lab-btns">' +
                             '<button class="ind-dsl-btn tiny primary" data-load="' + di + '" title="Apply: transfer this code into the MAIN Strategy Lab editor, switch to it and run it — the search keeps running">→ Editor</button>' +
@@ -176358,7 +176751,7 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset, ini
         // — V483: classic-popular additions —
         chaosc:    { type: 'chaosc',    args: { 0: ['fast', 'p'], 1: ['slow', 'p'] }, norm: { fast: 3, slow: 10 } },
         heikin:    { type: 'heikin' },
-        pivots:    { type: 'pivots' },
+        pivots:    { type: 'classicpivots' },
         fractal:   { type: 'fractal' },
         facil:     { type: 'facil' },
         parkvol:   { type: 'parkvol',   args: { 0: ['length', 'p'] }, norm: { length: 20 } },
@@ -176373,11 +176766,10 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset, ini
         lvs:       { type: 'lvs',       args: { 0: ['length', 'p'] }, norm: { length: 51 } },
         nw:        { type: 'nw',        args: { 0: ['bandwidth', 'p'] }, norm: { bandwidth: 10 } },
         // — V456: modern/niche EMA-family curves —
-        oef:       { type: 'oef',       srcArg: 0, args: { 1: ['length', 'p'], 2: ['beta', 'f'] }, norm: { length: 20, beta: 2 } },
-        frama:     { type: 'frama',     srcArg: 0, args: { 1: ['length', 'p'] }, norm: { length: 21 } },
-        rema:      { type: 'rema',      srcArg: 0, args: { 1: ['length', 'p'], 2: ['lambda', 'f'] }, norm: { length: 21, lambda: 0.5 } },
-        evwma:     { type: 'evwma',     srcArg: 0, args: { 1: ['length', 'p'] }, norm: { length: 20 } },
-        vidya:     { type: 'vidya',     srcArg: 0, args: { 1: ['length', 'p'] }, norm: { length: 14 } },
+        oef:       { type: 'oef',       args: { 0: ['length', 'p'], 1: ['beta', 'f'] }, norm: { length: 20, beta: 2 } },
+        frama:     { type: 'frama',     args: { 0: ['length', 'p'] }, norm: { length: 21 } },
+        rema:      { type: 'rema',      args: { 0: ['length', 'p'], 1: ['lambda', 'f'] }, norm: { length: 21, lambda: 0.5 } },
+        evwma:     { type: 'evwma',     args: { 0: ['length', 'p'] }, norm: { length: 20 } },
         // — V457: experimental (gated by the Invent checkbox) —
         alba:      { type: 'alba',      srcArg: 0, args: { 1: ['trees', 'p'] }, norm: { trees: 12 } },
         // — V459: 2020+ research batch —
