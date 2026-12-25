@@ -95698,6 +95698,17 @@ class ChartFactory {
             sp15: 'Spencer 15-point graduation — actuarial classic (1904)',
             lvs: 'LOESS — Cleveland robust local regression (1979)',
             nw: 'Nadaraya-Watson Gaussian kernel regression (1964)',
+            // V483 — classic-popular additions
+            chaosc: 'Chaikin Oscillator — EMA spread of the A/D line',
+            heikin: 'Heikin Ashi — smoothed OHLC lines',
+            pivots: 'Classic pivots — prev-day P/R/S levels',
+            fractal: 'Williams fractals — confirmed swing levels',
+            facil: 'Market Facilitation Index (Banks) — range per volume',
+            parkvol: 'Parkinson volatility — range estimator %',
+            env: 'Envelope — SMA ± percent bands',
+            cvol: 'Chaikin Volatility — % change of smoothed range',
+            sinewave: 'Ehlers Sine Wave — sine/lead homodyne pair',
+            prank: 'Percentile Rank — position in trailing distribution',
             // V452 — unusual / semi-forgotten families
             inertia: 'Blau Inertia — RVI of the LSMA endpoint',
             vhf: 'Vertical Horizontal Filter — trendiness ratio',
@@ -116144,6 +116155,83 @@ CE.registerModule('chart-engine-app', ['ce-engine', 'chart-engine-adapters', 'ce
             },
         },
 
+        // ─── Overlay · Heikin Ashi (V483) ────────────────────────────────
+        {
+            type: 'heikin', label: 'Heikin Ashi', shortLabel: 'HA',
+            description: 'Heikin Ashi smoothed candles drawn as lines (Lab: heikin(), .open/.close/.high/.low) — HA-close is the OHLC mean, HA-open recurses from the previous HA pair; the classic Japanese smoothed-candle view.',
+            category: 'trend', panelMode: 'overlay', color: '#26a69a',
+            tags: ['heikin', 'ashi', 'smoothed', 'candles', 'japanese'],
+            params: [],
+            inputs: [new _BI({ name: 'source', label: 'Source', default: 'close' })],
+            outputs: [new _BO({ name: 'close', label: 'HA Close', type: 'line', color: '#26a69a' }),
+                      new _BO({ name: 'open', label: 'HA Open', type: 'line', color: '#58a6ff' }),
+                      new _BO({ name: 'high', label: 'HA High', type: 'line', color: '#d29922' }),
+                      new _BO({ name: 'low', label: 'HA Low', type: 'line', color: '#f778ba' })],
+            compute(params, inputs, count, ohlc) {
+                const pk = DSLB.getter(ohlc, count, 'getHeikinSeries', []);
+                if (!pk) return null;
+                return DSLB.mapPack(pk, [['close', 'close'], ['open', 'open'], ['high', 'high'], ['low', 'low']], count);
+            },
+        },
+
+        // ─── Overlay · Classic Pivots (V483) ─────────────────────────────
+        {
+            type: 'pivots', label: 'Classic Pivots', shortLabel: 'PIV',
+            description: 'Classic pivot levels from the previous UTC day (Lab: pivots(), .p/.r1/.s1/.r2/.s2/.r3/.s3) — P=(H+L+C)/3, R1/S1, R2/S2, R3/S3 step levels for the whole day.',
+            category: 'trend', panelMode: 'overlay', color: '#e6edf3',
+            tags: ['pivots', 'classic', 'levels', 'support', 'resistance'],
+            params: [],
+            inputs: [new _BI({ name: 'source', label: 'Source', default: 'close' })],
+            outputs: [new _BO({ name: 'p', label: 'Pivot', type: 'line', color: '#e6edf3' }),
+                      new _BO({ name: 'r1', label: 'R1', type: 'line', color: '#f778ba' }),
+                      new _BO({ name: 's1', label: 'S1', type: 'line', color: '#7ee787' }),
+                      new _BO({ name: 'r2', label: 'R2', type: 'line', color: '#f85149' }),
+                      new _BO({ name: 's2', label: 'S2', type: 'line', color: '#3fb950' }),
+                      new _BO({ name: 'r3', label: 'R3', type: 'line', color: '#bc8cff' }),
+                      new _BO({ name: 's3', label: 'S3', type: 'line', color: '#58a6ff' })],
+            compute(params, inputs, count, ohlc) {
+                const pk = DSLB.getter(ohlc, count, 'getPivotsSeries', []);
+                if (!pk) return null;
+                return DSLB.mapPack(pk, [['p', 'p'], ['r1', 'r1'], ['s1', 's1'], ['r2', 'r2'], ['s2', 's2'], ['r3', 'r3'], ['s3', 's3']], count);
+            },
+        },
+
+        // ─── Overlay · Williams Fractals (V483) ──────────────────────────
+        {
+            type: 'fractal', label: 'Williams Fractals', shortLabel: 'FRAC',
+            description: 'Bill Williams fractals (Lab: fractal(), .up/.down) — a strictly extreme 5-bar center confirmed two bars later (causal, no lookahead) and step-carried as the last swing high/low levels.',
+            category: 'trend', panelMode: 'overlay', color: '#d29922',
+            tags: ['fractal', 'williams', 'swing', 'bill williams'],
+            params: [],
+            inputs: [new _BI({ name: 'source', label: 'Source', default: 'close' })],
+            outputs: [new _BO({ name: 'up', label: 'Fractal Up', type: 'line', color: '#f778ba' }),
+                      new _BO({ name: 'down', label: 'Fractal Down', type: 'line', color: '#7ee787' })],
+            compute(params, inputs, count, ohlc) {
+                const pk = DSLB.getter(ohlc, count, 'getFractalSeries', []);
+                if (!pk) return null;
+                return DSLB.mapPack(pk, [['up', 'up'], ['down', 'down']], count);
+            },
+        },
+
+        // ─── Overlay · Envelope (V483) ───────────────────────────────────
+        {
+            type: 'env', label: 'Envelope', shortLabel: 'ENV',
+            description: 'Envelope bands (Lab: env(20, 5), .upper/.mid/.lower) — SMA ± percent channel; crosses of the mid and band rides are the classic envelope signals.',
+            category: 'volatility', panelMode: 'overlay', color: '#58a6ff',
+            tags: ['envelope', 'bands', 'sma', 'percent'],
+            params: [P('length', 'Length', 20, 2, 200, 1, 'Calculation'),
+                     P('percent', 'Percent %', 5, 0.1, 60, 0.5, 'Calculation')],
+            inputs: [new _BI({ name: 'source', label: 'Source', default: 'close' })],
+            outputs: [new _BO({ name: 'upper', label: 'Upper', type: 'line', color: '#f778ba' }),
+                      new _BO({ name: 'mid', label: 'Mid', type: 'line', color: '#58a6ff' }),
+                      new _BO({ name: 'lower', label: 'Lower', type: 'line', color: '#7ee787' })],
+            compute(params, inputs, count, ohlc) {
+                const pk = DSLB.getter(ohlc, count, 'getEnvSeries', [_clampI(params.length, 2, 200), params.percent]);
+                if (!pk) return null;
+                return DSLB.mapPack(pk, [['upper', 'upper'], ['mid', 'mid'], ['lower', 'lower']], count);
+            },
+        },
+
         // ─── Overlay · Hodrick-Prescott Trend (V454) ───────────────────
         {
             type: 'hpt', label: 'Hodrick-Prescott Trend', shortLabel: 'HP',
@@ -116351,6 +116439,110 @@ CE.registerModule('chart-engine-app', ['ce-engine', 'chart-engine-adapters', 'ce
             outputs: [new _BO({ name: 'line', label: 'AlbaMA', type: 'line', color: '#f778ba' })],
             compute(params, inputs, count, ohlc) {
                 const a = DSLB.getter(ohlc, count, 'getAlbaSeries', [_clampI(params.trees, 2, 64), _clampI(params.window, 100, 2000), _clampI(params.minleaf, 5, 200)]);
+                if (!a) return null;
+                return { line: DSLB.mapArr(a, count) };
+            },
+        },
+
+        // ─── Panel · Chaikin Oscillator (V483) ───────────────────────────
+        {
+            type: 'chaosc', label: 'Chaikin Oscillator', shortLabel: 'CHAOSC',
+            description: 'Chaikin Oscillator (Lab: chaosc(3, 10)) — EMA fast minus EMA slow of the Accumulation/Distribution line; zero crosses mark flow regime turns. Chaikin, 1970s.',
+            category: 'volume', panelMode: 'separate', color: '#e3b341',
+            tags: ['chaikin', 'oscillator', 'accumulation', 'distribution', 'volume'],
+            params: [P('fast', 'Fast', 3, 1, 50, 1, 'Calculation'),
+                     P('slow', 'Slow', 10, 2, 100, 1, 'Calculation')],
+            inputs: [new _BI({ name: 'source', label: 'Source', default: 'close' })],
+            outputs: [new _BO({ name: 'line', label: 'Chaosc', type: 'line', color: '#e3b341' })],
+            levels: [L(0, '0', 'zero', true, true)],
+            compute(params, inputs, count, ohlc) {
+                const a = DSLB.getter(ohlc, count, 'getChaoscSeries', [_clampI(params.fast, 1, 50), _clampI(params.slow, 1, 100)]);
+                if (!a) return null;
+                return { line: DSLB.mapArr(a, count) };
+            },
+        },
+
+        // ─── Panel · Market Facilitation Index (V483) ────────────────────
+        {
+            type: 'facil', label: 'Market Facilitation', shortLabel: 'MFACIL',
+            description: 'Market Facilitation Index, Banks (Lab: facil()) — (high−low)/volume: how much price range each unit of volume buys; spikes flag changing facilitation. Bill Williams system.',
+            category: 'volume', panelMode: 'separate', color: '#79c0ff',
+            tags: ['facilitation', 'banks', 'bill williams', 'range', 'volume'],
+            params: [],
+            inputs: [new _BI({ name: 'source', label: 'Source', default: 'close' })],
+            outputs: [new _BO({ name: 'line', label: 'Facil', type: 'line', color: '#79c0ff' })],
+            compute(params, inputs, count, ohlc) {
+                const a = DSLB.getter(ohlc, count, 'getFacilSeries', []);
+                if (!a) return null;
+                return { line: DSLB.mapArr(a, count) };
+            },
+        },
+
+        // ─── Panel · Parkinson Volatility (V483) ─────────────────────────
+        {
+            type: 'parkvol', label: 'Parkinson Volatility', shortLabel: 'PARKVOL',
+            description: 'Parkinson range volatility (Lab: parkvol(20)) — sqrt(mean(ln(H/L)^2)/(4·ln2)) in % per bar; the classic high-low volatility estimator. Parkinson, 1980.',
+            category: 'volatility', panelMode: 'separate', color: '#d29922',
+            tags: ['parkinson', 'volatility', 'range', 'estimator'],
+            params: [P('length', 'Length', 20, 2, 200, 1, 'Calculation')],
+            inputs: [new _BI({ name: 'source', label: 'Source', default: 'close' })],
+            outputs: [new _BO({ name: 'line', label: 'ParkVol', type: 'line', color: '#d29922' })],
+            compute(params, inputs, count, ohlc) {
+                const a = DSLB.getter(ohlc, count, 'getParkVolSeries', [_clampI(params.length, 2, 200)]);
+                if (!a) return null;
+                return { line: DSLB.mapArr(a, count) };
+            },
+        },
+
+        // ─── Panel · Chaikin Volatility (V483) ───────────────────────────
+        {
+            type: 'cvol', label: 'Chaikin Volatility', shortLabel: 'CVOL',
+            description: 'Chaikin Volatility (Lab: cvol(10, 10, 10)) — EMA of the ROC of the EMA of (high−low), in %: range expansion/contraction waves. Chaikin.',
+            category: 'volatility', panelMode: 'separate', color: '#f778ba',
+            tags: ['chaikin', 'volatility', 'range', 'roc'],
+            params: [P('rangeLen', 'Range EMA', 10, 2, 100, 1, 'Calculation'),
+                     P('rocLen', 'ROC Length', 10, 1, 100, 1, 'Calculation'),
+                     P('emaLen', 'Signal EMA', 10, 1, 100, 1, 'Calculation')],
+            inputs: [new _BI({ name: 'source', label: 'Source', default: 'close' })],
+            outputs: [new _BO({ name: 'line', label: 'CVol', type: 'line', color: '#f778ba' })],
+            levels: [L(0, '0', 'zero', true, true)],
+            compute(params, inputs, count, ohlc) {
+                const a = DSLB.getter(ohlc, count, 'getCvolSeries', [_clampI(params.rangeLen, 2, 100), _clampI(params.rocLen, 1, 100), _clampI(params.emaLen, 1, 100)]);
+                if (!a) return null;
+                return { line: DSLB.mapArr(a, count) };
+            },
+        },
+
+        // ─── Panel · Ehlers Sine Wave (V483) ─────────────────────────────
+        {
+            type: 'sinewave', label: 'Ehlers Sine Wave', shortLabel: 'SINE',
+            description: 'Ehlers Sine Wave (Lab: sinewave(), .sine/.lead) — sin/cos-free homodyne phase pair: Sine = sin(phase), Lead = sin(phase + 45°); lead crosses sine at cycle turns. Ehlers, Rocket Science for Traders, 2001.',
+            category: 'momentum', panelMode: 'separate', color: '#7ee787',
+            tags: ['ehlers', 'sine', 'homodyne', 'phase', 'cycle'],
+            params: [],
+            inputs: [new _BI({ name: 'source', label: 'Source', default: 'close' })],
+            outputs: [new _BO({ name: 'sine', label: 'Sine', type: 'line', color: '#7ee787' }),
+                      new _BO({ name: 'lead', label: 'Lead', type: 'line', color: '#f778ba' })],
+            levels: [L(0, '0', 'zero', true, true)],
+            compute(params, inputs, count, ohlc) {
+                const pk = DSLB.getter(ohlc, count, 'getSineWaveSeries', []);
+                if (!pk) return null;
+                return DSLB.mapPack(pk, [['sine', 'sine'], ['lead', 'lead']], count);
+            },
+        },
+
+        // ─── Panel · Percentile Rank (V483) ──────────────────────────────
+        {
+            type: 'prank', label: 'Percentile Rank', shortLabel: 'PRANK',
+            description: 'Percentile rank of close (Lab: prank(c, 100)) — % of the trailing window below the current close (ties half-credit), 0..100: where price sits inside its own recent distribution.',
+            category: 'momentum', panelMode: 'separate', color: '#a371f7',
+            tags: ['percentile', 'rank', 'distribution', 'quantile'],
+            params: [P('length', 'Length', 100, 2, 500, 1, 'Calculation')],
+            inputs: [new _BI({ name: 'source', label: 'Source', default: 'close' })],
+            outputs: [new _BO({ name: 'line', label: 'PRank', type: 'line', color: '#a371f7' })],
+            levels: [L(50, '50', 'zero', true, true)],
+            compute(params, inputs, count, ohlc) {
+                const a = DSLB.getter(ohlc, count, 'getPrankSeries', [_clampI(params.length, 2, 500)]);
                 if (!a) return null;
                 return { line: DSLB.mapArr(a, count) };
             },
@@ -134611,7 +134803,7 @@ const KNOWN_FUNCTION_NAMES = new Set([
   // Trendline, 2-pole Butterworth, Brown linear smoothing, Hodrick-Prescott
   // trend, Theil-Sen median slope, Savitzky-Golay quadratic, Spencer
   // 15-point graduation, LOESS (Cleveland), Nadaraya-Watson kernel.
-  'mama','itr','btr','bde','hpt','tsn','sgv','sp15','lvs','nw',
+  'mama','itr','btr','bde','hpt','tsn','sgv','sp15','lvs','nw','chaosc','heikin','pivots','fractal','facil','parkvol','env','cvol','sinewave','prank',
   'alba',   // V457 — AlbaMA (experimental bagged-tree MA)
   'reflex','fmd','macdv','tsx','rtrend',   // V459 — 2020+ research batch
 ]);
@@ -135301,10 +135493,14 @@ const _OP_NODETYPE = new Map([['Number',0], ['Boolean',1], ['String',2], ['Perce
 const _OP_RESIDENT = new Map([['is_green',0], ['is_red',1], ['vwap',2], ['obv',3], ['o',4], ['open',5], ['h',6], ['high',7], ['l',8], ['low',9], ['c',10], ['close',11], ['v',12], ['volume',13], ['hl2',14], ['hlc3',15], ['ohlc4',16], ['hour',17], ['minute',18], ['day',19], ['is_doji',20], ['is_hammer',21], ['is_shooting_star',22], ['is_engulfing_bull',23], ['is_engulfing_bear',24], ['is_morning_star',25], ['is_evening_star',26], ['is_marubozu',27], ['is_inside_bar',28], ['is_outside_bar',29], ['is_bullish_harami',30], ['is_bearish_harami',31], ['is_piercing',32], ['is_dark_cloud',33], ['is_three_white_soldiers',34], ['is_three_black_crows',35], ['is_tweezer_bottom',36], ['is_tweezer_top',37], ['gap_up',38], ['gap_down',39], ['uptrend',40], ['downtrend',41], ['sideways',42], ['higher_high',43], ['lower_low',44], ['is_volatile',45], ['is_quiet',46], ['squeeze',47]]);
 const _OP_BSV = new Map([['rsi',0], ['atr',1], ['chop',2], ['cmf',3], ['coppock',4], ['stc',5], ['tsi',6], ['ao',7], ['ad',8], ['trix',9], ['er',10], ['zig_dir',11], ['zig_pct',12], ['entropy',13], ['hurst',14], ['cmo',15], ['qstick',16], ['smi',17], ['kst',18], ['ulcer',19], ['crsi',20], ['cog',21], ['cfo',22], ['mcgd',23], ['ssf',24], ['sinwma',25], ['mama',26], ['itr',27], ['btr',28], ['bde',29], ['hpt',30], ['tsn',31], ['sgv',32], ['sp15',33], ['lvs',34], ['nw',35], ['inertia',36], ['vhf',37], ['pfe',38], ['pno',39], ['hilo',40], ['asi',41], ['r2',42], ['gapo',43], ['yz',44], ['psr',45], ['vr',46], ['pe',47], ['mk',48], ['tii',49], ['vidya',50], ['laguerre',51], ['roof',52], ['ifish',53], ['ac',54], ['rvol',55], ['vwap',56], ['obv',57], ['pvt',58], ['ema',59], ['sma',60], ['wma',61], ['vwma',62], ['hma',63], ['dema',64], ['tema',65], ['zlema',66], ['alma',67], ['t3',68], ['kama',69], ['linreg',70], ['slope',71], ['vwlr',72], ['vwls',73], ['zscore',74], ['sum',75], ['avg',76], ['stdev',77], ['highest',78], ['lowest',79], ['correlation',80], ['median',81], ['vol',82], ['volatility',83], ['willr',84], ['mass_index',85], ['eom',86], ['bop',87], ['force_index',88], ['atr_pct',89],
   ['rma',90], ['trima',91], ['fibwma',92], ['rainbow',93], ['kairi',94],
-  ['seosc',95], ['pgo',96], ['vixfix',97], ['fdi',98], ['spear',99]]);
+  ['seosc',95], ['pgo',96], ['vixfix',97], ['fdi',98], ['spear',99],
+  ['chaosc',100], ['heikin',101], ['pivots',102], ['fractal',103], ['facil',104],
+  ['parkvol',105], ['env',106], ['cvol',107], ['sinewave',108], ['prank',109]]);
 const _OP_DISPATCH = new Map([['rsi',0], ['ema',1], ['sma',2], ['wma',3], ['vwma',4], ['hma',5], ['dema',6], ['tema',7], ['kama',8], ['atr',9], ['zig_dir',10], ['zig_pct',11], ['entropy',12], ['hurst',13], ['ppo',14], ['atr_pct',15], ['vol',16], ['volatility',17], ['strat_vol',18], ['strategy_vol',19], ['stochf',20], ['mass_index',21], ['bop',22], ['eom',23], ['kvo',24], ['force_index',25], ['ichimoku',26], ['alligator',27], ['wavetrend',28], ['cmo',29], ['qstick',30], ['smi',31], ['kst',32], ['pvo',33], ['ulcer',34], ['crsi',35], ['elderray',36], ['cog',37], ['cfo',38], ['mcgd',39], ['ssf',40], ['sinwma',41], ['mama',42], ['itr',43], ['btr',44], ['bde',45], ['hpt',46], ['tsn',47], ['sgv',48], ['sp15',49], ['lvs',50], ['nw',51], ['inertia',52], ['vhf',53], ['pfe',54], ['pno',55], ['hilo',56], ['asi',57], ['r2',58], ['gapo',59], ['yz',60], ['psr',61], ['vr',62], ['pe',63], ['mk',64], ['tii',65], ['vidya',66], ['laguerre',67], ['roof',68], ['ifish',69], ['ac',70], ['rwi',71], ['td_seq',72], ['tdrp',73], ['cam',74], ['safezone',75], ['ckstop',76], ['sqzmom',77], ['nvi',78], ['pvi',79], ['vwap',80], ['obv',81], ['kalman',82], ['macd',83], ['bb',84], ['adx',85], ['cci',86], ['mfi',87], ['stoch',88], ['roc',89], ['mom',90], ['willr',91], ['psar',92], ['supertrend',93], ['donchian',94], ['kc',95], ['aroon',96], ['tsi',97], ['chop',98], ['uo',99], ['cmf',100], ['coppock',101], ['stoch_rsi',102], ['ao',103], ['stc',104], ['alma',105], ['zlema',106], ['t3',107], ['ad',108], ['trix',109], ['er',110], ['pvt',111], ['rvol',112], ['bbw',113], ['chandelier',114], ['fisher',115], ['vi',116], ['rvi',117], ['cross_up',118], ['cross_down',119], ['cross',120], ['crossed',121], ['crossed_up',122], ['crossed_down',123], ['cloud_top',124], ['cloud_bot',125], ['in_cloud',126], ['above_cloud',127], ['below_cloud',128], ['sum',129], ['avg',130], ['stdev',131], ['highest',132], ['lowest',133], ['min',134], ['max',135], ['change',136], ['pct_change',137], ['above_zone',138], ['below_zone',139], ['cross_up_zone',140], ['cross_down_zone',141], ['bars_since',142], ['count',143], ['all',144], ['any',145], ['abs',146], ['sqrt',147], ['pow',148], ['log',149], ['exp',150], ['floor',151], ['ceil',152], ['round',153], ['clamp',154], ['clip',155], ['sign',156], ['linreg',157], ['slope',158], ['vwlr',159], ['vwls',160], ['range_pos',161], ['avwap',162], ['dpo',163], ['zscore',164], ['correlation',165], ['median',166], ['tr',167], ['all_of',168], ['any_of',169], ['none_of',170], ['n_of',171], ['at_least',172], ['xor',173], ['iff',174], ['if',175], ['rising',176], ['falling',177], ['value_when',178], ['near',179], ['between',180], ['breakout',181], ['breakdown',182], ['new_high',183], ['new_low',184], ['bars_since_high',185], ['bars_since_low',186], ['pivot_high',187], ['pivot_low',188], ['bullish_divergence',189], ['bearish_divergence',190], ['is_doji',191], ['is_hammer',192], ['is_shooting_star',193], ['is_engulfing_bull',194], ['is_engulfing_bear',195], ['is_marubozu',196], ['is_inside_bar',197], ['is_outside_bar',198], ['is_bullish_harami',199], ['is_bearish_harami',200], ['is_piercing',201], ['is_dark_cloud',202], ['is_three_white_soldiers',203], ['is_three_black_crows',204], ['is_tweezer_bottom',205], ['is_tweezer_top',206], ['gap_up',207], ['gap_down',208], ['uptrend',209], ['downtrend',210], ['sideways',211], ['higher_high',212], ['lower_low',213], ['is_volatile',214], ['is_quiet',215], ['squeeze',216],
   ['rma',217], ['trima',218], ['fibwma',219], ['rainbow',220], ['kairi',221],
-  ['seosc',222], ['pgo',223], ['vixfix',224], ['fdi',225], ['spear',226]]);
+  ['seosc',222], ['pgo',223], ['vixfix',224], ['fdi',225], ['spear',226],
+  ['chaosc',227], ['heikin',228], ['pivots',229], ['fractal',230], ['facil',231],
+  ['parkvol',232], ['env',233], ['cvol',234], ['sinewave',235], ['prank',236]]);
 class StrategyRunner {
   constructor(ast, ohlcvData, options = {}) {
     this.ast = ast;
@@ -138556,6 +138752,261 @@ class StrategyRunner {
     }
     this._xsPut('btr', key, series);
     return series;
+  }
+
+  // ── V483: classic-popular families missing from the catalog ──
+
+  // Chaikin Oscillator — EMA(fast) − EMA(slow) of the Accumulation/
+  // Distribution line (uniform seeding from the first ADL value).
+  getChaoscSeries(fastLen, slowLen) {
+    const f = Math.max(1, Math.round(Number(fastLen) || 3));
+    const s = Math.max(1, Math.round(Number(slowLen) || 10));
+    const key = `chaosc_${f}_${s}`;
+    if (this._u28Series[key]) return this._u28Series[key];
+    { const _xc = this._xsTake('chaosc', key); if (_xc) { this._u28Series[key] = _xc; return _xc; } }
+    const n = this.data.length;
+    const out = new Float64Array(n).fill(NaN);
+    this._u28Series[key] = out;
+    if (n === 0) return out;
+    const af = 2 / (f + 1), as = 2 / (s + 1);
+    let adl = 0, ef = 0, es = 0;
+    for (let i = 0; i < n; i++) {
+      const b = this.data[i];
+      const hl = b.high - b.low;
+      const mf = hl > 0 ? ((b.close - b.low) - (b.high - b.close)) / hl : 0;
+      adl += mf * (b.volume || 0);
+      if (i === 0) { ef = adl; es = adl; }
+      else { ef += af * (adl - ef); es += as * (adl - es); }
+      out[i] = ef - es;
+    }
+    this._xsPut('chaosc', key, out);
+    return out;
+  }
+
+  // Heikin Ashi — smoothed candles pack {open, close, high, low}:
+  // HA-close = OHLC mean; HA-open recursed from the previous HA pair.
+  getHeikinSeries() {
+    const key = 'heikin';
+    if (this._u28Series[key]) return this._u28Series[key];
+    { const _xc = this._xsTake('heikin', key); if (_xc) { this._u28Series[key] = _xc; return _xc; } }
+    const n = this.data.length;
+    const pack = {
+      open: new Float64Array(n), close: new Float64Array(n),
+      high: new Float64Array(n), low: new Float64Array(n),
+    };
+    this._u28Series[key] = pack;
+    let pO = NaN, pC = NaN;
+    for (let i = 0; i < n; i++) {
+      const b = this.data[i];
+      const hc = (b.open + b.high + b.low + b.close) / 4;
+      const ho = i === 0 ? hc : (pO + pC) / 2;
+      pack.open[i] = ho; pack.close[i] = hc;
+      pack.high[i] = Math.max(b.high, ho, hc);
+      pack.low[i] = Math.min(b.low, ho, hc);
+      pO = ho; pC = hc;
+    }
+    this._xsPut('heikin', key, pack);
+    return pack;
+  }
+
+  // Classic pivots from the previous UTC day (same UTC civil days as the
+  // day() accessor): pack {p, r1, s1, r2, s2, r3, s3}; first day = NaN.
+  getPivotsSeries() {
+    const key = 'pivots';
+    if (this._u28Series[key]) return this._u28Series[key];
+    { const _xc = this._xsTake('pivots', key); if (_xc) { this._u28Series[key] = _xc; return _xc; } }
+    const n = this.data.length;
+    const mk = () => new Float64Array(n).fill(NaN);
+    const pack = { p: mk(), r1: mk(), s1: mk(), r2: mk(), s2: mk(), r3: mk(), s3: mk() };
+    this._u28Series[key] = pack;
+    let curDay = null, dH = -Infinity, dL = Infinity, dC = NaN, lv = null;
+    for (let i = 0; i < n; i++) {
+      const b = this.data[i];
+      const t = b.time != null ? b.time : (b._x != null ? b._x / 1000 : 0);
+      const day = Math.floor(t / 86400);
+      if (curDay === null) curDay = day;
+      else if (day !== curDay) {
+        const P = (dH + dL + dC) / 3, R = dH - dL;
+        lv = { p: P, r1: 2 * P - dL, s1: 2 * P - dH, r2: P + R, s2: P - R, r3: dH + 2 * (P - dL), s3: dL - 2 * (dH - P) };
+        curDay = day; dH = -Infinity; dL = Infinity; dC = NaN;
+      }
+      if (b.high > dH) dH = b.high;
+      if (b.low < dL) dL = b.low;
+      dC = b.close;
+      if (lv) {
+        pack.p[i] = lv.p; pack.r1[i] = lv.r1; pack.s1[i] = lv.s1;
+        pack.r2[i] = lv.r2; pack.s2[i] = lv.s2; pack.r3[i] = lv.r3; pack.s3[i] = lv.s3;
+      }
+    }
+    this._xsPut('pivots', key, pack);
+    return pack;
+  }
+
+  // Williams fractals — pack {up, down}, STEP-CARRIED: a 5-bar fractal
+  // (strictly extreme center) appears at its CONFIRMATION bar (center+2,
+  // causal — no lookahead) and carries until the next one.
+  getFractalSeries() {
+    const key = 'fractal';
+    if (this._u28Series[key]) return this._u28Series[key];
+    { const _xc = this._xsTake('fractal', key); if (_xc) { this._u28Series[key] = _xc; return _xc; } }
+    const n = this.data.length;
+    const pack = { up: new Float64Array(n).fill(NaN), down: new Float64Array(n).fill(NaN) };
+    this._u28Series[key] = pack;
+    let up = NaN, dn = NaN;
+    for (let i = 0; i < n; i++) {
+      const c = i - 2;
+      if (c >= 2) {
+        const d = this.data, hc = d[c].high, lc = d[c].low;
+        if (hc > d[c - 1].high && hc > d[c - 2].high && hc > d[c + 1].high && hc > d[c + 2].high) up = hc;
+        if (lc < d[c - 1].low && lc < d[c - 2].low && lc < d[c + 1].low && lc < d[c + 2].low) dn = lc;
+      }
+      pack.up[i] = up; pack.down[i] = dn;
+    }
+    this._xsPut('fractal', key, pack);
+    return pack;
+  }
+
+  // Market Facilitation Index (Banks) — (high − low) / volume.
+  getFacilSeries() {
+    const key = 'facil';
+    if (this._u28Series[key]) return this._u28Series[key];
+    { const _xc = this._xsTake('facil', key); if (_xc) { this._u28Series[key] = _xc; return _xc; } }
+    const n = this.data.length;
+    const out = new Float64Array(n).fill(NaN);
+    this._u28Series[key] = out;
+    for (let i = 0; i < n; i++) {
+      const b = this.data[i];
+      out[i] = b.volume > 0 ? (b.high - b.low) / b.volume : NaN;
+    }
+    this._xsPut('facil', key, out);
+    return out;
+  }
+
+  // Parkinson volatility — sqrt(mean(ln(H/L)²) / (4·ln2)) in % per bar.
+  getParkVolSeries(period) {
+    const p = Math.max(1, Math.round(Number(period) || 20));
+    const key = `parkvol_${p}`;
+    if (this._u28Series[key]) return this._u28Series[key];
+    { const _xc = this._xsTake('parkvol', key); if (_xc) { this._u28Series[key] = _xc; return _xc; } }
+    const n = this.data.length;
+    const out = new Float64Array(n).fill(NaN);
+    this._u28Series[key] = out;
+    const c4 = 4 * Math.LN2;
+    let sum = 0;
+    for (let i = 0; i < n; i++) {
+      const b = this.data[i];
+      const lr = (b.high > 0 && b.low > 0) ? Math.log(b.high / b.low) : 0;
+      sum += lr * lr;
+      if (i >= p) {
+        const ob = this.data[i - p];
+        const ol = (ob.high > 0 && ob.low > 0) ? Math.log(ob.high / ob.low) : 0;
+        sum -= ol * ol;
+      }
+      if (i >= p - 1) out[i] = Math.sqrt(Math.max(0, sum) / (c4 * p)) * 100;
+    }
+    this._xsPut('parkvol', key, out);
+    return out;
+  }
+
+  // Envelope — SMA(period) ± pct% pack {upper, mid, lower}.
+  getEnvSeries(period, pct) {
+    const p = Math.max(1, Math.round(Number(period) || 20));
+    const pc = Number.isFinite(Number(pct)) ? Number(pct) : 5;
+    const key = `env_${p}_${pc}`;
+    if (this._u28Series[key]) return this._u28Series[key];
+    { const _xc = this._xsTake('env', key); if (_xc) { this._u28Series[key] = _xc; return _xc; } }
+    const n = this.data.length;
+    const pack = {
+      upper: new Float64Array(n).fill(NaN), mid: new Float64Array(n).fill(NaN),
+      lower: new Float64Array(n).fill(NaN),
+    };
+    this._u28Series[key] = pack;
+    const sma = this.getSMASeries('c', p);
+    for (let i = 0; i < n; i++) {
+      const m = sma[i];
+      pack.mid[i] = m;
+      pack.upper[i] = m * (1 + pc / 100);
+      pack.lower[i] = m * (1 - pc / 100);
+    }
+    this._xsPut('env', key, pack);
+    return pack;
+  }
+
+  // Chaikin Volatility — EMA_s( ROC_p( EMA_r(high−low) ) ) in %.
+  getCvolSeries(rangeLen, rocLen, emaLen) {
+    const r = Math.max(1, Math.round(Number(rangeLen) || 10));
+    const p = Math.max(1, Math.round(Number(rocLen) || 10));
+    const s = Math.max(1, Math.round(Number(emaLen) || 10));
+    const key = `cvol_${r}_${p}_${s}`;
+    if (this._u28Series[key]) return this._u28Series[key];
+    { const _xc = this._xsTake('cvol', key); if (_xc) { this._u28Series[key] = _xc; return _xc; } }
+    const n = this.data.length;
+    const out = new Float64Array(n).fill(NaN);
+    this._u28Series[key] = out;
+    if (n === 0) return out;
+    const ar = 2 / (r + 1), as = 2 / (s + 1);
+    const rng = new Float64Array(n);
+    let re = 0, em = 0, started = false;
+    for (let i = 0; i < n; i++) {
+      const range = this.data[i].high - this.data[i].low;
+      re = i === 0 ? range : re + ar * (range - re);
+      rng[i] = re;
+      if (i >= p && rng[i - p] > 0) {
+        const roc = (re - rng[i - p]) / rng[i - p] * 100;
+        if (!started) { em = roc; started = true; }
+        else em += as * (roc - em);
+        out[i] = em;
+      }
+    }
+    this._xsPut('cvol', key, out);
+    return out;
+  }
+
+  // Ehlers Sine Wave — pack {sine, lead} from the homodyne phase:
+  // sine = sin(phase), lead = sin(phase + π/4) (45° ahead).
+  getSineWaveSeries() {
+    const key = 'sinewave';
+    if (this._u28Series[key]) return this._u28Series[key];
+    { const _xc = this._xsTake('sinewave', key); if (_xc) { this._u28Series[key] = _xc; return _xc; } }
+    const n = this.data.length;
+    const pack = { sine: new Float64Array(n).fill(NaN), lead: new Float64Array(n).fill(NaN) };
+    this._u28Series[key] = pack;
+    const H = this._getEhlersHomo();
+    for (let i = 0; i < n; i++) {
+      const ph = H.phase[i];
+      if (ph === ph) {
+        pack.sine[i] = Math.sin(ph);
+        pack.lead[i] = Math.sin(ph + Math.PI / 4);
+      }
+    }
+    this._xsPut('sinewave', key, pack);
+    return pack;
+  }
+
+  // Percentile rank of CLOSE in its trailing window (engine/brick form;
+  // the generic-source DSL form lives in the runner's _prankFromArr).
+  getPrankSeries(period) {
+    const p = Math.max(1, Math.round(Number(period) || 100));
+    const key = `prank_${p}`;
+    if (this._u28Series[key]) return this._u28Series[key];
+    { const _xc = this._xsTake('prank', key); if (_xc) { this._u28Series[key] = _xc; return _xc; } }
+    const n = this.data.length;
+    const out = new Float64Array(n).fill(NaN);
+    this._u28Series[key] = out;
+    for (let i = p - 1; i < n; i++) {
+      const cur = this.data[i].close;
+      if (!(cur === cur)) continue;
+      let below = 0, equal = 0, valid = 0;
+      for (let j = i - p + 1; j <= i; j++) {
+        const v = this.data[j].close;
+        if (!(v === v)) continue;
+        valid++;
+        if (v < cur) below++; else if (v === cur) equal++;
+      }
+      if (valid > 0) out[i] = 100 * (below + 0.5 * equal) / valid;
+    }
+    this._xsPut('prank', key, out);
+    return out;
   }
 
   // Brown's Linear (Double) Exponential Smoothing — R. G. Brown, "Smoothing,
@@ -143327,6 +143778,58 @@ class StrategyRunner {
         return s[barIndex] ?? NaN;
       }
 
+      // ── V483: classic-popular additions (scalar = main component for
+      // packs, raw getter series otherwise; NaN warmup passthrough) ──
+      if (name === 'chaosc') {
+        const s = this._rsvPure(exprNode, () => this.getChaoscSeries(
+          this.resolvePeriodArg(args[0], 3), this.resolvePeriodArg(args[1], 10)));
+        return s[barIndex] ?? NaN;
+      }
+      if (name === 'heikin') {
+        const s = this._rsvPure(exprNode, () => this.getHeikinSeries().close);
+        return s[barIndex] ?? NaN;
+      }
+      if (name === 'pivots') {
+        const s = this._rsvPure(exprNode, () => this.getPivotsSeries().p);
+        return s[barIndex] ?? NaN;
+      }
+      if (name === 'fractal') {
+        const s = this._rsvPure(exprNode, () => this.getFractalSeries().up);
+        return s[barIndex] ?? NaN;
+      }
+      if (name === 'facil') {
+        const s = this._rsvPure(exprNode, () => this.getFacilSeries());
+        return s[barIndex] ?? NaN;
+      }
+      if (name === 'parkvol') {
+        const s = this._rsvPure(exprNode, () => this.getParkVolSeries(this.resolvePeriodArg(args[0], 20)));
+        return s[barIndex] ?? NaN;
+      }
+      if (name === 'env') {
+        const s = this._rsvPure(exprNode, () => this.getEnvSeries(
+          this.resolvePeriodArg(args[0], 20),
+          args[1] ? this.extractNumber(this.evaluateNode(args[1])) : 5).mid);
+        return s[barIndex] ?? NaN;
+      }
+      if (name === 'cvol') {
+        const s = this._rsvPure(exprNode, () => this.getCvolSeries(
+          this.resolvePeriodArg(args[0], 10), this.resolvePeriodArg(args[1], 10),
+          this.resolvePeriodArg(args[2], 10)));
+        return s[barIndex] ?? NaN;
+      }
+      if (name === 'sinewave') {
+        const s = this._rsvPure(exprNode, () => this.getSineWaveSeries().sine);
+        return s[barIndex] ?? NaN;
+      }
+      if (name === 'prank') {
+        const s = this._rsvPure(exprNode, () => {
+          const A = args[0] ? this._denseSourceRaw(args[0]) : null;
+          return A ? this._prankFromArr(A, this.resolvePeriodArg(args[1], 100))
+                   : new Float64Array(this.data.length).fill(NaN);
+        });
+        return s[barIndex] ?? NaN;
+      }
+
       // ── V452: unusual / semi-forgotten families (scalar resolution) ──
       if (name === 'inertia') {
         const s = this._rsvPure(exprNode, () => this.getInertiaSeries(
@@ -143919,6 +144422,14 @@ class StrategyRunner {
     // V452 — the six pack-returning unusual families stay on the same
     // classic per-bar path (values are bit-identical either way)
     'rwi', 'td_seq', 'tdrp', 'cam', 'safezone', 'ckstop',
+    // V480 — MAMA/FAMA pair: scalar mama() unchanged, .fama via pack props
+    'mama',
+    // V482 — extracting scalars (itr/.line, reflex/.reflex, fmd/.fmd,
+    // macdv/.line) + adx object result: companion props were dead in
+    // cross contexts because the pack fast gate never reached them
+    'itr', 'reflex', 'fmd', 'macdv', 'adx',
+    // V483 — classic-popular packs (scalar = main component)
+    'heikin', 'pivots', 'fractal', 'env', 'sinewave',
   ]);
 
   // V437 — ZONE CALLS: hysteresis comparisons. The value at bar i
@@ -145722,6 +146233,49 @@ class StrategyRunner {
         for (let i = 0; i < n; i++) { const v = s[i]; out[i] = v !== v ? 0 : v; }
         return true;
       }
+
+      // ── V483: classic-popular additions. _fm: 'zero' | 'close' | 'raw'
+      // | 'fifty' warmup fills (mirror the dispatch group below; the
+      // _rsvPure path above stays raw NaN — same dual convention as the
+      // mama group). ──
+      case 100: /* chaosc */
+      case 101: /* heikin */
+      case 102: /* pivots */
+      case 103: /* fractal */
+      case 104: /* facil */
+      case 105: /* parkvol */
+      case 106: /* env */
+      case 107: /* cvol */
+      case 108: /* sinewave */
+      case 109: /* prank */ {
+        let _a = null, _fm = 'zero';
+        if (name === 'chaosc') {
+          _a = this.getChaoscSeries(this.resolvePeriodArg(args[0], 3), this.resolvePeriodArg(args[1], 10));
+        } else if (name === 'heikin') { _a = this.getHeikinSeries().close; _fm = 'raw'; }
+        else if (name === 'pivots') { _a = this.getPivotsSeries().p; _fm = 'close'; }
+        else if (name === 'fractal') { _a = this.getFractalSeries().up; _fm = 'raw'; }
+        else if (name === 'facil') { _a = this.getFacilSeries(); }
+        else if (name === 'parkvol') { _a = this.getParkVolSeries(this.resolvePeriodArg(args[0], 20)); }
+        else if (name === 'env') {
+          _a = this.getEnvSeries(this.resolvePeriodArg(args[0], 20),
+            args[1] ? this.extractNumber(this.evaluateNode(args[1])) : 5).mid;
+          _fm = 'close';
+        } else if (name === 'cvol') {
+          _a = this.getCvolSeries(this.resolvePeriodArg(args[0], 10),
+            this.resolvePeriodArg(args[1], 10), this.resolvePeriodArg(args[2], 10));
+        } else if (name === 'sinewave') { _a = this.getSineWaveSeries().sine; }
+        else if (name === 'prank') {
+          const A = args[0] ? this._denseSourceRaw(args[0]) : null;
+          _a = A ? this._prankFromArr(A, this.resolvePeriodArg(args[1], 100)) : null;
+          _fm = 'fifty';
+        }
+        if (!_a) return false;
+        for (let i = 0; i < n; i++) {
+          const v = _a[i];
+          out[i] = v !== v ? (_fm === 'close' ? this.getRawField('c', i) : (_fm === 'raw' ? v : (_fm === 'fifty' ? 50 : 0))) : v;
+        }
+        return true;
+      }
       default:
         break;
     }
@@ -146136,6 +146690,49 @@ class StrategyRunner {
         return out;
       }
 
+      // ── V480: MAMA/FAMA pair — getMamaSeries computes both lines;
+      // the scalar dispatch extracts .mama only, so .fama fell into the
+      // generic loop, got a scalar back, and died as NaN. Mirror the
+      // scalar args/fallbacks exactly (fast default 0.5, slow 0.05,
+      // NaN passthrough — the scalar _rsvPure resolution returns
+      // `s[bar] ?? NaN`, so .mama stays bit-identical to scalar mama()
+      // and no spurious warmup cross fires).
+      if (name === 'mama') {
+        if (prop !== 'mama' && prop !== 'fama') return null;
+        const fl = args[0] ? this.extractNumber(this.evaluateNode(args[0])) : 0.5;
+        const sl = args[1] ? this.extractNumber(this.evaluateNode(args[1])) : 0.05;
+        const _pk = 'mama|' + prop + '|' + fl + '|' + sl;
+        { const _xc = this._xsTake('pack', _pk); if (_xc) return _xc; }
+        const pack = this.getMamaSeries(fl, sl);
+        const src = prop === 'mama' ? pack.mama : pack.fama;
+        const out = new Float64Array(n);
+        for (let i = 0; i < n; i++) {
+          const v = src[i];
+          out[i] = (v === undefined || v === null) ? NaN : v;
+        }
+        this._xsPut('pack', _pk, out);
+        return out;
+      }
+
+      // ── V482: ITR pair — scalar dispatch extracts .line only, and itr
+      // was missing from PACK_CALLS, so .line/.trigger died in cross
+      // contexts. Mirror the _rsvPure scalar resolution (raw getter
+      // values, NaN warmup passthrough): itr() ≡ itr().line bit-for-bit.
+      if (name === 'itr') {
+        if (prop !== 'line' && prop !== 'trigger') return null;
+        const _pk = 'itr|' + prop;
+        { const _xc = this._xsTake('pack', _pk); if (_xc) return _xc; }
+        const pack = this.getItrSeries();
+        const src = prop === 'line' ? pack.line : pack.trigger;
+        const out = new Float64Array(n);
+        for (let i = 0; i < n; i++) {
+          const v = src[i];
+          out[i] = (v === undefined || v === null) ? NaN : v;
+        }
+        this._xsPut('pack', _pk, out);
+        return out;
+      }
+
       // ── V452 pack props — same getters, same NaN fallbacks as the
       // scalar evaluateCallDispatch cases (fail-safe: unknown prop/args →
       // null → the generic buildPackSeries loop takes over) ──
@@ -146261,7 +146858,7 @@ class StrategyRunner {
         const pack = this.getReflexSeries(rLen);
         const src = prop === 'trend' ? pack.trend : pack.reflex;
         const out = new Float64Array(n);
-        for (let i = 0; i < n; i++) { const v = src[i]; out[i] = isNaN(v) ? 0 : v; }   // scalar fn: NaN → 0
+        for (let i = 0; i < n; i++) { const v = src[i]; out[i] = v; }   // _rsvPure scalar: NaN passthrough
         this._xsPut('pack', _pk, out);
         return out;
       }
@@ -146273,7 +146870,7 @@ class StrategyRunner {
         const pack = this.getFmdSeries(fLen);
         const src = prop === 'am' ? pack.am : pack.fmd;
         const out = new Float64Array(n);
-        for (let i = 0; i < n; i++) { const v = src[i]; out[i] = isNaN(v) ? 0 : v; }   // scalar fn: NaN → 0
+        for (let i = 0; i < n; i++) { const v = src[i]; out[i] = v; }   // _rsvPure scalar: NaN passthrough
         this._xsPut('pack', _pk, out);
         return out;
       }
@@ -146287,7 +146884,60 @@ class StrategyRunner {
         const pack = this.getMacdvSeries(mF, mS, mG);
         const src = prop === 'signal' ? pack.signal : (prop === 'hist' ? pack.hist : pack.line);
         const out = new Float64Array(n);
-        for (let i = 0; i < n; i++) { const v = src[i]; out[i] = isNaN(v) ? 0 : v; }   // scalar fn: NaN → 0
+        for (let i = 0; i < n; i++) { const v = src[i]; out[i] = v; }   // _rsvPure scalar: NaN passthrough
+        this._xsPut('pack', _pk, out);
+        return out;
+      }
+      if (name === 'adx') {      // V482 — mirror calculateADX exactly ({adx, plus_di, minus_di}; adx NaN→25, DI NaN→0); getter names .plus/.minus accepted too
+        const canon = prop === 'adx' ? 'adx'
+          : (prop === 'plus' || prop === 'plus_di') ? 'plus'
+          : (prop === 'minus' || prop === 'minus_di') ? 'minus' : null;
+        if (!canon) return null;
+        const period = this.resolvePeriodArg(args[0], 14);
+        const _pk = 'adx|' + canon + '|' + period;
+        { const _xc = this._xsTake('pack', _pk); if (_xc) return _xc; }
+        const pack = this.getADXSeries(period);
+        const src = pack[canon];
+        const fb = canon === 'adx' ? 25 : 0;   // scalar fn (calculateADX): adx→25, DI→0
+        const out = new Float64Array(n);
+        for (let i = 0; i < n; i++) { const v = src[i]; out[i] = isNaN(v) ? fb : v; }
+        this._xsPut('pack', _pk, out);
+        return out;
+      }
+
+      // ── V483: classic-popular packs — raw getter passthrough, exactly
+      // like the _rsvPure scalar main component (scalar ≡ .mainProp).
+      if (name === 'heikin' || name === 'pivots' || name === 'fractal' ||
+          name === 'env' || name === 'sinewave') {
+        const PROPS = {
+          heikin: ['open', 'close', 'high', 'low'],
+          pivots: ['p', 'r1', 's1', 'r2', 's2', 'r3', 's3'],
+          fractal: ['up', 'down'],
+          env: ['upper', 'mid', 'lower'],
+          sinewave: ['sine', 'lead'],
+        }[name];
+        if (!PROPS.includes(prop)) return null;
+        let _pk, pack;
+        if (name === 'env') {
+          const ep = this.resolvePeriodArg(args[0], 20);
+          const epct = args[1] ? this.extractNumber(this.evaluateNode(args[1])) : 5;
+          _pk = 'env|' + prop + '|' + ep + '|' + epct;
+          { const _xc = this._xsTake('pack', _pk); if (_xc) return _xc; }
+          pack = this.getEnvSeries(ep, epct);
+        } else {
+          _pk = name + '|' + prop;
+          { const _xc = this._xsTake('pack', _pk); if (_xc) return _xc; }
+          pack = name === 'heikin' ? this.getHeikinSeries()
+            : name === 'pivots' ? this.getPivotsSeries()
+            : name === 'fractal' ? this.getFractalSeries()
+            : this.getSineWaveSeries();
+        }
+        const src = pack[prop];
+        const out = new Float64Array(n);
+        for (let i = 0; i < n; i++) {
+          const v = src[i];
+          out[i] = (v === undefined || v === null) ? NaN : v;
+        }
         this._xsPut('pack', _pk, out);
         return out;
       }
@@ -146663,6 +147313,44 @@ class StrategyRunner {
       case 226: /* spear */ {
         const val = this.getSpearSeries(this.resolvePeriodArg(args[0], 30))[this.currentBar];
         result = isNaN(val) ? 0 : val;
+        break;
+      }
+
+      // ── V483: classic-popular additions (fallback modes mirror the
+      // _buildSeriesVec group: zero / close / raw / fifty) ──
+      case 227: /* chaosc */
+      case 228: /* heikin */
+      case 229: /* pivots */
+      case 230: /* fractal */
+      case 231: /* facil */
+      case 232: /* parkvol */
+      case 233: /* env */
+      case 234: /* cvol */
+      case 235: /* sinewave */ {
+        let _s = null, _fm = 'zero';
+        if (name === 'chaosc') {
+          _s = this.getChaoscSeries(this.resolvePeriodArg(args[0], 3), this.resolvePeriodArg(args[1], 10));
+        } else if (name === 'heikin') { _s = this.getHeikinSeries().close; _fm = 'raw'; }
+        else if (name === 'pivots') { _s = this.getPivotsSeries().p; _fm = 'close'; }
+        else if (name === 'fractal') { _s = this.getFractalSeries().up; _fm = 'raw'; }
+        else if (name === 'facil') { _s = this.getFacilSeries(); }
+        else if (name === 'parkvol') { _s = this.getParkVolSeries(this.resolvePeriodArg(args[0], 20)); }
+        else if (name === 'env') {
+          _s = this.getEnvSeries(this.resolvePeriodArg(args[0], 20),
+            args[1] ? this.extractNumber(this.evaluateNode(args[1])) : 5).mid;
+          _fm = 'close';
+        } else if (name === 'cvol') {
+          _s = this.getCvolSeries(this.resolvePeriodArg(args[0], 10),
+            this.resolvePeriodArg(args[1], 10), this.resolvePeriodArg(args[2], 10));
+        } else if (name === 'sinewave') { _s = this.getSineWaveSeries().sine; }
+        const _val = _s[this.currentBar];
+        result = isNaN(_val) ? (_fm === 'close' ? (this.getRawField('c', this.currentBar) || 0) : (_fm === 'raw' ? NaN : 0)) : _val;
+        break;
+      }
+
+      case 236: /* prank */ {
+        const _pr = this.calcPrank(args[0], this.resolvePeriodArg(args[1], 100));
+        result = isNaN(_pr) ? 50 : _pr;
         break;
       }
 
@@ -149130,6 +149818,45 @@ class StrategyRunner {
   }
 
   // Pearson correlation between two series over a rolling window
+  // V483 — percentile rank core: % of trailing-window values below the
+  // current one (ties half-credit, NaN-skipping); shared by the vec /
+  // _rsvPure paths (array form) and calcPrank (per-bar node form).
+  _prankFromArr(src, len) {
+    const n = this.data.length;
+    const L = Math.max(1, Math.round(Number(len) || 100));
+    const out = new Float64Array(n).fill(NaN);
+    if (!src) return out;
+    for (let i = L - 1; i < n; i++) {
+      const cur = src[i];
+      if (!(cur === cur)) continue;
+      let below = 0, equal = 0, valid = 0;
+      for (let j = i - L + 1; j <= i; j++) {
+        const v = src[j];
+        if (!(v === v)) continue;
+        valid++;
+        if (v < cur) below++; else if (v === cur) equal++;
+      }
+      if (valid > 0) out[i] = 100 * (below + 0.5 * equal) / valid;
+    }
+    return out;
+  }
+
+  calcPrank(srcNode, len) {
+    const L = Math.max(1, Math.round(Number(len) || 100));
+    const i = this.currentBar;
+    if (i < L - 1 || !srcNode) return NaN;
+    const cur = this.sourceValueAt(srcNode, i);
+    if (!(cur === cur)) return NaN;
+    let below = 0, equal = 0, valid = 0;
+    for (let j = i - L + 1; j <= i; j++) {
+      const v = this.sourceValueAt(srcNode, j);
+      if (!(v === v)) continue;
+      valid++;
+      if (v < cur) below++; else if (v === cur) equal++;
+    }
+    return valid > 0 ? 100 * (below + 0.5 * equal) / valid : NaN;
+  }
+
   calcCorrelation(nodeA, nodeB, period) {
     const bar = this.currentBar;
     const n   = Math.min(period, bar + 1);
@@ -157485,6 +158212,15 @@ const LAB_GENERIC_SIGNALS = [
     },
   },
   {
+    id: 'gen_mama_fama_cross', label: 'MAMA \u00d7 FAMA cross', family: 'trend', fn: 'mama', generic: true,
+    params: { f: [0.1, 0.9, 0.05] },
+    gen(p, side) {
+      const up   = `cross_up(mama(${p.f}), mama(${p.f}).fama)`;
+      const down = `cross_down(mama(${p.f}), mama(${p.f}).fama)`;
+      return side === 'long' ? { entry: up, exit: down } : { entry: down, exit: up };
+    },
+  },
+  {
     id: 'gen_btr_cross', label: 'Price × Butterworth', family: 'trend', fn: 'btr', generic: true,
     params: { p: [4, 60, 2] },
     gen(p, side) {
@@ -157499,6 +158235,96 @@ const LAB_GENERIC_SIGNALS = [
     gen(p, side) {
       const up   = `cross_up(c, bde(${p.p}))`;
       const down = `cross_down(c, bde(${p.p}))`;
+      return side === 'long' ? { entry: up, exit: down } : { entry: down, exit: up };
+    },
+  },
+  {
+    id: 'gen_chaosc_cross', label: 'Chaikin Oscillator zero', family: 'volume', fn: 'chaosc', generic: true,
+    params: { f: [2, 12, 1], s: [10, 40, 2] },
+    gen(p, side) {
+      const up   = `cross_up(chaosc(${p.f}, ${p.s}), 0)`;
+      const down = `cross_down(chaosc(${p.f}, ${p.s}), 0)`;
+      return side === 'long' ? { entry: up, exit: down } : { entry: down, exit: up };
+    },
+  },
+  {
+    id: 'gen_heikin_cross', label: 'Price \u00d7 Heikin Ashi close', family: 'trend', fn: 'heikin', generic: true,
+    params: {},
+    gen(p, side) {
+      const up   = `cross_up(c, heikin().close)`;
+      const down = `cross_down(c, heikin().close)`;
+      return side === 'long' ? { entry: up, exit: down } : { entry: down, exit: up };
+    },
+  },
+  {
+    id: 'gen_pivots_cross', label: 'Pivot line break', family: 'trend', fn: 'pivots', generic: true,
+    params: {},
+    gen(p, side) {
+      const up   = `cross_up(c, pivots().p)`;
+      const down = `cross_down(c, pivots().p)`;
+      return side === 'long' ? { entry: up, exit: down } : { entry: down, exit: up };
+    },
+  },
+  {
+    id: 'gen_fractal_break', label: 'Last fractal break', family: 'trend', fn: 'fractal', generic: true,
+    params: {},
+    gen(p, side) {
+      return side === 'long'
+        ? { entry: `cross_up(c, fractal().up)`, exit: `cross_down(c, fractal().down)` }
+        : { entry: `cross_down(c, fractal().down)`, exit: `cross_up(c, fractal().up)` };
+    },
+  },
+  {
+    id: 'gen_facil_spike', label: 'Facilitation spike', family: 'volume', fn: 'facil', generic: true,
+    params: { len: [50, 150, 10] },
+    gen(p, side) {
+      return side === 'long'
+        ? { entry: `cross_up(prank(facil(), ${p.len}), 80)`, exit: `cross_down(prank(facil(), ${p.len}), 80)` }
+        : { entry: `cross_down(prank(facil(), ${p.len}), 20)`, exit: `cross_up(prank(facil(), ${p.len}), 20)` };
+    },
+  },
+  {
+    id: 'gen_parkvol_up', label: 'Parkinson vol expanding', family: 'volatility', fn: 'parkvol', generic: true,
+    params: { p: [10, 40, 5] },
+    gen(p, side) {
+      const up   = `cross_up(parkvol(${p.p}), median(parkvol(${p.p}), ${p.p}))`;
+      const down = `cross_down(parkvol(${p.p}), median(parkvol(${p.p}), ${p.p}))`;
+      return side === 'long' ? { entry: up, exit: down } : { entry: down, exit: up };
+    },
+  },
+  {
+    id: 'gen_env_cross', label: 'Price \u00d7 Envelope mid', family: 'volatility', fn: 'env', generic: true,
+    params: { p: [10, 50, 5], pct: [2, 10, 0.5] },
+    gen(p, side) {
+      const up   = `cross_up(c, env(${p.p}, ${p.pct}).mid)`;
+      const down = `cross_down(c, env(${p.p}, ${p.pct}).mid)`;
+      return side === 'long' ? { entry: up, exit: down } : { entry: down, exit: up };
+    },
+  },
+  {
+    id: 'gen_cvol_cross', label: 'Chaikin Volatility zero', family: 'volatility', fn: 'cvol', generic: true,
+    params: { r: [5, 20, 5], p: [5, 20, 5], s: [5, 20, 5] },
+    gen(p, side) {
+      const up   = `cross_up(cvol(${p.r}, ${p.p}, ${p.s}), 0)`;
+      const down = `cross_down(cvol(${p.r}, ${p.p}, ${p.s}), 0)`;
+      return side === 'long' ? { entry: up, exit: down } : { entry: down, exit: up };
+    },
+  },
+  {
+    id: 'gen_sine_cross', label: 'Sine \u00d7 Lead cross', family: 'trend', fn: 'sinewave', generic: true,
+    params: {},
+    gen(p, side) {
+      const up   = `cross_up(sinewave().sine, sinewave().lead)`;
+      const down = `cross_down(sinewave().sine, sinewave().lead)`;
+      return side === 'long' ? { entry: up, exit: down } : { entry: down, exit: up };
+    },
+  },
+  {
+    id: 'gen_prank_cross', label: 'Percentile rank 50 cross', family: 'momentum', fn: 'prank', generic: true,
+    params: { len: [50, 150, 10] },
+    gen(p, side) {
+      const up   = `cross_up(prank(c, ${p.len}), 50)`;
+      const down = `cross_down(prank(c, ${p.len}), 50)`;
       return side === 'long' ? { entry: up, exit: down } : { entry: down, exit: up };
     },
   },
@@ -157901,6 +158727,11 @@ const LAB_GENERIC_FILTERS
     cond(p, side) {
       return side === 'long' ? `c > mama(${p.f})` : `c < mama(${p.f})`;
     } },
+  { id: 'gen_mama_fama_side', label: 'MAMA \u00d7 FAMA side', family: 'trend', fn: 'mama', generic: true,
+    params: { f: [0.1, 0.9, 0.05] },
+    cond(p, side) {
+      return side === 'long' ? `mama(${p.f}) > mama(${p.f}).fama` : `mama(${p.f}) < mama(${p.f}).fama`;
+    } },
   { id: 'gen_btr_side', label: 'Butterworth side', family: 'trend', fn: 'btr', generic: true,
     params: { p: [4, 60, 2] },
     cond(p, side) {
@@ -157910,6 +158741,56 @@ const LAB_GENERIC_FILTERS
     params: { p: [4, 60, 2] },
     cond(p, side) {
       return side === 'long' ? `c > bde(${p.p})` : `c < bde(${p.p})`;
+    } },
+  { id: 'gen_chaosc_side', label: 'Chaikin Oscillator side', family: 'volume', fn: 'chaosc', generic: true,
+    params: { f: [2, 12, 1], s: [10, 40, 2] },
+    cond(p, side) {
+      return side === 'long' ? `chaosc(${p.f}, ${p.s}) > 0` : `chaosc(${p.f}, ${p.s}) < 0`;
+    } },
+  { id: 'gen_heikin_side', label: 'Heikin Ashi side', family: 'trend', fn: 'heikin', generic: true,
+    params: {},
+    cond(p, side) {
+      return side === 'long' ? `c > heikin().close` : `c < heikin().close`;
+    } },
+  { id: 'gen_pivots_side', label: 'Pivot side', family: 'trend', fn: 'pivots', generic: true,
+    params: {},
+    cond(p, side) {
+      return side === 'long' ? `c > pivots().p` : `c < pivots().p`;
+    } },
+  { id: 'gen_fractal_side', label: 'Fractal structure side', family: 'trend', fn: 'fractal', generic: true,
+    params: {},
+    cond(p, side) {
+      return side === 'long' ? `fractal().up > fractal().down` : `fractal().up < fractal().down`;
+    } },
+  { id: 'gen_facil_side', label: 'Facilitation brisk side', family: 'volume', fn: 'facil', generic: true,
+    params: { p: [10, 40, 5] },
+    cond(p, side) {
+      return side === 'long' ? `facil() > median(facil(), ${p.p})` : `facil() < median(facil(), ${p.p})`;
+    } },
+  { id: 'gen_parkvol_side', label: 'Parkinson vol regime', family: 'volatility', fn: 'parkvol', generic: true,
+    params: { p: [10, 40, 5] },
+    cond(p, side) {
+      return `parkvol(${p.p}) > median(parkvol(${p.p}), ${p.p})`;
+    } },
+  { id: 'gen_env_side', label: 'Envelope mid side', family: 'volatility', fn: 'env', generic: true,
+    params: { p: [10, 50, 5], pct: [2, 10, 0.5] },
+    cond(p, side) {
+      return side === 'long' ? `c > env(${p.p}, ${p.pct}).mid` : `c < env(${p.p}, ${p.pct}).mid`;
+    } },
+  { id: 'gen_cvol_side', label: 'Chaikin Volatility side', family: 'volatility', fn: 'cvol', generic: true,
+    params: { r: [5, 20, 5], p: [5, 20, 5], s: [5, 20, 5] },
+    cond(p, side) {
+      return side === 'long' ? `cvol(${p.r}, ${p.p}, ${p.s}) > 0` : `cvol(${p.r}, ${p.p}, ${p.s}) < 0`;
+    } },
+  { id: 'gen_sine_side', label: 'Sine/Lead side', family: 'trend', fn: 'sinewave', generic: true,
+    params: {},
+    cond(p, side) {
+      return side === 'long' ? `sinewave().sine > sinewave().lead` : `sinewave().sine < sinewave().lead`;
+    } },
+  { id: 'gen_prank_side', label: 'Percentile rank side', family: 'momentum', fn: 'prank', generic: true,
+    params: { len: [50, 150, 10] },
+    cond(p, side) {
+      return side === 'long' ? `prank(c, ${p.len}) > 50` : `prank(c, ${p.len}) < 50`;
     } },
   { id: 'gen_hpt_side', label: 'HP Trend side', family: 'trend', fn: 'hpt', generic: true,
     params: { p: [10000, 5000000, 10000] },
@@ -158179,8 +159060,8 @@ const LAB_V431_FILTERS = [];
     params: { p: [20, 20, 1], k: [1.5, 2.5, 0.25] },
     gen(p, side) {
       return side === 'long'
-        ? { entry: 'rvol(' + p.p + ') > ' + p.k + ' && is_green()', exit: 'is_red() && rvol(' + p.p + ') > ' + p.k }
-        : { entry: 'rvol(' + p.p + ') > ' + p.k + ' && is_red()', exit: 'is_green() && rvol(' + p.p + ') > ' + p.k };
+        ? { entry: 'rvol(' + p.p + ') > ' + p.k + ' && is_green', exit: 'is_red && rvol(' + p.p + ') > ' + p.k }
+        : { entry: 'rvol(' + p.p + ') > ' + p.k + ' && is_red', exit: 'is_green && rvol(' + p.p + ') > ' + p.k };
     } });
 
   // ---- regime gates ----
@@ -158347,8 +159228,8 @@ const LAB_V431_FILTERS = [];
     params: { n: [10, 30, 5], k: [4, 8, 1] },
     cond(p, side) {
       return side === 'long'
-        ? 'count(is_green(), ' + p.n + ') >= ' + p.k
-        : 'count(is_red(), ' + p.n + ') >= ' + p.k;
+        ? 'count(is_green, ' + p.n + ') >= ' + p.k
+        : 'count(is_red, ' + p.n + ') >= ' + p.k;
     } });
   pushF({ id: 'g41f_between', label: 'Line inside a range', family: 'stats', fn: 'between',
     params: { lo: [20, 45, 5], hi: [55, 80, 5] },
@@ -175474,6 +176355,17 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset, ini
         itr:       { type: 'itr' },
         btr:       { type: 'btr',       args: { 0: ['length', 'p'] }, norm: { length: 10 } },
         bde:       { type: 'bde',       args: { 0: ['length', 'p'] }, norm: { length: 10 } },
+        // — V483: classic-popular additions —
+        chaosc:    { type: 'chaosc',    args: { 0: ['fast', 'p'], 1: ['slow', 'p'] }, norm: { fast: 3, slow: 10 } },
+        heikin:    { type: 'heikin' },
+        pivots:    { type: 'pivots' },
+        fractal:   { type: 'fractal' },
+        facil:     { type: 'facil' },
+        parkvol:   { type: 'parkvol',   args: { 0: ['length', 'p'] }, norm: { length: 20 } },
+        env:       { type: 'env',       args: { 0: ['length', 'p'], 1: ['percent', 'n'] }, norm: { length: 20, percent: 5 } },
+        cvol:      { type: 'cvol',      args: { 0: ['rangeLen', 'p'], 1: ['rocLen', 'p'], 2: ['emaLen', 'p'] }, norm: { rangeLen: 10, rocLen: 10, emaLen: 10 } },
+        sinewave:  { type: 'sinewave' },
+        prank:     { type: 'prank',     srcArg: 0, args: { 1: ['length', 'p'] }, norm: { length: 100 } },
         hpt:       { type: 'hpt',       args: { 0: ['lambda', 'p'] }, norm: { lambda: 129600 } },
         tsn:       { type: 'tsn',       args: { 0: ['length', 'p'] }, norm: { length: 50 } },
         sgv:       { type: 'sgv',       args: { 0: ['length', 'p'] }, norm: { length: 11 } },
