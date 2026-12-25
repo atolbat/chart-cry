@@ -166046,10 +166046,39 @@ class StrategyLab {
         if (Number.isFinite(e.fitness) && e.fitness > -Infinity) restorable.push(e);
       }
       if (restorable.length) {
-        this.leaderboard.push(...restorable);
         this._restoredCount = restorable.length;   // V403 — for the found-counter fix
+        // V492 — seed the MAP-Elites archive from EVERY restored row (not
+        //   just board survivors): niches are the final board's diversity
+        //   source, and resume used to restart the archive empty — a
+        //   resumed run's final board collapsed to the winning family
+        //   even when the resumed search itself re-found diversity.
+        for (const e of restorable) {
+          if (e.niche && e.niche !== 'other') {
+            const _ch = this.niches.get(e.niche);
+            if (!_ch || (e.rank ?? e.fitness) > (_ch.rank ?? _ch.fitness)) this.niches.set(e.niche, e);
+          }
+        }
+        // V492 — diversified board selection (was: sort by rank, hard
+        //   truncate to 12): every shard restored the IDENTICAL top-12 —
+        //   the winning family's twins — locking the resumed search
+        //   into one basin. Family-cap ladder [2,3,4,12] mirrors
+        //   selectFinalBoard; the board then re-sorts by rank as usual.
+        restorable.sort((a, b) => (b.rank ?? b.fitness) - (a.rank ?? a.fitness));
+        const _fc492 = {};
+        const _pick492 = [];
+        for (const _cap492 of [2, 3, 4, 12]) {
+          for (const e of restorable) {
+            if (_pick492.length >= 12) break;
+            if (_pick492.includes(e)) continue;
+            const f492 = e.fam || 'other';
+            if ((_fc492[f492] || 0) >= _cap492) continue;
+            _fc492[f492] = (_fc492[f492] || 0) + 1;
+            _pick492.push(e);
+          }
+          if (_pick492.length >= 12) break;
+        }
+        this.leaderboard.push(..._pick492);
         this.leaderboard.sort((a, b) => (b.rank ?? b.fitness) - (a.rank ?? a.fitness));
-        if (this.leaderboard.length > 12) this.leaderboard.length = 12;
         this._boardDirty = true;
         this._boardRev++;          // U9 — restored rows ship with the first payload
         this.noteEvent('resume',
@@ -173427,10 +173456,52 @@ window.__dslTabsV376 = (function () {
             // the pagehide flush racing the 4s finalize watchdog) is coerced
             // to 'stopped' — the boot resume only restarts status==='running'.
             const effStatus = (status === 'running' && RT.stopReq) ? 'stopped' : status;
-            const rows = (boardOverride || lastBoard || RT.board || [])
-                .filter((e) => e && e.code && !e.seedRow && !e.reference)
-                .slice(0, 24)
-                .map((e) => ({ code: e.code, fitness: e.fitness, train: e.train, test: e.test, desc: e.desc, origin: e.origin, stats: e.stats || null }));
+            const _pool = (boardOverride || lastBoard || RT.board || [])
+                .filter((e) => e && e.code && !e.seedRow && !e.reference);
+            // V492 — single-thread runs: the lab itself is reachable on the
+            //   main thread — fold its MAP-Elites niche champions into the
+            //   checkpoint pool (the board alone is top-by-rank
+            //   monoculture; the archive is the final board's diversity).
+            try {
+                const _lab1 = RT.jobSingle;
+                if (_lab1 && _lab1.niches && _lab1.niches.size) {
+                    const _have = new Set(_pool.map((x) => x.code));
+                    for (const _ne of _lab1.niches.values()) {
+                        if (_ne && _ne.code && !_have.has(_ne.code)) { _pool.push(_ne); _have.add(_ne.code); }
+                    }
+                }
+            } catch (_) {}
+            // V492 — DIVERSIFIED checkpoint selection (was .slice(0, 24) by
+            //   fitness: a converged live union checkpointed only the
+            //   winning family's twins — «после обновы страницы только
+            //   7 чайкиных»). Round-robin best-of-each-family first, up
+            //   to 64 rows, so the resumed session keeps the spread the
+            //   uninterrupted run's final board would have shown.
+            let rows = _pool;
+            if (_pool.length > 64) {
+                const _byFam = new Map();
+                for (const e of _pool) {
+                    const f = e.fam || 'other';
+                    let a = _byFam.get(f);
+                    if (!a) { a = []; _byFam.set(f, a); }
+                    a.push(e);
+                }
+                const _fams = [..._byFam.values()];
+                const _rr = [];
+                let _lvl = 0, _more = true;
+                while (_more && _rr.length < 64) {
+                    _more = false;
+                    for (const a of _fams) {
+                        if (a[_lvl]) { _rr.push(a[_lvl]); _more = true; if (_rr.length >= 64) break; }
+                    }
+                    _lvl++;
+                }
+                rows = _rr;
+            }
+            rows = rows.map((e) => ({ code: e.code, fitness: e.fitness, train: e.train, test: e.test, desc: e.desc, origin: e.origin, stats: e.stats || null,
+                fam: e.fam || null, niche: e.niche || null, rank: e.rank ?? null, hold: e.hold ?? null,
+                full: e.full || null, finalScore: e.finalScore ?? null, rescored: !!e.rescored,
+                seg: e.seg || null, segTrades: e.segTrades || null, segWin: e.segWin ?? null }));   // V492 — fuller lite row (was scores+stats only)
             return {
                 kind: 'invent', status: effStatus,
                 t0: RT.t0 || 0, symbol: RT.symbol || '', tf: RT.tf || '',
