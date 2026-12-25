@@ -173480,7 +173480,7 @@ window.__dslTabsV376 = (function () {
                 return conj;
             };
             const sig = (live ? 'L' : 'F') + rows.length + '|' +
-                rows.slice(0, 24).map((e, i) => i + ':' + (e.fitness || 0).toFixed(6) + ':' + (e.desc || '') + ':' + _statSig(e) + ':' + _codeKey(e.code)).join(';');
+                rows.map((e, i) => i + ':' + (e.fitness || 0).toFixed(6) + ':' + (e.desc || '') + ':' + _statSig(e) + ':' + _codeKey(e.code)).join(';');
             const nowT = Date.now();
             const held = !!RT._uiHeld && (nowT - (RT._uiHeldAt || 0) < 3000);
             if (sig === _boardSigV392 && out.querySelector('.ind-dsl-labrow')) return true;
@@ -173521,22 +173521,29 @@ window.__dslTabsV376 = (function () {
             // of the top variants (desc = what changed, fitness, PnL, WR, DD,
             // trades) each with its own Show button.
             const _skelOf = (code) => String(code || '').replace(/\b\d+(?:\.\d+)?\b/g, '#');
-            const _disp = rows.slice(0, 24);
+            // V486b — group FIRST over every visible row, cap the card
+            // count after: slicing the raw top-24 before grouping let one
+            // skeleton's variants (24 Chaikin twins) occupy the whole
+            // board and hide every different strategy beneath them.
             const groups = [];
             const _gByKey = new Map();
-            for (const e of _disp) {
-                // V472 — the LIVE board never collapses parameter variants:
-                //   mid-run the hill-climb converges onto one skeleton and
-                //   the list visually shrank 11 → 1 card («стратегии
-                //   пропадают во время процесса») while every row was still
-                //   on the board. Collapsing is a final-board declutter.
-                const k = live ? (_skelOf(e.code) + '|' + groups.length + '|' + e.code) : _skelOf(e.code);
+            for (const e of rows) {
+                // V486 — collapse parameter variants on BOTH boards (user
+                //   asked: «раньше одинаковые стратегии с разными параметрами
+                //   сворачивались в одну с выпадающим списком»). V472 had
+                //   disabled live collapsing because the list visually
+                //   shrank 11 → 1 with no explanation; the header counter
+                //   below («N shown · parameter variants merged») keeps the
+                //   found-count honest, so the shrinkage is now labelled
+                //   instead of mysterious.
+                const k = _skelOf(e.code);
                 let g = _gByKey.get(k);
                 if (!g) { g = { skel: k, head: e, rest: [] }; _gByKey.set(k, g); groups.push(g); }
                 else g.rest.push(e);
             }
-            if (!live && groups.length < _disp.length) {
-                h = h.replace(' strategies found', ' strategies found · ' + groups.length + ' shown (parameter variants merged)');   // V472
+            const groupsShown = groups.slice(0, 24);
+            if (groupsShown.length < rows.length) {
+                h = h.replace(' strategies found', ' strategies found · ' + groupsShown.length + ' shown' + (groups.length < rows.length ? ' (parameter variants merged)' : ''));   // V486
             }
             _dispRows = [];   // rebuilt below — the click delegation reads it
             const _openVars = new Set();
@@ -173552,7 +173559,7 @@ window.__dslTabsV376 = (function () {
                 return 'g' + h.toString(36);
             };
             const _statOf = (e) => e.full || e.stats || null;
-            groups.forEach((g, gi) => {
+            groupsShown.forEach((g, gi) => {
                 const e = g.head;
                 // V431 — FULL-PERIOD stats first: the live sweep attaches
                 // e.full (whole loaded history, no train/test split) within
