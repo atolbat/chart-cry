@@ -7363,6 +7363,7 @@ window._idbCache = (function () {
     const LS_PREFIXES = ['cp.coins.', DETAIL_PREFIX];      // migration sweep patterns
     const LS_KEYS = ['coinpicker_paprika_index', 'coinpicker_paprika_tags_cache', 'btc_realized_data'];
     let _db = null, _openPromise = null, _hydrated = false, _dbOk = false;
+    let _hydPromise = null;   // V491 — the boot hydration chain, exposed via whenReady()
     const _mem = new Map();    // key → PARSED value (sync readers)
     const _bytes = new Map();  // key → approx serialized size (status())
     let _migrated = 0, _migratedKb = 0;
@@ -7449,7 +7450,7 @@ window._idbCache = (function () {
     // Boot: hydrate the small families into the mirror, then sweep the old
     // localStorage copies into IDB (one-time migration).
     (function _boot() {
-        _getAllRaw().then(([keys, vals]) => {
+        _hydPromise = _getAllRaw().then(([keys, vals]) => {
             for (let i = 0; i < keys.length; i++) {
                 const k = String(keys[i]);
                 if (k.indexOf(DETAIL_PREFIX) === 0) continue;   // lazy family
@@ -7532,6 +7533,11 @@ window._idbCache = (function () {
         entriesWithPrefix,
         /** Resolves when boot hydration + LS→IDB migration have finished. */
         ready() { return _open().then(() => _hydrated); },
+        /** V491 — resolves when boot hydration + migration have FINISHED
+         *  (ready() above only waits for DB open, which can resolve while
+         *  the mirror is still empty — cold-boot readers of the dataset
+         *  snapshot must await THIS before trusting a sync get() miss). */
+        whenReady() { return _hydPromise || Promise.resolve(_hydrated); },
         status() {
             let bytes = 0, n = 0;
             for (const b of _bytes.values()) { bytes += b; n++; }
@@ -70322,8 +70328,44 @@ class EngineRendering {
         if (!this.rafId) this.rafId = requestAnimationFrame(() => this._frame());
     }
 
+    /** V491 — is the chart FULLY covered by a foreign overlay (modal /
+     *  menu / drawer — on mobile these routinely cover everything)?
+     *  Document truth: the top element at the chart container's center
+     *  is not chart-owned. Verdict cached 250ms (elementFromPoint is
+     *  not free); chart-owned DOM (canvases, touch overlays) never
+     *  counts as coverage. */
+    _chartCoveredV491() {
+        const now = Date.now();
+        if (now - (this._covAtV491 || 0) < 250) return this._covV491;
+        this._covAtV491 = now;
+        let cov = false;
+        try {
+            const cl = this.canvasLifecycle;
+            const c = (cl && (cl.container || cl.canvasWrapper)) || null;
+            if (c && typeof document !== 'undefined' && document.elementFromPoint) {
+                const r = c.getBoundingClientRect();
+                if (r.width > 0 && r.height > 0) {
+                    const el = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+                    cov = !!(el && !c.contains(el));
+                }
+            }
+        } catch (_) { cov = false; }
+        this._covV491 = cov;
+        return cov;
+    }
+
     _frame() {
         this.rafId = null;
+        // V491 — COVERED CHART: painting a fully covered chart (heavy on
+        //   mobile: every tick/stream update repaints behind the modal)
+        //   is pure waste. Skip the frame, KEEP the dirty flags set, and
+        //   re-check on a slow timer — the moment coverage lifts, the
+        //   accumulated dirty state repaints in full. Data state keeps
+        //   updating underneath; only the paint is deferred.
+        if (this._chartCoveredV491()) {
+            setTimeout(() => { if (!this.rafId) this.requestRender(); }, 250);
+            return;
+        }
         // V51-rAF-fix: requestAnimationFrame is paused/throttled when the
         //   tab is inactive. When the tab becomes active again, rAF fires
         //   once — but if dirty flags were cleared by a previous failed
@@ -135118,9 +135160,10 @@ function nsIsConstIndex(ix) {
 // window arrays can never evict indicator series.
 // ============================================================
 
-const RL_BYTE_LIMIT  = 14 * 1024 * 1024;   // ~14MB of Float64 series
-const RL_COUNT_LIMIT = 700;
+const RL_BYTE_LIMIT  = 24 * 1024 * 1024;   // V490 diet (was 42MB) — see GS note   // V487 — ~42MB (was 14MB, same multi-dataset working-set reasoning)
+const RL_COUNT_LIMIT = 2400;
 const RL_CACHE = new Map();
+const RL_QI = new Map();                  // V487 CLOCK: key → its RL_BYTES entry [key, bytes, used]
 const RL_BYTES = [];                       // FIFO accounting: [key, bytes]
 let   RL_BYTES_TOTAL = 0;
 const RL_STATS = { hits: 0, misses: 0, puts: 0, evicted: 0 };
@@ -135129,16 +135172,27 @@ function rlPut(key, val, bars) {
   const bytes = bars * 8 + 64;
   if (RL_BYTES_TOTAL + bytes > RL_BYTE_LIMIT || RL_CACHE.size >= RL_COUNT_LIMIT) {
     const target = RL_BYTE_LIMIT * 0.85;
-    let drops = 0;
+    let drops = 0, rotations = 0;
     while (RL_BYTES_TOTAL > target || RL_CACHE.size >= RL_COUNT_LIMIT) {
       const head = RL_BYTES.shift();
       if (!head) break;
-      if (RL_CACHE.delete(head[0])) { RL_BYTES_TOTAL -= head[1]; RL_STATS.evicted++; drops++; }
+      // V487 — CLOCK second chance (see gsPut): hot rolling-extremum
+      // series survive dataset rotation instead of being FIFO-evicted
+      // and rebuilt (O(bars)) on the very next candidate.
+      if (head[2] && RL_CACHE.has(head[0]) && rotations <= RL_BYTES.length) {
+        head[2] = 0;
+        RL_BYTES.push(head);
+        rotations++;
+        continue;
+      }
+      if (RL_CACHE.delete(head[0])) { RL_BYTES_TOTAL -= head[1]; RL_QI.delete(head[0]); RL_STATS.evicted++; drops++; }
       if (drops > 2000) break;
     }
   }
   RL_CACHE.set(key, val);
-  RL_BYTES.push([key, bytes]);
+  const ent = [key, bytes, 0];
+  RL_QI.set(key, ent);
+  RL_BYTES.push(ent);
   RL_BYTES_TOTAL += bytes;
   RL_STATS.puts++;
 }
@@ -135172,7 +135226,7 @@ function rlPut(key, val, bars) {
 // of puts evicted before reuse (fresh+screen floods). +16MB per worker is
 // the measured sweet spot — 7 workers stay well inside a browser tab's
 // memory budget.
-const NS_BYTE_LIMIT  = 64 * 1024 * 1024;
+const NS_BYTE_LIMIT  = 32 * 1024 * 1024;   // V490 diet (was 64MB) — see GS note
 const NS_COUNT_LIMIT = 3800;
 const NS_CACHE = new Map();
 const NS_BYTES = [];
@@ -135209,7 +135263,7 @@ const ZL_CACHE = new Map();
 const ZL_KEYS  = [];
 const ZL_CAP   = 600;
 
-const XS_LIMIT_BYTES  = 48 * 1024 * 1024;
+const XS_LIMIT_BYTES  = 32 * 1024 * 1024;   // V490 diet (was 48MB) — see GS note
 const XS_LIMIT_COUNT  = 2600;
 const XS_CACHE = new Map();
 const XS_KEYS  = [];
@@ -135948,7 +136002,7 @@ class StrategyRunner {
     // evicted arrays alive — so every 40 rebinds the instance caches
     // reset (rebuilding a series from the global cache is one map hit).
     this._rebindCount = (this._rebindCount || 0) + 1;
-    if (this._rebindCount % 40 === 0) {
+    if (this._rebindCount % 16 === 0) {   // V490 — 16 (was 40): tighter L1 bound, XS/GS hits make rebuilds cheap
       this._gsM = undefined;
       for (const c of StrategyRunner.INSTANCE_CACHES) this[c] = {};
       this._obvSeries  = null;
@@ -146600,6 +146654,20 @@ class StrategyRunner {
     const n = this.data.length;
     const out = new Array(n);
     const saved = this.currentBar;
+    // V487 — reentrancy guard: the _nsPure probe below calls
+    // resolveSeriesValue → evaluateCall → buildNodeSeries for the SAME
+    // node. Without the guard the probe recurses until the stack blows
+    // (RangeError swallowed by the probe catch), and every unwinding
+    // level then runs the full generic loop — measured at ~500 builds
+    // x 2400 bars for ONE materialization in multi-coin Invent runs
+    // (the single biggest Invent slowdown: breakout_n evalGenome took
+    // 2.5s in MC vs 10ms SC). Re-entry now returns null instantly and
+    // the outermost build produces the series exactly once.
+    if (node) {
+      if (node._nsBuilding) return null;
+      node._nsBuilding = true;
+    }
+    try {
     // V-OPT — vectorized fast builds (exact dispatch semantics, one tight
     // pass instead of n × dispatch glue). Fall through to the generic
     // loop whenever a case cannot be proven equivalent.
@@ -146617,6 +146685,7 @@ class StrategyRunner {
         this.resolveSeriesValue(node, n - 1);
         const cached = node.__rsvS;
         if (node.__rsvR === this && cached && cached.length === n) return cached;
+        if (node.__nsR === this && node.__nsS && node.__nsS.length === n) return node.__nsS;   // V487 — evaluateCall may have materialized it during the probe
       } catch (_e) { /* classic loop below */ }
     }
     // Timeframe-aware series: the fast path now also covers MTF calls,
@@ -146642,6 +146711,9 @@ class StrategyRunner {
       this.currentBar = saved;
     }
     return out.length === n ? out : null;
+    } finally {
+      if (node) node._nsBuilding = false;
+    }
   }
 
   // PropertyAccess fast path — `supertrend(10, 3).trend`, `bb(20, 2).upper`,
@@ -148770,7 +148842,7 @@ class StrategyRunner {
     const sig  = this._gsSig();
     const key  = `rl|${sig}|${field}|${off}|${n}|${mode}|${type}`;
     const hit  = RL_CACHE.get(key);
-    if (hit) { RL_STATS.hits++; return hit; }
+    if (hit) { RL_STATS.hits++; const _qe = RL_QI.get(key); if (_qe) _qe[2] = 1; return hit; }
     RL_STATS.misses++;
 
     const out = new Float64Array(bars);
@@ -152206,9 +152278,12 @@ class StrategyRunner {
 
 /* ===== extracted GSCACHE 15064-15271 ===== */
 
-const GS_BYTE_LIMIT = 24 * 1024 * 1024;   // ~24MB of Float64 series
-const GS_COUNT_LIMIT = 1200;
+const GS_BYTE_LIMIT = 36 * 1024 * 1024;   // V490 diet (was 72MB): per-worker live heap bound — 7 workers in one browser tab must fit; single-coin working set stays resident   // V487 — ~72MB of Float64 series (was 24MB: a 5-coin
+const GS_COUNT_LIMIT = 4000;              // dataset's working set is ~65MB — at 24MB every coin
+                                          // rotation evicted the others and each eval rebuilt
+                                          // every series from scratch, ~30x slower per eval)
 const GS_CACHE = new Map();               // key → Float64Array | pack
+const GS_QI = new Map();                  // V487 CLOCK: key → its GS_BYTES entry [key, bytes, used]
 const GS_BYTES = [];                      // FIFO accounting: [key, bytes]
 let   GS_BYTES_TOTAL = 0;
 const GS_STATS = { hits: 0, misses: 0, puts: 0, evicted: 0 };
@@ -152322,14 +152397,27 @@ function gsPut(key, val, n) {
   let bytes;
   try { bytes = gsBytesOf(val, n); } catch (_) { return; }
   if (GS_BYTES_TOTAL + bytes > GS_BYTE_LIMIT || GS_CACHE.size >= GS_COUNT_LIMIT) {
-    // Evict the oldest ~12% in one sweep.
+    // Evict the oldest ~12% in one sweep. V487 — CLOCK second chance:
+    // pure FIFO evicted entries the search was actively reusing whenever
+    // several datasets rotated through one worker (multi-coin Invent:
+    // 5 coins × ~10ms of series rebuilds per eval — measured 59% of
+    // multi-coin eval time inside getRollingExtremum recomputation).
+    // A recently-hit entry is rotated to the back once instead of being
+    // evicted; values are untouched, only the victim choice changes.
     const target = GS_BYTE_LIMIT * 0.88;
-    let drops = 0;
+    let drops = 0, rotations = 0;
     while (GS_BYTES_TOTAL > target || GS_CACHE.size >= GS_COUNT_LIMIT) {
       const head = GS_BYTES.shift();
       if (!head) break;
+      if (head[2] && GS_CACHE.has(head[0]) && rotations <= GS_BYTES.length) {
+        head[2] = 0;
+        GS_BYTES.push(head);
+        rotations++;
+        continue;
+      }
       if (GS_CACHE.delete(head[0])) {
         GS_BYTES_TOTAL -= head[1];
+        GS_QI.delete(head[0]);
         GS_STATS.evicted++;
         drops++;
       }
@@ -152337,7 +152425,9 @@ function gsPut(key, val, n) {
     }
   }
   GS_CACHE.set(key, val);
-  GS_BYTES.push([key, bytes]);
+  const ent = [key, bytes, 0];
+  GS_QI.set(key, ent);
+  GS_BYTES.push(ent);
   GS_BYTES_TOTAL += bytes;
   GS_STATS.puts++;
 }
@@ -152372,7 +152462,7 @@ function gsGlobalize(proto, names) {
         // global lookup (string key built once per instance-miss)
         const gk = 'gs|' + this._gsSig() + '|' + name;
         v = GS_CACHE.get(gk);
-        if (v !== undefined) { GS_STATS.hits++; M[name] = v; return v; }
+        if (v !== undefined) { GS_STATS.hits++; const _qe = GS_QI.get(gk); if (_qe) _qe[2] = 1; M[name] = v; return v; }
         GS_STATS.misses++;
         v = orig.call(this);
         if (v !== null && typeof v === 'object') {
@@ -152393,7 +152483,7 @@ function gsGlobalize(proto, names) {
         if (v !== undefined) return v;
         const gk = 'gs|' + this._gsSig() + '|' + name + '|' + a;
         v = GS_CACHE.get(gk);
-        if (v !== undefined) { GS_STATS.hits++; m2.set(GLOBAL_KEY, v); return v; }
+        if (v !== undefined) { GS_STATS.hits++; const _qe = GS_QI.get(gk); if (_qe) _qe[2] = 1; m2.set(GLOBAL_KEY, v); return v; }
         GS_STATS.misses++;
         v = orig.call(this, a);
         if (v !== null && typeof v === 'object') {
@@ -152411,7 +152501,7 @@ function gsGlobalize(proto, names) {
         if (v !== undefined) return v;
         const gk = 'gs|' + this._gsSig() + '|' + name + '|' + a + '|' + b;
         v = GS_CACHE.get(gk);
-        if (v !== undefined) { GS_STATS.hits++; m3.set(GLOBAL_KEY, v); return v; }
+        if (v !== undefined) { GS_STATS.hits++; const _qe = GS_QI.get(gk); if (_qe) _qe[2] = 1; m3.set(GLOBAL_KEY, v); return v; }
         GS_STATS.misses++;
         v = orig.call(this, a, b);
         if (v !== null && typeof v === 'object') {
@@ -152429,7 +152519,7 @@ function gsGlobalize(proto, names) {
         if (v !== undefined) return v;
         const gk = 'gs|' + this._gsSig() + '|' + name + '|' + a + '|' + b + '|' + c;
         v = GS_CACHE.get(gk);
-        if (v !== undefined) { GS_STATS.hits++; m4.set(GLOBAL_KEY, v); return v; }
+        if (v !== undefined) { GS_STATS.hits++; const _qe = GS_QI.get(gk); if (_qe) _qe[2] = 1; m4.set(GLOBAL_KEY, v); return v; }
         GS_STATS.misses++;
         v = orig.call(this, a, b, c);
         if (v !== null && typeof v === 'object') {
@@ -152445,7 +152535,7 @@ function gsGlobalize(proto, names) {
       if (v !== undefined) return v;
       const gk = 'gs|' + this._gsSig() + '|' + name + '|' + a + '|' + b + '|' + c + '|' + d;
       v = GS_CACHE.get(gk);
-      if (v !== undefined) { GS_STATS.hits++; m4.set(restKey, v); return v; }
+      if (v !== undefined) { GS_STATS.hits++; const _qe = GS_QI.get(gk); if (_qe) _qe[2] = 1; m4.set(restKey, v); return v; }
       GS_STATS.misses++;
       v = orig.call(this, a, b, c, d);
       if (v !== null && typeof v === 'object') {
@@ -156361,7 +156451,7 @@ function labWarmSeenAdd(sigKey, hash) {
 // nodes, so the parsed tree of a candidate can be shared by its screen
 // (train window), its upgrade (test window), the holdout gate and the
 // plateau pass instead of re-parsing the same code up to four times.
-const LAB_AST_LIMIT = 4000;
+const LAB_AST_LIMIT = 2500;   // V490 diet (was 4000)
 const LAB_AST_CACHE = new Map();   // code → ast | null (null = known-bad)
 
 function labParse(code) {
@@ -162353,7 +162443,7 @@ function labWindowScore(result, minTrades, scoreMode, smoothMode) {
 // insertion order).
 // ============================================================
 
-const LAB_CACHE_LIMIT = 6000;
+const LAB_CACHE_LIMIT = 4000;   // V490 diet (was 6000)
 const LAB_FULL_CACHE   = new Map();   // 'F|<key>' → full train/test record
 const LAB_SCREEN_CACHE = new Map();   // 'S|<key>' → train-only record
 const LAB_HOLD_CACHE   = new Map();   // 'H|<key>' → holdout-window record
@@ -164607,10 +164697,26 @@ class StrategyLab {
     // turned hostile. For worst ≤ 0 the cut moves to the safe bound:
     // with hold ≥ 0, rank ≥ 0.75·fit, so only fit < (4/3)·worst can
     // never win.
+    // V489 — NICHE BYPASS: genome + niche resolve BEFORE the pre-filter.
+    //   A candidate that would take over a niche (no champion yet, or
+    //   beats the champion's fitness) is admitted past the 0.6·worst cut
+    //   (holdout gate below still applies). Without this, once the board
+    //   saturates with the winning family's twins, late-discovered novel
+    //   families never reach the MAP-Elites archive and the final board's
+    //   family caps have nothing diverse to pick from.
+    entry.genome = entry.genome || this._genomeFromCode(entry.code);
+    const niche = this._nicheOf(entry);
+    entry.fam = niche?.fam || 'other';
+    entry.niche = niche?.key || 'other';
     if (!isSeed && this.leaderboard.length >= 12) {
       const worst = this.leaderboard[11].rank ?? this.leaderboard[11].fitness;
       const cut = worst > 0 ? worst * 0.6 : worst * (4 / 3);
-      if (entry.fitness < cut) return false;
+      if (entry.fitness < cut) {
+        const _champ = (niche && niche.key) ? this.niches.get(niche.key) : null;
+        const _novel = !!(niche && niche.key && (!_champ || entry.fitness > (_champ.fitness ?? -Infinity))
+          && (worst <= 0 || entry.fitness > 0));   // V489b — on a positive board, negative novel junk doesn't earn a holdout backtest
+        if (!_novel) return false;
+      }
     }
 
     // HOLDOUT GATE — the search never optimized for this window, so a
@@ -164645,10 +164751,7 @@ class StrategyLab {
       }
     }
 
-    entry.genome = entry.genome || this._genomeFromCode(entry.code);
-    const niche = this._nicheOf(entry);
-    entry.fam = niche?.fam || 'other';
-    entry.niche = niche?.key || 'other';
+    // V489 — genome/niche were resolved above the pre-filter (niche bypass).
 
     // Rank: the search fitness blended with the holdout confirmation —
     // the freshest data gets a real, but not dominant, vote.
@@ -164714,6 +164817,7 @@ class StrategyLab {
         //   is never retried (the old code re-ran it on every push/top
         //   refresh — stats that never arrive, CPU that never stops).
         if (!tgt || tgt.full || tgt.fullTried) return;
+        const _rfT0 = Date.now();   // V490 — attach cost, measured for the throttle stamp below
         tgt.full = this._fullStatsOnData(tgt.code, this.fullData);
         if (!tgt.full) tgt.fullTried = true;
         // U24 — PER-COIN FULL-PERIOD STATS for the live pills. The pills
@@ -164735,20 +164839,25 @@ class StrategyLab {
           }
           tgt.fullPerCoin = perCoinFull;
         }
+        // V490 — duration-aware throttle (mirrors the sweep gap): the old
+        //   stamp at refresh START re-armed 1.2s later, so on a long
+        //   history a ~1-2s attach could run back-to-back inside the
+        //   search loop during push-heavy phases. Stamp at completion.
+        const _rfDur = Date.now() - _rfT0;
+        this._fullStatsAt = Date.now();
+        this._fullStatsGap = _rfDur > 250 ? 4000 : (_rfDur > 80 ? 2000 : 1200);
       };
       const idx = this.leaderboard.indexOf(entry);
       // #1 (the row everyone watches and ▶-loads) always refreshes;
       // ranks 2-3 share a 1.2s throttle so a burst of pushes cannot
       // flood the search with year-long backtests.
       if (idx >= 0 && idx < 3 && !entry.full && !entry.fullTried) {   // V432 fullTried
-        if (idx === 0 || nowMs - (this._fullStatsAt || 0) > 1200) {
-          this._fullStatsAt = nowMs;
+        if (idx === 0 || nowMs - (this._fullStatsAt || 0) > (this._fullStatsGap || 1200)) {   // V490 — duration-aware gap
           refresh(entry);
         }
       }
       const top = this.leaderboard[0];
-      if (top && !top.full && !top.fullTried && top !== entry && nowMs - (this._fullStatsAt || 0) > 1200) {   // V432 fullTried
-        this._fullStatsAt = nowMs;
+      if (top && !top.full && !top.fullTried && top !== entry && nowMs - (this._fullStatsAt || 0) > (this._fullStatsGap || 1200)) {   // V432 fullTried; V490 duration-aware gap
         refresh(top);
       }
     }
@@ -165715,13 +165824,13 @@ class StrategyLab {
     //   fullTried and never retried (the old code re-picked the same row
     //   EVERY 500ms tick forever — «каждая стратегия каждые 500мс считается
     //   в списке», silent CPU drain with stats that never arrive).
-    if (!this._uiHidden && (!this._fullSweepAt || now - this._fullSweepAt >= 500)) {
+    if (!this._uiHidden && (!this._fullSweepAt || now - this._fullSweepAt >= (this._fullSweepGap || 500))) {   // V489 — work-aware gap
       let tgt = null;
       for (const e of this.leaderboard) {
         if (e && e.code && !e.full && !e.fullTried && !e.seedRow && !e.reference) { tgt = e; break; }
       }
       if (tgt) {
-        this._fullSweepAt = now;
+        const _swT0 = Date.now();   // V489 — measured below for the duty-cycle cap
         tgt.full = this._fullStatsOnData(tgt.code, this.fullData);
         if (!tgt.full) tgt.fullTried = true;   // V432 — one attempt per row, no 500ms retry storm
         if (tgt.full && this.coins.length > 1) {
@@ -165733,6 +165842,16 @@ class StrategyLab {
           }
           tgt.fullPerCoin = per;
         }
+        // V489 — duty-cycle cap: the 500ms tick assumed a cheap attach.
+        //   On a long history ONE full-period backtest can take ~1s; on
+        //   the single-thread path that backtest runs on the UI thread
+        //   itself, and re-arming 500ms after its START let the sweep
+        //   reclaim 30-60% of the core. Stamp at COMPLETION and widen
+        //   the gap with measured cost (the final rescore still covers
+        //   every row; the push path keeps the top-3 honest).
+        const _swDur = Date.now() - _swT0;
+        this._fullSweepAt = Date.now();
+        this._fullSweepGap = _swDur > 250 ? 2500 : (_swDur > 80 ? 1200 : 500);
         if (tgt.full) { this._boardDirty = true; this._boardRev++; }
       }
     }
@@ -166856,7 +166975,7 @@ class StrategyLab {
     }
     const data = this.primary.fullData;
     if (!data || data.length < 240) {
-      LAB_FOLD_CACHE.set(wkey, null);
+      labCachePut(LAB_FOLD_CACHE, wkey, null);   // V490 — bounded like every other lab cache (was raw .set: grew across runs in reused workers)
       return null;
     }
     const ast = labParse(code);
@@ -166875,7 +166994,7 @@ class StrategyLab {
       scores.push(labWindowScore(res, this.options.minTrades, this.options.scoreMode, this.options.smoothMode));
     }
     const out = scores.length === 3 ? scores : null;
-    LAB_FOLD_CACHE.set(wkey, out);
+    labCachePut(LAB_FOLD_CACHE, wkey, out);   // V490 — bounded (see above)
     return out;
   }
 
@@ -173080,6 +173199,7 @@ window.__dslTabsV376 = (function () {
             sizeLock: 0,   // V442 — fixed position size %: 0 = free search, 1–100 = pinned
             maxCpx: 0,   // V428 — Max complexity cap, 0 = unlimited
             maxDD: 0,    // V435 — Max drawdown cap in %, 0 = unlimited
+            bars: 4000,  // V488 — search-window cap: the search runs on the LAST N bars (final rescore still uses the full history). Lower = proportionally faster search
             smooth: 2,   // V436 — PnL shape preference: 0 off / 1 mild / 2 normal / 3 strong
             warmSeen: false,   // V438 — continue the previous search instead of a fresh one
             expInd: false,   // V457 — allow EXPERIMENTAL indicators (AlbaMA) in the invention pool
@@ -173099,7 +173219,7 @@ window.__dslTabsV376 = (function () {
                 ' · ' + escH(String(cfg.sides || 'both')) +
                 ' · lev ' + escH(String(cfg.levMode || 'fixed')) +
                 ' · size ' + ((cfg.sizeLock > 0) ? (cfg.sizeLock | 0) + '%' : 'search') +
-                ' · DD ' + (cfg.maxDD | 0) + '%' +
+                ' · DD ' + (cfg.maxDD | 0) + '% · ' + (cfg.bars | 0) + ' bars' +
                 (String(cfg.onlyFns || '').trim() ? ' · fns: ' + escH(String(cfg.onlyFns).trim().slice(0, 24)) : '') +
             '</summary>' +
             '<div class="ind-dsl-cfgrow">' +
@@ -173113,6 +173233,7 @@ window.__dslTabsV376 = (function () {
                 field('Min trades', num('dsl-lab-mintr', cfg.minTrades, 2, 200, 1)) +
                 field('Max complexity', num('dsl-lab-maxcpx', cfg.maxCpx, 0, 99, 1), 'V428/V436 — hard cap on strategy complexity in DEGREES OF FREEDOM: rule lines + && / || / clamp + tunable numbers + n_of vote members (a k-of-m consensus). Invented strategies above the cap are discarded. 0 = unlimited') +
                 field('Max DD %', num('dsl-lab-maxdd', cfg.maxDD, 0, 100, 1), 'V435/V485 — hard cap on the maximum drawdown a candidate may show, in percent (the same DD the board cards and the editor stats display). Candidates whose train/test windows exceed the cap are discarded before their test backtest is paid; board rows whose full-history DD still exceeds it are dropped at the final rescore — and the LIVE board hides liquidated rows and over-cap rows immediately while the search runs. 0 = unlimited (liquidated rows still hidden)') +
+                field('Search bars', num('dsl-lab-bars', cfg.bars || 4000, 500, 20000, 500), 'V488 — the search runs on the LAST N bars of the loaded history (the final leaderboard is still re-scored on the FULL history). This is the main speed lever: 4000 bars is the classic default, 2000 roughly doubles evals/sec at the cost of less history per candidate, 8000+ covers more regimes but slows the search proportionally.') +
                 field('PnL shape', sel('dsl-lab-smooth', [['0', 'Off'], ['1', 'Mild'], ['2', 'Normal'], ['3', 'Strong']], String(cfg.smooth === undefined ? 2 : cfg.smooth)), 'V436 — prefer strategies whose equity rides close to a straight/exponential line with no deep troughs: log-equity R² + slope steadiness (K-ratio) + thirds consistency + an extra deep-DD charge. Strong = search aggressively for smooth compounding curves; Off = classic PnL ranking') +
                 field('Size %', num('dsl-lab-size', cfg.sizeLock || 0, 0, 100, 5), 'V442 — FIX the position size of every invented strategy: 0 (default) = the search freely tries sizes 10–100% as before; 1–100 = EVERY strategy opens with exactly THIS size % — the search never mutates it (size ops disabled, seeds/imports clamped; board cards and the exported code show buy(N%)/short(N%))') +
                 field('Seed', '<input type="text" id="dsl-lab-seed" style="width:86px" value="' + escH(cfg.seed) + '" placeholder="random" /><button class="ind-dsl-btn tiny" id="dsl-lab-dice" type="button" title="Clear the fixed seed — every Start then explores fresh random territory (a fixed seed + the same data reproduces the SAME search, whose finds are already cached and never re-publish)">🎲</button>', 'reproducible runs: any number or word. Empty (🎲) = a fresh random search every Start. A fixed seed + the same data + the same settings re-tests the SAME strategies — already-cached results never re-publish board rows') +
@@ -173339,6 +173460,7 @@ window.__dslTabsV376 = (function () {
             cfg.minTrades = Math.max(2, Number(q('#dsl-lab-mintr').value) || 4);
             cfg.maxCpx = Math.max(0, Math.min(99, Number(q('#dsl-lab-maxcpx').value) || 0));   // V428
             cfg.maxDD = Math.max(0, Math.min(100, Number(q('#dsl-lab-maxdd') ? q('#dsl-lab-maxdd').value : 0) || 0));   // V435
+            cfg.bars = Math.max(500, Math.min(20000, Math.round(Number(q('#dsl-lab-bars') ? q('#dsl-lab-bars').value : 4000) || 4000)));   // V488
             cfg.smooth = Math.max(0, Math.min(3, Number(q('#dsl-lab-smooth') ? q('#dsl-lab-smooth').value : 2) || 0));   // V436
             cfg.seed = q('#dsl-lab-seed').value.trim();
             cfg.onlyFns = q('#dsl-lab-fns').value.trim();
@@ -173412,6 +173534,37 @@ window.__dslTabsV376 = (function () {
             };
             const rows = _rowsAll.filter((e) => !_boardHidden(e));
             const _hiddenN = _rowsAll.length - rows.length;
+            // V489 — LIVE diversity order: round-robin best-of-each-family
+            //   first, so the visible top of the LIVE board spans signal
+            //   families instead of twelve param twins of the early winner
+            //   (the FINAL board gets this from selectFinalBoard + the
+            //   merge family caps; the live union of shard top-12s — each
+            //   pure top-by-rank — did not: «в лайве фаунд 40, а в топе 7,
+            //   все чайкины и вариации или cmf»). Display-only: row order
+            //   feeds the first-appearance skeleton grouping below; the
+            //   search and its leaderboard are untouched. The overall #1
+            //   stays first (its family leads the round-robin).
+            if (live && rows.length > 1) {
+                const _byFam = new Map();
+                for (const e of rows) {
+                    const f = e.fam || 'other';
+                    let a = _byFam.get(f);
+                    if (!a) { a = []; _byFam.set(f, a); }
+                    a.push(e);
+                }
+                if (_byFam.size > 1) {
+                    const _fams = [..._byFam.values()];
+                    const _rr = [];
+                    let _lvl = 0, _more = true;
+                    while (_more) {
+                        _more = false;
+                        for (const a of _fams) { if (a[_lvl]) { _rr.push(a[_lvl]); _more = true; } }
+                        _lvl++;
+                    }
+                    rows.length = 0;
+                    for (const e of _rr) rows.push(e);
+                }
+            }
             if (!rows.length) {
                 if (_rowsAll.length) {
                     out.innerHTML = '<div class="ind-dsl-tblhead">' + (live ? 'Live board' : 'Leaderboard') +
@@ -173771,7 +173924,7 @@ window.__dslTabsV376 = (function () {
             _labKillPool();
             _labPoolState.reused = false;
             const txt = _labEngineText();
-            if (!txt) return null;
+            if (!txt) { _labPoolState.lastError = 'engine script element not found'; return null; }   // V489
             try {
                 const pre = 'var window = self;\n';
                 const url = URL.createObjectURL(new Blob([pre + txt + '\n' + _labWorkerGlue()], { type: 'text/javascript' }));
@@ -173785,7 +173938,7 @@ window.__dslTabsV376 = (function () {
                 };
                 _labPoolState.pool = pool; _labPoolState.size = n;
                 return pool;
-            } catch (_) { return null; }
+            } catch (e) { _labPoolState.lastError = String((e && e.message) || e); return null; }   // V489 — record WHY, never swallow silently
         }
         function _labKillPool() {
             if (_labPoolState.pool) {
@@ -173861,11 +174014,22 @@ window.__dslTabsV376 = (function () {
             try { const old = out.querySelector('[data-rt-status]'); if (old) old.remove(); } catch (_) {}
             _prependStatus();
         }
+        // V489 — a silent single-thread fallback reads as «7 чейнов выбрано,
+        //   а скорость одна»: name the failure on the status line where the
+        //   user actually looks. Called AFTER startSingleLab (its sync
+        //   prefix clears RT.statusText, so the note must land after it).
+        function _labPoolFailNote(reason) {
+            try {
+                const err = String(_labPoolState.lastError || reason || 'unknown error').replace(/[<>&"]/g, '').slice(0, 140);
+                _setStatus('<div class="ind-dsl-status" data-rt-status="1">⚠ Workers unavailable (' + err + ') — поиск идёт в 1 поток на главном потоке, это медленнее. Для параллельных шардов откройте файл через локальный сервер (http://localhost, напр. python3 -m http.server) или в Chrome.</div>');
+            } catch (_) {}
+        }
         async function startSingleLab(seedNum, data) {
             // V438 — a NEW run wipes the presentation state and bumps the
             // epoch: the old board/progress/status line must never bleed
             // into the new run («старт продолжает старый инвент»).
             RT.epoch = (RT.epoch | 0) + 1;
+            RT.threads = 1;   // V488 — honest progress label: the pool path overwrites this; 1 = main-thread fallback (e.g. blob workers blocked by the embedding sandbox)
             RT.agg = null; RT.board = []; RT.live = false; lastBoard = [];
             // V399-resume: single-engine fallback continues an interrupted run
             //   the same way the pool does (remaining budget + restored board).
@@ -173883,6 +174047,7 @@ window.__dslTabsV376 = (function () {
                 minTrades: cfg.minTrades,
                 maxComplexity: cfg.maxCpx | 0,   // V428 — Invent complexity cap
                 maxDD: cfg.maxDD || 0,           // V435 — Invent max drawdown cap (%)
+                maxDataBars: cfg.bars || 4000,   // V488 — search-window bar cap
                 smoothMode: Math.max(0, Math.min(3, Number(cfg.smooth) || 0)),   // V436 — PnL shape preference (0 off / 1..3 strength)
                 sizeLock: Math.max(0, Math.min(100, Math.round(Number(cfg.sizeLock) || 0))),   // V442 — fixed position size
                 sides: cfg.sides, scoreMode: cfg.scoreMode, exitMode: cfg.exitMode,
@@ -174090,6 +174255,7 @@ window.__dslTabsV376 = (function () {
                         minTrades: cfg.minTrades,
                         maxComplexity: cfg.maxCpx | 0,   // V428 — Invent complexity cap (every shard)
                         maxDD: cfg.maxDD || 0,           // V435 — max drawdown cap, every shard
+                        maxDataBars: cfg.bars || 4000,   // V488 — search-window bar cap, every shard
                         smoothMode: Math.max(0, Math.min(3, Number(cfg.smooth) || 0)),   // V436 — PnL shape preference, every shard
                         sizeLock: Math.max(0, Math.min(100, Math.round(Number(cfg.sizeLock) || 0))),   // V442 — fixed position size, every shard
                         sides: cfg.sides,
@@ -174118,6 +174284,33 @@ window.__dslTabsV376 = (function () {
                     } },
                 }, i);
             }
+            // V490 — SHARD-SILENCE WATCHDOG: a worker that dies mid-run (OOM
+            //   kill, renderer crash) posts nothing ever again, and its shard
+            //   would be awaited forever — the aggregate crawls on the
+            //   survivors with no visible cause («со временем замедляется»).
+            //   Every 5s: a shard silent >120s (search posts are <=2.5s apart;
+            //   only a finalization tail on a huge history can legitimately
+            //   exceed that, hence the wide margin) is marked dead, noted on
+            //   the status line, and the run finalizes from the survivors.
+            //   Self-cleaning: exits when this job is no longer current.
+            {
+                const _job0 = pjob;
+                _job0._silenceT = setInterval(() => {
+                    if (pjob !== _job0 || _job0.finished) { try { clearInterval(_job0._silenceT); } catch (_) {} return; }
+                    const nowS = Date.now();
+                    let changed = false;
+                    for (let i = 0; i < _job0.threads; i++) {
+                        const s = _job0.shards[i];
+                        if (!s || _job0.done[i]) continue;
+                        if (s._lastAt && nowS - s._lastAt > 120000) {
+                            _job0.done[i] = true; _job0.results[i] = null; changed = true;
+                            console.warn('[Lab] shard ' + i + ' silent >120s — marked dead (worker killed?)');
+                            try { _setStatus('<div class="ind-dsl-status" data-rt-status="1">⚠ Shard ' + (i + 1) + ' stopped responding (worker died?) — the run continues without it and will finalize from the survivors.</div>'); } catch (_) {}
+                        }
+                    }
+                    if (changed) _labMaybeFinalize();
+                }, 5000);
+            }
             // boot watchdog — sandboxed contexts may spawn workers that never
             // execute; 3s without a boot falls back to the proven single engine
             pjob._bootT = setTimeout(() => {
@@ -174128,7 +174321,7 @@ window.__dslTabsV376 = (function () {
                 // Stop click would target a corpse while the single run lives.
                 pjob.finished = true; pjob = null; RT.job = null;
                 const d = getData();
-                if (d) { console.warn('[Lab] worker pool never booted — single-engine fallback'); startSingleLab(seedToInt(cfg.seed), d); }
+                if (d) { console.warn('[Lab] worker pool never booted — single-engine fallback'); startSingleLab(seedToInt(cfg.seed), d); _labPoolFailNote('workers did not boot within 9s'); }   // V489
                 // V441 — 3s was too tight: N workers parse the same 1.1MB
                 // engine blob SIMULTANEOUSLY, and on a slow device that took
                 // longer than 3s → the watchdog killed a HEALTHY pool and
@@ -174149,6 +174342,7 @@ window.__dslTabsV376 = (function () {
             // it used to mark shards done with OLD results / show old
             // counters («старт продолжил старый инвент»).
             if (pjob.epoch != null && d.ep != null && d.ep !== pjob.epoch) return;
+            { const _sh0 = pjob.shards[i]; if (_sh0) _sh0._lastAt = Date.now(); }   // V490 — shard liveness for the silence watchdog
             if (d.type === 'boot') pjob.booted = true;
             // V439 — tag a finished shard's leaderboard rows with the
             // retarget mode that shard ran (the merge dedups per mode so
@@ -174242,6 +174436,7 @@ window.__dslTabsV376 = (function () {
             if (pjob.threads > 1 && best && best.code && nowM - pjob._lastMigrateAt >= 20000) {
                 pjob._lastMigrateAt = nowM;
                 for (let i = 0; i < pjob.threads; i++) {
+                    if (i % 2 === 1) continue;   // V489 — odd shards run the 'explore' flavor; colonizing them with the champion every 20s destroys the diversity reservoir the final board feeds on
                     if (pjob.shards[i] && pjob.shards[i].best && pjob.shards[i].best.code === best.code) continue;
                     try { pjob.pool.post({ type: 'lab_migrant', payload: { code: best.code, fitness: best.fitness } }, i); } catch (_) {}
                 }
@@ -174287,6 +174482,7 @@ window.__dslTabsV376 = (function () {
             try { window.__dslLabKeepaliveV401.release(); } catch (_) {}
             try { document.removeEventListener('visibilitychange', job._onVis); } catch (_) {}
             if (job._bootT) { clearTimeout(job._bootT); job._bootT = null; }
+            if (job._silenceT) { clearInterval(job._silenceT); job._silenceT = null; }   // V490
             if (job._stopT) { clearTimeout(job._stopT); job._stopT = null; }
             const results = job.results.filter(Boolean);
             if (!results.length) {
@@ -174300,7 +174496,7 @@ window.__dslTabsV376 = (function () {
                 _labSetButtons(false);
                 if (!stopped && !alive) {
                     const d = getData();
-                    if (d) { console.warn('[Lab] all shards failed — single-engine fallback'); startSingleLab(seedToInt(cfg.seed), d); }
+                    if (d) { console.warn('[Lab] all shards failed — single-engine fallback'); startSingleLab(seedToInt(cfg.seed), d); _labPoolFailNote('all worker shards failed'); }   // V489
                 }
                 return;
             }
@@ -174449,6 +174645,16 @@ window.__dslTabsV376 = (function () {
                 ? window.__dslLabResumeV399 : null;
             let data = null;
             if (RS0) {
+                // V491 — cold-boot race: let the IDB mirror finish hydrating
+                //   (bounded 20s) before reading the dataset snapshot, else
+                //   loadData misses a snapshot that exists and the resume
+                //   silently runs on the live chart candles.
+                try {
+                    const _idbR = window._idbCache;
+                    if (_idbR && typeof _idbR.whenReady === 'function') {
+                        await Promise.race([_idbR.whenReady(), new Promise((r) => setTimeout(r, 20000))]);
+                    }
+                } catch (_) {}
                 data = window.__dslRunCkptV399.loadData(RS0.symbol, RS0.tf);
                 if (data && (!RS0.symbol || !data.symbol || data.symbol === RS0.symbol)) {
                     console.info('[Lab] resume uses the checkpoint dataset (' + data.bars + ' bars)');
@@ -174470,7 +174676,7 @@ window.__dslTabsV376 = (function () {
             }
             if (!data) {
                 data = getData();
-                if (data) window.__dslRunCkptV399.saveData(data);
+                if (data && !RS0) window.__dslRunCkptV399.saveData(data);   // V491 — a RESUMED run must never overwrite the original-range snapshot with live-chart candles
             }
             if (!data) { out.innerHTML = '<div class="ind-dsl-errbox">no chart data — open a symbol first (need ≥ 30 candles)</div>'; return; }
             const seedNum = seedToInt(cfg.seed);
@@ -174480,6 +174686,7 @@ window.__dslTabsV376 = (function () {
                 if (pool) { runParallelLab(pool, threads, data); return; }
             }
             startSingleLab(seedNum, data);
+            if (threads > 1) _labPoolFailNote();   // V489 — pool refused: say why (after startSingleLab's sync prefix)
         };
         q('#dsl-lab-stop').onclick = () => {
             // V404: mark the run MANUALLY STOPPED first — the checkpoint on
@@ -175429,6 +175636,21 @@ window.addEventListener('pagehide', () => {
             if (snap) {
                 try { console.info('[Lab] auto-resume: snapshot dataset ready (' + snap.bars + ' bars · ' + (snap.symbol || '?') + ' ' + (snap.tf || '?') + ') — starting without waiting for the chart'); } catch (_) {}
             } else {
+                // V491 — HYDRATION GATE: pre-hydration the IDB mirror's sync
+                //   get() returns null even though the snapshot EXISTS in
+                //   IDB. Falling through to the live chart here resumed the
+                //   run on the CURRENT chart candles — results showed only
+                //   the current chart range, and the starter then saved
+                //   those candles OVER the original snapshot. Wait for
+                //   hydration (bounded: tries<120 ≈ 60s of polls, re-checking
+                //   the snapshot each round) before ever touching live data.
+                try {
+                    const _idbR = window._idbCache;
+                    if (_idbR && _idbR.status && _idbR.status().hydrated === false && tries < 120) {
+                        setTimeout(() => tryBoot(tries + 1), 500);
+                        return;
+                    }
+                } catch (_) {}
                 const api = (typeof window !== 'undefined') && window._chart && window._chart.api;
                 let n = 0, sym = '';
                 if (api && api.exportAllCandles) {
