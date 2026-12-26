@@ -2278,7 +2278,7 @@
         .ind-uind-modal .ind-modal-body { overflow-y: auto; }
         .s-help-btn { flex: none; width: 15px; height: 15px; border-radius: 50%; border: 1px solid rgba(88,166,255,.5); background: rgba(88,166,255,.12); color: #58a6ff; font-size: 9.5px; font-weight: 700; line-height: 1; padding: 0; cursor: pointer; }
         .s-help-btn:hover { background: rgba(88,166,255,.3); }
-        .s-help-pop { position: fixed; z-index: 300000; max-width: min(270px, 86vw); padding: 8px 10px; background: #1c2333; border: 1px solid #30363d; border-radius: 7px; box-shadow: 0 10px 30px rgba(0,0,0,.55); color: #e6edf3; font-size: 11.5px; line-height: 1.45; overflow-wrap: anywhere; }
+        .s-help-pop { position: fixed; z-index: 300000; max-width: min(270px, 86vw); padding: 8px 10px; background: #1c2333; border: 1px solid #30363d; border-radius: 7px; box-shadow: 0 10px 30px rgba(0,0,0,.55); color: #e6edf3; font-size: 11.5px; line-height: 1.45; overflow-wrap: anywhere; white-space: pre-line; }   /* V504: \n in help text renders as line breaks */
         /* V501: header grouping — edit sits by the title, × pinned right */
         .ind-modal-header .s-edit-uind { margin-left: 8px; }
         .ind-modal-header .ind-modal-close { margin-left: auto; }
@@ -2289,6 +2289,10 @@
         .ind-mgr-sep { height: 10px; flex-shrink: 0; }   /* V496: gap under the presets border */
         .s-row.req-off, .s-check-row.req-off { opacity: .42; }   /* V497: @requires unmet — greyed + inert */
         .s-row.req-off > *, .s-check-row.req-off > * { pointer-events: none; }
+        /* V505: the indicator's own parameters get their own box — clearly separated from Display & co below */
+        .s-params-box { border: 1px solid #30363d; border-radius: 8px; background: rgba(88,166,255,.045); padding: 9px 10px 3px; margin-bottom: 14px; }
+        .s-params-box .s-section-div:first-child { border-top: none; padding-top: 0; }
+        .s-params-box .s-section-div:last-child { margin-bottom: 2px; }
         .s-select { background: #0d1117; border: 1px solid #30363d; color: #e6edf3; border-radius: 3px; padding: 3px 5px; font-size: 11px; font-family: monospace; flex: 1; min-width: 0; }
 
         /* ══ V125/V126: custom dropdowns (replaces native <select>) ══ */
@@ -96069,13 +96073,12 @@ class ChartFactory {
                    '@param slow = 0.05 [0.01, 0.5, 0.01] Slow limit',
                    '@param div = 2 [1, 30, 0.5] FAMA slow divisor (2 = classic 0.5*alpha)',
                    '@param aSmooth = 0 [0, 40, 1] Alpha SuperSmoother length (0 = off)',
-                   '@param hMode = 0 [0, 2, 1] Alpha engine: 0 homodyne delta-phase, 1 homodyne period-law, 2 FFT Hilbert window',
+                   '@param hMode = 0|1|2 Alpha engine | 0 = homodyne delta-phase\\n1 = homodyne period-law\\n2 = FFT Hilbert window — needs fftWin (@requires)',
                    '@param fftWin = 128 [32, 512, 32] FFT window (engine 2 only)',
                    '@requires fftWin when hMode == 2',
                    'out mama = mamax(fast, slow, div, aSmooth, hMode, fftWin).mama',
                    'out fama = mamax(fast, slow, div, aSmooth, hMode, fftWin).fama',
-                   'out alpha = mamax(fast, slow, div, aSmooth, hMode, fftWin).alpha',
-                   '@aux alpha'].join('\n');   // V498: alpha is a diagnostic value, not a line
+                   ].join('\n');   // V503: alpha out dropped (always ~1 — useless as a chart line)
             let initial = '';
             if (initialName) {
                 const st0 = loadStore();
@@ -96115,7 +96118,7 @@ class ChartFactory {
                                 '<div class="ind-uind-cheat-row"><code>@param fast = 0.5 [0.05, 1, 0.05] Label</code><span>number with range and label</span></div>' +
                                 '<div class="ind-uind-cheat-row"><code>@param flag = true Label</code><span>checkbox — automatic: just write true/false as the default, no special directive</span></div>' +
                                 '<div class="ind-uind-cheat-row"><code>@param mode = a|b|c Label</code><span>dropdown (all-numeric stays numeric)</span></div>' +
-                                '<div class="ind-uind-cheat-row"><code>@param fast = 12 [2, 100, 1] Fast | longer = smoother</code><span>after the label, | text is the parameter description — a ? button by the label opens it in settings</span></div>' +
+                                '<div class="ind-uind-cheat-row"><code>@param fast = 12 [2, 100, 1] Fast | longer = smoother</code><span>after the label, | text is the parameter description — a ? button by the label opens it in settings; \\n inside = line break in the popup</span></div>' +
                                 '<div class="ind-uind-cheat-row"><code>@group Alpha engine</code><span>every following @param joins this collapsible settings section (until the next @group)</span></div>' +
                                 '<div class="ind-uind-cheat-row"><code>@requires fftWin when hMode == 2</code><span>dependent setting inactive until the condition holds</span></div>' +
                                 '<div class="ind-uind-cheat-group">Outputs</div>' +
@@ -96853,6 +96856,7 @@ class ChartFactory {
             //   Params without a group go into a "Parameters" section.
             let currentGroup = '__none__';
             let groupStarted = false;
+            let _pbx505 = false;   // V505: params-box opened (first rendered param group)
             function closeGroup() {
                 if (groupStarted) { html += `</div>`; groupStarted = false; }
             }
@@ -96867,6 +96871,7 @@ class ChartFactory {
                 if (indType === 'timemarker' && (p.name === 'markers' || p.name === 'defaultColor')) continue;
                 const grp = p.group || '__none__';
                 if (grp !== currentGroup) {
+                    if (!_pbx505) { html += `<div class="s-params-box">`; _pbx505 = true; }   // V505: parameters in their own box
                     closeGroup();
                     if (grp === '__none__') openGroup('Parameters');
                     else openGroup(grp);
@@ -96905,6 +96910,8 @@ class ChartFactory {
                     html += `<div class="s-row"><span class="s-row-label" title="${esc(String(p.label))}">${esc(String(p.label))}</span>${_hb(p)}<input type="number" class="s-input" data-param="${esc(String(p.name))}" value="${esc(String(val))}" min="${esc(String(p.min ?? ''))}" max="${esc(String(p.max ?? ''))}" step="${esc(String(p.step ?? 1))}"></div>`;
                 }
             }
+            closeGroup();
+            if (_pbx505) { html += `</div>`; currentGroup = '__none__'; }   // V505: close params box — Display & below stay separate
             // V121-offset: add offset input for all indicators (not in META)
             {
                 const grp = 'Display';
@@ -97720,7 +97727,10 @@ class ChartFactory {
                 inp.addEventListener('input', () => {
                     if (inp.type === 'checkbox') selectedParams[inp.dataset.param] = inp.checked;
                     else if (inp.type === 'number') selectedParams[inp.dataset.param] = parseFloat(inp.value);
-                    else selectedParams[inp.dataset.param] = inp.value;
+                    else {
+                        const _sp504 = (meta.params || []).find(pp => pp.name === inp.dataset.param);
+                        selectedParams[inp.dataset.param] = (_sp504 && _sp504.type === 'select' && _sp504.options && _sp504.options.length && _sp504.options.every(o => typeof o.value === 'number')) ? Number(inp.value) : inp.value;   // V504: all-numeric dropdown -> real number (s-dd gives strings; engines gate on Number.isFinite)
+                    }
                 });
                 // V339: any param edit may change the resolved source
                 inp.addEventListener('input', updateCvdSrc);
@@ -118342,7 +118352,7 @@ CE.registerModule('chart-engine-app', ['ce-engine', 'chart-engine-adapters', 'ce
             const _mini494 = (txt) => {
                 let nm = null, cat494 = null, grpCur502 = 'Calculation'; const params = [], outputs = [], reqs494 = [], auxs498 = [];   // V495 cat494 / V497 reqs494 / V498 auxs498 / V502 @group
                 const _rv494 = (tok) => tok === 'true' ? true : tok === 'false' ? false : (String(tok).trim() !== '' && isFinite(Number(tok)) ? Number(tok) : String(tok).replace(/^['"]|['"]$/g, ''));   // V497 (local copy — engine block not parsed yet)
-                const _sh502 = (rest) => { const s = String(rest || ''); const i = s.indexOf('|'); return i < 0 ? { label: s.trim(), help: '' } : { label: s.slice(0, i).trim(), help: s.slice(i + 1).trim().slice(0, 300) }; };   // V502: @param Label | help (local copy)
+                const _sh502 = (rest) => { const s = String(rest || ''); const i = s.indexOf('|'); return i < 0 ? { label: s.trim(), help: '' } : { label: s.slice(0, i).trim(), help: s.slice(i + 1).trim().slice(0, 300).replace(/\\n/g, '\n') }; };   // V504: \n in help = line break in the popup   // V502: @param Label | help (local copy)
                 const num = '-?(?:\\d+\\.?\\d*|\\.\\d+)(?:[eE][+-]?\\d+)?';
                 const pRe = new RegExp('^@param\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*=\\s*(' + num + ')\\s*(?:\\[\\s*(?:(' + num + ')\\s*\\.\\.\\s*(' + num + ')(?:\\s+step\\s+(' + num + '))?|(' + num + ')\\s*,\\s*(' + num + ')(?:\\s*,\\s*(' + num + '))?)\\s*\\])?\\s*(.*)$');
                 for (const raw of String(txt || '').split(/\r?\n/)) {
@@ -118400,13 +118410,12 @@ CE.registerModule('chart-engine-app', ['ce-engine', 'chart-engine-adapters', 'ce
                 '@param div = 2 [1, 30, 0.5] FAMA slow divisor | 2 = classic (0.5*alpha); higher = slower FAMA',
                 '@group Alpha engine',
                 '@param aSmooth = 0 [0, 40, 1] Alpha SuperSmoother length (0 = off) | Smooths the alpha curve itself',
-                '@param hMode = 0 [0, 2, 1] Alpha engine: 0 homodyne delta-phase, 1 homodyne period-law, 2 FFT Hilbert window | Mode 2 also needs fftWin (@requires)',
+                '@param hMode = 0|1|2 Alpha engine | 0 = homodyne delta-phase\\n1 = homodyne period-law\\n2 = FFT Hilbert window — needs fftWin (@requires)',
                 '@param fftWin = 128 [32, 512, 32] FFT window (engine 2 only) | Window length for the FFT Hilbert mode',
                 '@requires fftWin when hMode == 2',
                 'out mama = mamax(fast, slow, div, aSmooth, hMode, fftWin).mama',
                 'out fama = mamax(fast, slow, div, aSmooth, hMode, fftWin).fama',
-                'out alpha = mamax(fast, slow, div, aSmooth, hMode, fftWin).alpha',
-                '@aux alpha',   // V498
+
             ].join('\n'));
             if (_preset494) { try { _B494.addSpec(_preset494); } catch (_) {} }
             try {
@@ -136419,7 +136428,7 @@ function __uindParseDef494(text) {
   const errors = [];
   const def = { name: null, params: [], outputs: [], requires: [], aux: [], text: String(text || '') };   // V497: requires[] · V498: aux[]
   let _curGroup = 'Calculation';   // V502: @group — following @params join this settings section (bare @group resets)
-  const _splitHelp = (rest) => { const s = String(rest || ''); const i = s.indexOf('|'); return i < 0 ? { label: s.trim(), help: '' } : { label: s.slice(0, i).trim(), help: s.slice(i + 1).trim().slice(0, 300) }; };   // V502: @param Label | help text
+  const _splitHelp = (rest) => { const s = String(rest || ''); const i = s.indexOf('|'); return i < 0 ? { label: s.trim(), help: '' } : { label: s.slice(0, i).trim(), help: s.slice(i + 1).trim().slice(0, 300).replace(/\\n/g, '\n') }; };   // V504: \n in help = line break in the popup   // V502: @param Label | help text
   const _num = '-?(?:\\d+\\.?\\d*|\\.\\d+)(?:[eE][+-]?\\d+)?';
   const _paramRe = new RegExp('^@param\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*=\\s*(' + _num + ')\\s*(?:\\[\\s*(?:(' + _num + ')\\s*\\.\\.\\s*(' + _num + ')(?:\\s+step\\s+(' + _num + '))?|(' + _num + ')\\s*,\\s*(' + _num + ')(?:\\s*,\\s*(' + _num + '))?)\\s*\\])?\\s*(.*)$');   // V494c — bracket accepts canonical DSL [min, max, step] AND [min..max step s]; groups: 3/4/5 range, 6/7/8 comma, 9 label
   const _outRe = /^(?:out|output)\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.+)$/;
@@ -136598,13 +136607,12 @@ const USER_IND_PRESET_MAMAX_V494 = [
   '@param div = 2 [1, 30, 0.5] FAMA slow divisor | 2 = classic (0.5*alpha); higher = slower FAMA',
   '@group Alpha engine',
   '@param aSmooth = 0 [0, 40, 1] Alpha SuperSmoother length (0 = off) | Smooths the alpha curve itself',
-  '@param hMode = 0 [0, 2, 1] Alpha engine: 0 homodyne delta-phase, 1 homodyne period-law, 2 FFT Hilbert window | Mode 2 also needs fftWin (@requires)',
+  '@param hMode = 0|1|2 Alpha engine | 0 = homodyne delta-phase\\n1 = homodyne period-law\\n2 = FFT Hilbert window — needs fftWin (@requires)',
   '@param fftWin = 128 [32, 512, 32] FFT window (engine 2 only) | Window length for the FFT Hilbert mode',
   '@requires fftWin when hMode == 2',
   'out mama = mamax(fast, slow, div, aSmooth, hMode, fftWin).mama',
   'out fama = mamax(fast, slow, div, aSmooth, hMode, fftWin).fama',
-  'out alpha = mamax(fast, slow, div, aSmooth, hMode, fftWin).alpha',
-  '@aux alpha',   // V498
+
 ].join('\n');
 
 // Iterative radix-2 FFT (Cooley–Tukey), in-place on Float64Arrays.
