@@ -1,4 +1,6 @@
 <!DOCTYPE html>
+<!-- V519 — LIVE-BOARD ОЧКИ И ПОРЯДОК (жалоба: «в инвенте в лайве стратегии в списке не по очкам расположены — положительное, потом отрицательное, потом опять положительное; очки неправильные: хорошие метрики имеют очко меньше, чем стратегии с отр. PnL»). ДИАГНОЗ (по коду): ① ПОРЯДОК: V489 round-robin в drawBoard перемешивал лайв-строки по семействам (лучшая каждой семьи первой) — список ВЫГЛЯДЕЛ несортированным по очкам, а номер строки = позиция показа, не ранг. ② ОЧКИ vs МЕТРИКИ: в лайве пилюли показывают FULL-период (V431 sweep прикладывает e.full), а число очков = fitness поискового окна (finalScore ставится только финальным рескором в конце рана) — две разные шкалы рядом, отсюда «хорошие метрики — низкие очки». ФИКС: (а) движок — _liveFinalScore(tgt) в ОБОИХ местах прикладывания full (push-refresh топ-3 и лайв-sweep): finalScore считается той же формулой рескора (PnL-режим: totalPnl − max(0,DD−12)·1.2; winrate-режим: labWinrateScore; smoothMode>0 — тот же shapeFactor) по тем же статам, что показывают пилюли (multi-coin: weighted PnL + max DD по корзине, как в рескоре); (б) UI drawBoard — round-robin УБРАН, строгая сортировка по отображаемому числу очков (finalScore ?? fitness, null/NaN вниз) ДО группировки скелетов (V440-группировка остаётся — она и решает «все чайкины» без поломки порядка; разнообразие сохраняет сам payload с niche-резервуаром V493); (в) попутно гард от ДВОЙНОГО fragile-дисконта ×0.75 (_fsFragileCut): на возобновлённых ранах рескрор и verifyPlateaus могли применить ×0.75 дважды. НЕ ТРОНУТО: поиск, labLivePoolBoard payload, финальный порядок фьюжна (уже по finalScore), формулы рескора. -->
+<!-- V518 — ФИКС LIQCONFM + УБОРКА LIQMOM + VPOC + OI MOMENTUM (запрос: «liqconfm ничем не отличается от lqm. Lmom бесполезен. Может есть какие индикаторы что зависят от OI или волюм профиля. Или вольюм профиля по oi»). ДИАГНОСТИКА diag_v518.js ПОДТВЕРДИЛА ЖАЛОБУ: старая liqconfm = corr 1.00 с liqfm на всех режимах (в тренде обе насыщены ±100). ПЕРЕДЕЛКА liqconfm: семантика изменена на «agreement meter» — 100*tanh(zPrice)*tanh(zVolume): +100 сильное согласие цены и объёма (в любую сторону), −100 сильное расхождение (дивергенция), 0 — один из них плоский; zVolume считается по ЧИСТОМУ объёму (оборот содержит цену — произведение на обороте всегда положительно, проверено в diag). Имя/код 150/250 сохранены, кэш-ключ поднят liqconf518_, подпись кирпича = «Liq Agreement». НАПРАВЛЕННОЕ подтверждение («только подтверждённый импульс») в diag (gated/min) дало corr 0.6-1.0 с liqfm — в подтверждённых трендах оно неизбежно совпадает с liqfm, поэтому выбран честный agreement-meter. LIQMOM: кирпич УБРАН с канваса и из подборки (вердикт пользователя «бесполезен»), gen-шаблон и tmap-запись удалены; геттер+dispatch+KNOWN оставлены для Lab-совместимости сохранённых стратегий. НОВЫЙ VPOC (код 154/254): скользящий вольюм-профиль окна W по B бинов (объём бара распределяется по бинам, перекрытым [low,high], пропорционально); POC = бин максимума, VA расширением от POC до 70%; осциллятор 100*tanh((close−POC)/max(VAwidth, binW)) — на плоской цене ровно 0. Концепция POC Value Area Oscillator (TradingView 2026), формула своя. НОВЫЙ OIMOMENTUM: чарт-aux-кирпич (категория composite, как openinterest) — осциллятор роста OI по Binance openInterestHist: z-scored ΔlogOI за окно точек ×100 tanh (Hong & Yogo 2012: рост OI предсказывает доходности). В ЛАБУ OI СЕЙЧАС НЕ ДОХОДИТ: свечи датасетов — чистый OHLCV, поля oi нет ни в одном пути (проверено: маппинг data.arr→ohlcv, пул-воркеры), подмешивание OI в датасеты = отдельная задача; геттеры OI в Lab не делались, чтобы не плодить мёртвые линии. Напомню: «вольюм профиля по oi» УЖЕ ЕСТЬ — системный Volume Profile, режим OI (кнопка ⇄ циклит volume→oi→cvd-perp→cvd-spot; профиль строится по ΔOI по свечам, V423). Время: vpoc 240/24 на 4000 барах — 22 мс, liqconfm — 3 мс. НЕ ТРОНУТО: все коды/ключи V516-V517 кроме liqconfm (семантика+ключ) и удаления liqmom-кирпича. -->
 <!-- V517 — ВАРИАЦИИ LIQFM + КЛЮЧИ К «НЕДОДЕЛАННЫМ» СТАТЬЯМ (запрос: «Liq fm неплох. Можешь сделать еще вариации. Так же можешь поискать ключи, как делать остальные что ты не смог по абстрактам»). НАЙДЕННЫЕ КЛЮЧИ: ① Wu & Xiong 2025 (QFE, открытый полный текст) — точные формулы FTD из линии Ву (Wu et al. 2018 trend entropy dimension, которой пользуется Yan et al. 2024): L(R)=Σ|P_{i+R}−P_i|, L+/L− по знаку приращения, D=1−slope(log L vs log R), фазы momentum lifecycle по сравнению D+/D−/D с порогом 1.5. ② Sevastjanov et al. 2025 (ScienceDirect section-snippet): фрагмент определения PPPL — «if Open_t ≤ Close_t then PP_t = Close_t − Open_t is the maximum [possible profit]» — реализован pppl как доля профит-потенциала тел в окне. ③ Li et al.: вторичная литература подтверждает MF-DCCA именно между лог-доходностями и вариациями логарифма объёма (наш vphurst на тех же входах; описание уточнено). ④ Alijani: полное имя Market Efficiency Independence Index; PDF препринта за SSRN bot-wall (Delivery.cfm отдаёт HTML) — направление нормализации проверить не удалось, формулу MEII не менял, честно подписал в описании. НОВЫЕ ЭКСПЕРИМЕНТАЛЬНЫЕ КИРПИЧИ (прототипы diag_v517.js на режимах iid/trend/voltrend/chop; liqvofm и liqfdm отсеяны как дубли liqfm с corr 1.00): liqftdm — FTD по Ву–Сюну на лог-обороте: направленный D (D+ при mom≥0, D− при mom<0) фактором (2−D); liqconfm — импульс, подтверждённый корреляцией доходность↔ΔlogT (в chop глушится с ±75 до ±29); liqentm — перестановочная энтропия (m=3) лог-оборота фактором 1.6(1−PE): говорит только при упорядоченной ликвидности; liqmom — чистый ликвидный импульс (ΔlogT z-scored × собственный Херст) — следует за фазами объёма даже без цены; pppl — доля Σbull(Close−Open)/Σ|Close−Open| за N, −100..100, якоря: все бычьи тела = +100, все медвежьи = −100. ПОВЕРХНОСТЬ как V516: геттеры XS (_ftd516/_peNorm516 хелперы), кирпичи experimental, _PICKER_SHORT, KNOWN, _OP_BSV 149-153, _OP_DISPATCH 249-253, resolveSeriesValue, кейсы БСВ/скаляр + зеркала, tmap, 5 gen_*-шаблонов (experimental:true). Время на 4000 барах ≤16 мс. НЕ ТРОНУТО: формулы V516 (только текстовые уточнения описаний vphurst/meii), все id/ключи кэшей V516. -->
 <!-- V516 — ЭКСПЕРИМЕНТАЛЬНЫЕ ИНДИКАТОРЫ ИЗ СТАТЕЙ 2023–2026 (запрос: «Выводи что можешь, и суй в экспериментальные индикаторы»). Реализовано 7 кирпичей (категория experimental, гейт Invent «Experimental») из научного списка: ① vphurst — Li Peizhi et al., Applied Economics 57(39) 2025 (онлайн 2024): динамика связи объём–цена через кросс-экспоненту Херста; реконструкция по абстракту (полная формула за пейволом): DCCA q=2 (детренд. кросс-корреляция логарифмов профиля доходностей и изменений объёма, наклоны по масштабам 8..64) × знак корреляции окна, tanh 0..100 (50 — нейтральная связь), EMA(0.35). ② gbmband/gbmz — Bouasabah & Khalaf 2023 (NASDAQ): скользящая калибровка GBM = OLS-дрейф в лог-цене, полосы trend·exp(±1.96·σ_остатков), z = отклонение от тренда в σ; один геттер getGbmSeries(W, mode 0..3). ③ higfd — Patel 2025: фрактальная размерность Хигучи по лог-закрытиям (отдельный эстиматор, не путать с FDI chord/path): прямая = ровно 1, пила = ровно 2, случайное блуждание ≈1.5. ④ meii — Alijani SSRN 2025 (реконструкция): Market Efficiency Index II из Херста (двухмасштабный), взаимной информации соседних доходностей (8 квантильных бинов) и показателя Ляпунова Розенштейна (эмбеддинг доходностей d=3, пересчёт раз в 4 бара + EMA) — efficiency-нормализация компонент. ⑤ liqfm — Yan et al. 2024 (реконструкция LMP): z-импульс цены × усиление персистентностью Херста изменений лог-оборота (close×volume). ⑥ fuzmom — Sevastjanov et al. 2025 (реконструкция): tanh fuzzy-membership 14-барных доходности/объёма (0.4/0.3) + сглаженная позиция close в диапазоне (0.3), EMA(0.35), −100..100. ПРОВЕРКА diag_v516.js на синтетических режимах (iid/тренд/chop/flat): vphurst iid≈50, тренд≈97, chop≈5; higfd тренд≈1.05, iid≈1.56; meii iid 68 > chop 39 > тренд 30; время на 4000 баров: все ≤90 мс. ПОВЕРХНОСТЬ как у V459 + правильные карты: геттеры с XS-кэшем, кирпичи experimental, _PICKER_SHORT, KNOWN_FUNCTION_NAMES, _OP_BSV 142-148, _OP_DISPATCH 242-248, resolveSeriesValue, _buildSeriesVec + evaluateCallDispatch кейсы, зеркала в старых группах mama..nw, tmap, 7 gen_*-шаблонов Invent (experimental:true). НЕ ТРОНУТО: pe/hurst/fdi (уже есть — не дублировались), ни один существующий id/ключ кэша. -->
 <!-- V473 — ФИКС ЛИМИТНОГО РЕЖИМА (юзер: «в инвенте лимиткам все вешают намертво, а вручную точки не там где лимитки сыграли»). Зонды на реальном движке доказали: Lab(light) ≡ редактор(full) сделка-в-сделку — движок не виноват, дефекты были вокруг режима. ① ДОСТИЖИМОСТЬ ФЛАГА: getOpts() читал только DOM-чекбокс редактора; тоггл «Limit entry» в Main Candles → Renko (хаб, где настройки бриков) НЕ доходил ни до ручного запуска, ни до Invent — лимитки там молча были выключены (немедленные филлы по донору, точки на гранях бриков). Теперь хаб CE_MAIN_CANDLES.renko.limitEntry — единый источник правды: getOpts() = хаб || чекбокс; чекбокс редактора пишет хаб своим листенером (saveOpts больше не зеркалит на каждом изменении настроек и не затирает внешний тоггл); чекбокс хаба синхронизирует DOM редактора. ② ДЕТЕКТ ФИЛЛА: _checkRenkoLimit смотрел signals[-1], но в light-режиме сигналы не пишутся — Lab считал каждый филл отменой (limitStats врёт). Теперь детект — дельта массива trades (не зависит от режима); сигнал филла дополнительно несёт rkSrcT/rkBIdx — ТОЧНУЮ брику-триггер; setResult предпочитает эту идентичность donorRef-лукапу, поэтому лимитные метки резолвятся в брику триггера на всех путях запуска (worker/sync/борд/проекция). Плейсмент-сигналы в light больше не пушатся (churn в пуле Lab). ③ СКАН: гейт V472 отключал flat-scan V460, пока стоит лимитка; теперь скан приземляется и на барах триггера (чистый рид — сравнение реального рэнджа; сам филл по-прежнему в теле цикла) — Invent не теряет ускорение. РЕГРЕСС: test_v473 (L6–L9 + light≡full на продакшен-форме бриков), test_v472, все сьюты, 15/15. -->
@@ -39979,6 +39981,88 @@ const AUX_DATA_SPECS = [
         mgrKeySuffix: () => 'plain',
         getAutoFitRange: _auxAutoFitPositive,
     },
+    // ── OI Momentum (V518) ── derived oscillator from the same Binance
+    // openInterestHist feed as 'openinterest': z-scored log-OI growth over
+    // the trailing points window, tanh-mapped -100..100 (Hong & Yogo 2012:
+    // OI growth predicts returns — momentum in positioning, not trades).
+    {
+        type: 'oimomentum',
+        label: 'OI Momentum',
+        shortLabel: 'OIM',
+        description: 'Open-interest momentum oscillator (experimental) — z-scored log-OI growth over the trailing points window from Binance Futures OI history, tanh-mapped -100..100. Rising OI = new positions entering; falling = positions closing. Chart brick (OI is not merged into Lab datasets yet).',
+        category: 'composite',
+        tags: ['open interest', 'oi', 'momentum', 'perp', 'binance', 'positioning'],
+        panelMode: 'separate',
+        params: [
+            new BrickParam({ name: 'window', label: 'Window (points)', type: 'number', default: 48, min: 8, max: 500, step: 4 }),
+        ],
+        inputs: [],
+        outputs: [
+            new BrickOutput({ name: 'line', label: 'OI Mom', type: 'line', color: '#bc8cff' }),
+        ],
+        levels: [
+            new BrickLevel({ value: 0, label: '0', color: 'rgba(255,255,255,0.25)',
+                             lineWidth: 1, dash: [], optional: true, name: 'zero', defaultVisible: true }),
+        ],
+        url: (adapter, params, startX, endX) => {
+            const tfMap = {
+                '1m': '5m', '3m': '5m', '5m': '5m',
+                '15m': '15m', '30m': '30m',
+                '1h': '1h', '2h': '2h', '4h': '4h', '6h': '6h', '12h': '12h', '1d': '1d',
+            };
+            const period = tfMap[adapter.timeframe] || '1h';
+            const now = Date.now();
+            const MIN_START = now - 29 * 86400000;
+            const clampedStart = Math.max(startX, MIN_START);
+            if (clampedStart >= endX) {
+                return 'data:application/json,[]';
+            }
+            return `https://fapi.binance.com/futures/data/openInterestHist?symbol=${encodeURIComponent(adapter.symbol)}`
+                + `&period=${encodeURIComponent(period)}&limit=1000`
+                + `&startTime=${Math.round(clampedStart)}&endTime=${Math.round(endX)}`;
+        },
+        parse: (data) => data.map(r => ({
+            timestamp: Number(r.timestamp),
+            value: parseFloat(r.sumOpenInterestValue),
+        })),
+        pageCadenceMs: (adapter) => {
+            const tfMap = {
+                '1m': '5m', '3m': '5m', '5m': '5m',
+                '15m': '15m', '30m': '30m',
+                '1h': '1h', '2h': '2h', '4h': '4h', '6h': '6h', '12h': '12h', '1d': '1d',
+            };
+            const per = tfMap[adapter?.timeframe] || '1h';
+            try { return tfToMs(per) || 3600000; } catch (_) { return 3600000; }
+        },
+        mgrKeySuffix: () => 'plain',
+        postProcess: async (raw, params) => {
+            if (!raw || raw.length < 2) return raw;
+            const W = Math.max(8, Math.min(500, Math.round(+((params && params.window) || 48))));
+            const n = raw.length;
+            const lv = new Float64Array(n), dl = new Float64Array(n);
+            let lastLv = NaN;
+            for (let i = 0; i < n; i++) {
+                const v = raw[i].value;
+                if (isFinite(v) && v > 0) lastLv = Math.log(v);
+                lv[i] = lastLv;
+                dl[i] = (i > 0 && isFinite(lv[i]) && isFinite(lv[i - 1])) ? lv[i] - lv[i - 1] : 0;
+            }
+            return raw.map((p, i) => {
+                const k = Math.min(i, W);
+                let val = 0;
+                if (k >= 8 && isFinite(lv[i]) && isFinite(lv[i - k])) {
+                    let m = 0, q = 0;
+                    for (let j = i - k + 1; j <= i; j++) { m += dl[j]; q += dl[j] * dl[j]; }
+                    m /= k;
+                    const sd = Math.sqrt(Math.max(q / k - m * m, 1e-18));
+                    const z = (lv[i] - lv[i - k]) / (sd * Math.sqrt(k));
+                    val = 100 * Math.tanh(z);
+                }
+                return { timestamp: p.timestamp, value: val };
+            });
+        },
+        getAutoFitRange: _auxAutoFitNoZero,
+    },
 ];
 
 // ─── createAuxBrick(spec) — factory ────────────────────────────────────────
@@ -40092,6 +40176,7 @@ function createAuxBrick(spec) {
 // Generate FundingRate + OpenInterest from specs
 const FundingRateBrick   = createAuxBrick(AUX_DATA_SPECS.find(s => s.type === 'fundingrate'));
 const OpenInterestBrick  = createAuxBrick(AUX_DATA_SPECS.find(s => s.type === 'openinterest'));
+const OiMomentumBrick    = createAuxBrick(AUX_DATA_SPECS.find(s => s.type === 'oimomentum'));   // V518
 
 
 // ─── V267: CVD / OI (CoinGlass) — real order-flow brick ─────────────────────
@@ -42448,6 +42533,7 @@ class GammaExposureBrick extends AuxSeriesBrick {
 
 brickRegistry.register('fundingrate', FundingRateBrick);
 brickRegistry.register('openinterest', OpenInterestBrick);
+        brickRegistry.register('oimomentum', OiMomentumBrick);   // V518
 brickRegistry.register('relperf', RelPerfBrick);
 brickRegistry.register('gammaexposure', GammaExposureBrick);
 
@@ -46636,9 +46722,9 @@ class VolumeProfileRenderer {
 
 
 // ── V39: явный экспорт в window (обратная совместимость) ──
-Object.assign(window, { MA_SPECS, createMABrick, OSCILLATOR_SPECS, createOscillatorBrick, AUX_DATA_SPECS, createAuxBrick, IndicatorBase, EMACloudIndicator, AOIndicator, EMABufferPool, INDICATOR_TYPES, IndicatorManager, BrickParam, BrickOutput, ColorScheme, _darkenHex, BrickInput, BrickLevel, BrickBand, IndicatorBrick, BrickRegistry, brickRegistry, _maSMA, _maEMA, _maWMA, _maLSMA, _maHMA, _maJMA, _maTEMA, _maDEMA, _maTMA, _maVAMA, _maMF, _maEDSMA, _maKijun, _resolveSrc, MACDBrick, StochasticBrick, BandsBrick, AOBrick, ZigZagBrick, SupportResistanceBrick, OrderBlockBrick, GapDetectorBrick, VolRevFractalsBrick, ZScoreBrick, ZScoreEnsembleBrick, OUBandsBrick, HistoricalPocBrick, HPResidualBrick, KNNAnomalyBrick, VolNormCandlesBrick, AuxDataManager, AuxSeriesBrick, FundingRateBrick, OpenInterestBrick, RelPerfBrick, GammaExposureBrick, EconEventsBrick, TokenUnlocksBrick, MaxPainBrick, BigBuysBrick, TWAPBrick, DivergenceDetector, VolumeProfileRenderer, OBVBrick, CMFBrick, WilliamsRBrick, CCIBrick, TRIXBrick, EldersRayBrick, AccumDistBrick, PVTBrick, CVDBrick });
+Object.assign(window, { MA_SPECS, createMABrick, OSCILLATOR_SPECS, createOscillatorBrick, AUX_DATA_SPECS, createAuxBrick, IndicatorBase, EMACloudIndicator, AOIndicator, EMABufferPool, INDICATOR_TYPES, IndicatorManager, BrickParam, BrickOutput, ColorScheme, _darkenHex, BrickInput, BrickLevel, BrickBand, IndicatorBrick, BrickRegistry, brickRegistry, _maSMA, _maEMA, _maWMA, _maLSMA, _maHMA, _maJMA, _maTEMA, _maDEMA, _maTMA, _maVAMA, _maMF, _maEDSMA, _maKijun, _resolveSrc, MACDBrick, StochasticBrick, BandsBrick, AOBrick, ZigZagBrick, SupportResistanceBrick, OrderBlockBrick, GapDetectorBrick, VolRevFractalsBrick, ZScoreBrick, ZScoreEnsembleBrick, OUBandsBrick, HistoricalPocBrick, HPResidualBrick, KNNAnomalyBrick, VolNormCandlesBrick, AuxDataManager, AuxSeriesBrick, FundingRateBrick, OpenInterestBrick, OiMomentumBrick, RelPerfBrick, GammaExposureBrick, EconEventsBrick, TokenUnlocksBrick, MaxPainBrick, BigBuysBrick, TWAPBrick, DivergenceDetector, VolumeProfileRenderer, OBVBrick, CMFBrick, WilliamsRBrick, CCIBrick, TRIXBrick, EldersRayBrick, AccumDistBrick, PVTBrick, CVDBrick });
 // ── V39: регистрация в реестре модулей ──
-CE.registerModule('ce-indicators', ['ce-data-layer', 'ce-math-utils', 'ce-renderers'], ['MA_SPECS', 'createMABrick', 'IndicatorBase', 'EMACloudIndicator', 'AOIndicator', 'EMABufferPool', 'INDICATOR_TYPES', 'IndicatorManager', 'BrickParam', 'BrickOutput', 'ColorScheme', '_darkenHex', 'BrickInput', 'BrickLevel', 'BrickBand', 'IndicatorBrick', 'BrickRegistry', 'brickRegistry', '_maSMA', '_maEMA', '_maWMA', '_maLSMA', '_maHMA', '_maJMA', '_maTEMA', '_maDEMA', '_maTMA', '_maVAMA', '_maMF', '_maEDSMA', '_maKijun', 'SMABrick', 'EMABrick', '_resolveSrc', 'WMABrick', 'DEMABrick', 'TEMABrick', 'TMABrick', 'LSMABrick', 'HMABrick', 'JMABrick', 'VAMABrick', 'MFBrick', 'EDSMABrick', 'KijunBrick', 'RSIBrick', 'BollingerBrick', 'MACDBrick', 'ATRBrick', 'StochasticBrick', 'BandsBrick', 'AOBrick', 'ALMABrick', 'KalmanBrick', 'ZigZagBrick', 'SupportResistanceBrick', 'OrderBlockBrick', 'GapDetectorBrick', 'MFIBrick', 'DPOBrick', 'VolRevFractalsBrick', 'ZScoreBrick', 'ZScoreEnsembleBrick', 'OUBandsBrick', 'HistoricalPocBrick', 'HPResidualBrick', 'KNNAnomalyBrick', 'VolNormCandlesBrick', 'AuxDataManager', 'AuxSeriesBrick', 'AUX_DATA_SPECS', 'createAuxBrick', 'FundingRateBrick', 'OpenInterestBrick', 'RelPerfBrick', 'GammaExposureBrick', 'EconEventsBrick', 'TokenUnlocksBrick', 'MaxPainBrick', 'BigBuysBrick', 'TWAPBrick', 'DivergenceDetector', 'VolumeProfileRenderer', 'OBVBrick', 'CMFBrick', 'WilliamsRBrick', 'CCIBrick', 'TRIXBrick', 'EldersRayBrick', 'AccumDistBrick', 'PVTBrick', 'CVDBrick'], 'WORKER-SAFE');
+CE.registerModule('ce-indicators', ['ce-data-layer', 'ce-math-utils', 'ce-renderers'], ['MA_SPECS', 'createMABrick', 'IndicatorBase', 'EMACloudIndicator', 'AOIndicator', 'EMABufferPool', 'INDICATOR_TYPES', 'IndicatorManager', 'BrickParam', 'BrickOutput', 'ColorScheme', '_darkenHex', 'BrickInput', 'BrickLevel', 'BrickBand', 'IndicatorBrick', 'BrickRegistry', 'brickRegistry', '_maSMA', '_maEMA', '_maWMA', '_maLSMA', '_maHMA', '_maJMA', '_maTEMA', '_maDEMA', '_maTMA', '_maVAMA', '_maMF', '_maEDSMA', '_maKijun', 'SMABrick', 'EMABrick', '_resolveSrc', 'WMABrick', 'DEMABrick', 'TEMABrick', 'TMABrick', 'LSMABrick', 'HMABrick', 'JMABrick', 'VAMABrick', 'MFBrick', 'EDSMABrick', 'KijunBrick', 'RSIBrick', 'BollingerBrick', 'MACDBrick', 'ATRBrick', 'StochasticBrick', 'BandsBrick', 'AOBrick', 'ALMABrick', 'KalmanBrick', 'ZigZagBrick', 'SupportResistanceBrick', 'OrderBlockBrick', 'GapDetectorBrick', 'MFIBrick', 'DPOBrick', 'VolRevFractalsBrick', 'ZScoreBrick', 'ZScoreEnsembleBrick', 'OUBandsBrick', 'HistoricalPocBrick', 'HPResidualBrick', 'KNNAnomalyBrick', 'VolNormCandlesBrick', 'AuxDataManager', 'AuxSeriesBrick', 'AUX_DATA_SPECS', 'createAuxBrick', 'FundingRateBrick', 'OpenInterestBrick', 'OiMomentumBrick', 'RelPerfBrick', 'GammaExposureBrick', 'EconEventsBrick', 'TokenUnlocksBrick', 'MaxPainBrick', 'BigBuysBrick', 'TWAPBrick', 'DivergenceDetector', 'VolumeProfileRenderer', 'OBVBrick', 'CMFBrick', 'WilliamsRBrick', 'CCIBrick', 'TRIXBrick', 'EldersRayBrick', 'AccumDistBrick', 'PVTBrick', 'CVDBrick'], 'WORKER-SAFE');
 })(window.CE, window);
 
 (function CE$module$ce$main$overlay$renderer(CE, window) {
@@ -95934,10 +96020,10 @@ class ChartFactory {
             liqfm: 'Liquidity fractal momentum (Yan et al. 2024, experimental)',
             fuzmom: 'Fuzzy OHLCV momentum memberships (Sevastjanov et al. 2025, experimental)',
             liqftdm: 'Liquidity FTD momentum - Wu-Xiong trend fractal dims on turnover (experimental)',
-            liqconfm: 'Liquidity-confirmed momentum (correlation-gated, experimental)',
+            liqconfm: 'Price/volume agreement meter (100 agreement / -100 divergence, experimental)',
             liqentm: 'Liquidity entropy-gated momentum (permutation entropy, experimental)',
-            liqmom: 'Pure liquidity momentum (turnover momentum x Hurst, experimental)',
             pppl: 'PPPL profit-potential body share (Sevastjanov fragment, experimental)',
+            vpoc: 'Rolling volume-profile POC oscillator (close vs POC in VA widths, experimental)',
             mf: 'Median Filter over price', edsma: 'Elliot Decycler MA',
             kijun: 'Kijun-sen style mid-line', atr: 'Average True Range',
             alma: 'Arnaud Legoux MA', kalman: 'Kalman Filter estimate',
@@ -117778,12 +117864,12 @@ CE.registerModule('chart-engine-app', ['ce-engine', 'chart-engine-adapters', 'ce
 
         // ─── EXPERIMENTAL · Liquidity-Confirmed Momentum (V517) ────
         {
-            type: 'liqconfm', label: 'Liq-Confirmed Mom (experimental)', shortLabel: 'LCONF',
-            description: 'Liquidity-confirmed momentum (experimental) — LiqFM variation: z-scored price momentum times a confirmation factor from the window correlation between returns and log-turnover changes (max(0.1, 0.6+0.8*rho)); unconfirmed moves are muted toward zero. Lab: liqconfm(120). Needs volume.',
+            type: 'liqconfm', label: 'Liq Agreement (experimental)', shortLabel: 'LAGR',
+            description: 'Liq agreement meter (experimental) — 100*tanh(zPrice)*tanh(zVolume) with the volume z from log-volume only: +100 = price and volume in strong agreement (either direction), -100 = strong disagreement (divergence), 0 = one side flat. V518 semantics (the V517 correlation-gated version duplicated liqfm, corr 1.00). Lab: liqconfm(120). Needs volume.',
             category: 'experimental', panelMode: 'separate', color: '#56d4dd',
             tags: ['liquidity', 'confirmation', 'correlation', 'momentum', 'research', 'experimental'],
             params: [P('window', 'Window', 120, 60, 300, 10, 'Calculation')],
-            outputs: [new _BO({ name: 'line', label: 'LiqConf', type: 'line', color: '#56d4dd' })],
+            outputs: [new _BO({ name: 'line', label: 'LiqAgree', type: 'line', color: '#56d4dd' })],
             levels: [L(0, '0', 'zero', true, true)],
             compute(params, inputs, count, ohlc) {
                 const a = DSLB.getter(ohlc, count, 'getLiqconfmSeries', [_clampI(params.window, 60, 300)]);
@@ -117808,22 +117894,6 @@ CE.registerModule('chart-engine-app', ['ce-engine', 'chart-engine-adapters', 'ce
             },
         },
 
-        // ─── EXPERIMENTAL · Pure Liquidity Momentum (V517) ────
-        {
-            type: 'liqmom', label: 'Liquidity Momentum (experimental)', shortLabel: 'LMOM',
-            description: 'Pure liquidity momentum (experimental) — LiqFM variation with the momentum taken from liquidity itself: cumulative log-turnover change z-scored by its own sigma, modulated by its own Hurst persistence; tracks liquidity expansion/contraction phases even when price momentum is absent. Lab: liqmom(120). Needs volume.',
-            category: 'experimental', panelMode: 'separate', color: '#8bd46e',
-            tags: ['liquidity', 'momentum', 'hurst', 'turnover', 'research', 'experimental'],
-            params: [P('window', 'Window', 120, 60, 300, 10, 'Calculation')],
-            outputs: [new _BO({ name: 'line', label: 'LiqMom', type: 'line', color: '#8bd46e' })],
-            levels: [L(0, '0', 'zero', true, true)],
-            compute(params, inputs, count, ohlc) {
-                const a = DSLB.getter(ohlc, count, 'getLiqmomSeries', [_clampI(params.window, 60, 300)]);
-                if (!a) return null;
-                return { line: DSLB.mapArr(a, count) };
-            },
-        },
-
         // ─── EXPERIMENTAL · PPPL Profit-Potential Share (V517 — Sevastjanov fragment) ────
         {
             type: 'pppl', label: 'PPPL Profit Share (experimental)', shortLabel: 'PPPL',
@@ -117835,6 +117905,22 @@ CE.registerModule('chart-engine-app', ['ce-engine', 'chart-engine-adapters', 'ce
             levels: [L(0, '0', 'zero', true, true)],
             compute(params, inputs, count, ohlc) {
                 const a = DSLB.getter(ohlc, count, 'getPpplSeries', [_clampI(params.window, 10, 150)]);
+                if (!a) return null;
+                return { line: DSLB.mapArr(a, count) };
+            },
+        },
+
+        // ─── EXPERIMENTAL · VPOC POC Oscillator (V518) ────
+        {
+            type: 'vpoc', label: 'VPOC POC Oscillator (experimental)', shortLabel: 'VPOC',
+            description: 'VPOC oscillator (experimental) — rolling volume profile over the trailing window (B bins, volume spread over each bar range): close positioned vs the profile POC in value-area widths, 100*tanh((close-POC)/VAwidth). 0 = at POC (balance), beyond ±50 = outside value area. Concept: POC Value Area Oscillator; formula ours. Lab: vpoc(240, 24). Needs volume.',
+            category: 'experimental', panelMode: 'separate', color: '#f0b429',
+            tags: ['volume profile', 'poc', 'value area', 'oscillator', 'research', 'experimental'],
+            params: [P('window', 'Window', 240, 50, 1000, 10, 'Calculation'), P('bins', 'Profile bins', 24, 8, 64, 4, 'Calculation')],
+            outputs: [new _BO({ name: 'line', label: 'VPOC', type: 'line', color: '#f0b429' })],
+            levels: [L(0, '0', 'zero', true, true)],
+            compute(params, inputs, count, ohlc) {
+                const a = DSLB.getter(ohlc, count, 'getVpocSeries', [_clampI(params.window, 50, 1000), _clampI(params.bins, 8, 64)]);
                 if (!a) return null;
                 return { line: DSLB.mapArr(a, count) };
             },
@@ -136148,7 +136234,7 @@ const KNOWN_FUNCTION_NAMES = new Set([
   'alba',   // V457 — AlbaMA (experimental bagged-tree MA)
   'reflex','fmd','macdv','tsx','rtrend',   // V459 — 2020+ research batch
   'vphurst','gbmband','gbmz','higfd','meii','liqfm','fuzmom',   // V516 — 2023-2026 papers, experimental
-  'liqftdm','liqconfm','liqentm','liqmom','pppl',   // V517 — LiqFM variations + PPPL
+  'liqftdm','liqconfm','liqentm','liqmom','pppl','vpoc',   // V518: vpoc (liqmom kept Lab-only)
   'oef','frama','rema','evwma','volatility',   // V484 — audit fix: wired scalars (volatility was dispatch-only)
 ]);
 
@@ -136851,12 +136937,12 @@ const _OP_BSV = new Map([['rsi',0], ['atr',1], ['chop',2], ['cmf',3], ['coppock'
   ['rma',90], ['trima',91], ['fibwma',92], ['rainbow',93], ['kairi',94],
   ['seosc',95], ['pgo',96], ['vixfix',97], ['fdi',98], ['spear',99],
   ['chaosc',100], ['heikin',101], ['pivots',102], ['fractal',103], ['facil',104],
-  ['parkvol',105], ['env',106], ['cvol',107], ['sinewave',108], ['prank',109], ['oef', 110], ['frama', 111], ['rema', 112], ['evwma', 113], ['macd', 114], ['bb', 115], ['kc', 116], ['ppo', 117], ['pvo', 118], ['stochf', 119], ['kvo', 120], ['ichimoku', 121], ['alligator', 122], ['wavetrend', 123], ['elderray', 124], ['adx', 125], ['stoch', 126], ['supertrend', 127], ['donchian', 128], ['aroon', 129], ['stoch_rsi', 130], ['chandelier', 131], ['fisher', 132], ['vi', 133], ['rvi', 134], ['rwi', 135], ['td_seq', 136], ['tdrp', 137], ['cam', 138], ['safezone', 139], ['ckstop', 140], ['mamax', 141], ['vphurst', 142], ['gbmband', 143], ['gbmz', 144], ['higfd', 145], ['meii', 146], ['liqfm', 147], ['fuzmom', 148], ['liqftdm', 149], ['liqconfm', 150], ['liqentm', 151], ['liqmom', 152], ['pppl', 153]]);   // V517: 149-153 (V516: 142-148)
+  ['parkvol',105], ['env',106], ['cvol',107], ['sinewave',108], ['prank',109], ['oef', 110], ['frama', 111], ['rema', 112], ['evwma', 113], ['macd', 114], ['bb', 115], ['kc', 116], ['ppo', 117], ['pvo', 118], ['stochf', 119], ['kvo', 120], ['ichimoku', 121], ['alligator', 122], ['wavetrend', 123], ['elderray', 124], ['adx', 125], ['stoch', 126], ['supertrend', 127], ['donchian', 128], ['aroon', 129], ['stoch_rsi', 130], ['chandelier', 131], ['fisher', 132], ['vi', 133], ['rvi', 134], ['rwi', 135], ['td_seq', 136], ['tdrp', 137], ['cam', 138], ['safezone', 139], ['ckstop', 140], ['mamax', 141], ['vphurst', 142], ['gbmband', 143], ['gbmz', 144], ['higfd', 145], ['meii', 146], ['liqfm', 147], ['fuzmom', 148], ['liqftdm', 149], ['liqconfm', 150], ['liqentm', 151], ['liqmom', 152], ['pppl', 153], ['vpoc', 154]]);   // V518: vpoc 154 (V517: 149-153)
 const _OP_DISPATCH = new Map([['rsi',0], ['ema',1], ['sma',2], ['wma',3], ['vwma',4], ['hma',5], ['dema',6], ['tema',7], ['kama',8], ['atr',9], ['zig_dir',10], ['zig_pct',11], ['entropy',12], ['hurst',13], ['ppo',14], ['atr_pct',15], ['vol',16], ['volatility',17], ['strat_vol',18], ['strategy_vol',19], ['stochf',20], ['mass_index',21], ['bop',22], ['eom',23], ['kvo',24], ['force_index',25], ['ichimoku',26], ['alligator',27], ['wavetrend',28], ['cmo',29], ['qstick',30], ['smi',31], ['kst',32], ['pvo',33], ['ulcer',34], ['crsi',35], ['elderray',36], ['cog',37], ['cfo',38], ['mcgd',39], ['ssf',40], ['sinwma',41], ['mama',42], ['itr',43], ['btr',44], ['bde',45], ['hpt',46], ['tsn',47], ['sgv',48], ['sp15',49], ['lvs',50], ['nw',51], ['inertia',52], ['vhf',53], ['pfe',54], ['pno',55], ['hilo',56], ['asi',57], ['r2',58], ['gapo',59], ['yz',60], ['psr',61], ['vr',62], ['pe',63], ['mk',64], ['tii',65], ['vidya',66], ['laguerre',67], ['roof',68], ['ifish',69], ['ac',70], ['rwi',71], ['td_seq',72], ['tdrp',73], ['cam',74], ['safezone',75], ['ckstop',76], ['sqzmom',77], ['nvi',78], ['pvi',79], ['vwap',80], ['obv',81], ['kalman',82], ['macd',83], ['bb',84], ['adx',85], ['cci',86], ['mfi',87], ['stoch',88], ['roc',89], ['mom',90], ['willr',91], ['psar',92], ['supertrend',93], ['donchian',94], ['kc',95], ['aroon',96], ['tsi',97], ['chop',98], ['uo',99], ['cmf',100], ['coppock',101], ['stoch_rsi',102], ['ao',103], ['stc',104], ['alma',105], ['zlema',106], ['t3',107], ['ad',108], ['trix',109], ['er',110], ['pvt',111], ['rvol',112], ['bbw',113], ['chandelier',114], ['fisher',115], ['vi',116], ['rvi',117], ['cross_up',118], ['cross_down',119], ['cross',120], ['crossed',121], ['crossed_up',122], ['crossed_down',123], ['cloud_top',124], ['cloud_bot',125], ['in_cloud',126], ['above_cloud',127], ['below_cloud',128], ['sum',129], ['avg',130], ['stdev',131], ['highest',132], ['lowest',133], ['min',134], ['max',135], ['change',136], ['pct_change',137], ['above_zone',138], ['below_zone',139], ['cross_up_zone',140], ['cross_down_zone',141], ['bars_since',142], ['count',143], ['all',144], ['any',145], ['abs',146], ['sqrt',147], ['pow',148], ['log',149], ['exp',150], ['floor',151], ['ceil',152], ['round',153], ['clamp',154], ['clip',155], ['sign',156], ['linreg',157], ['slope',158], ['vwlr',159], ['vwls',160], ['range_pos',161], ['avwap',162], ['dpo',163], ['zscore',164], ['correlation',165], ['median',166], ['tr',167], ['all_of',168], ['any_of',169], ['none_of',170], ['n_of',171], ['at_least',172], ['xor',173], ['iff',174], ['if',175], ['rising',176], ['falling',177], ['value_when',178], ['near',179], ['between',180], ['breakout',181], ['breakdown',182], ['new_high',183], ['new_low',184], ['bars_since_high',185], ['bars_since_low',186], ['pivot_high',187], ['pivot_low',188], ['bullish_divergence',189], ['bearish_divergence',190], ['is_doji',191], ['is_hammer',192], ['is_shooting_star',193], ['is_engulfing_bull',194], ['is_engulfing_bear',195], ['is_marubozu',196], ['is_inside_bar',197], ['is_outside_bar',198], ['is_bullish_harami',199], ['is_bearish_harami',200], ['is_piercing',201], ['is_dark_cloud',202], ['is_three_white_soldiers',203], ['is_three_black_crows',204], ['is_tweezer_bottom',205], ['is_tweezer_top',206], ['gap_up',207], ['gap_down',208], ['uptrend',209], ['downtrend',210], ['sideways',211], ['higher_high',212], ['lower_low',213], ['is_volatile',214], ['is_quiet',215], ['squeeze',216],
   ['rma',217], ['trima',218], ['fibwma',219], ['rainbow',220], ['kairi',221],
   ['seosc',222], ['pgo',223], ['vixfix',224], ['fdi',225], ['spear',226],
   ['chaosc',227], ['heikin',228], ['pivots',229], ['fractal',230], ['facil',231],
-  ['parkvol',232], ['env',233], ['cvol',234], ['sinewave',235], ['prank',236], ['oef',237], ['frama',238], ['rema',239], ['evwma',240], ['mamax',241], ['vphurst',242], ['gbmband',243], ['gbmz',244], ['higfd',245], ['meii',246], ['liqfm',247], ['fuzmom',248], ['liqftdm',249], ['liqconfm',250], ['liqentm',251], ['liqmom',252], ['pppl',253]]);   // V517: 249-253 (scalar mirror)
+  ['parkvol',232], ['env',233], ['cvol',234], ['sinewave',235], ['prank',236], ['oef',237], ['frama',238], ['rema',239], ['evwma',240], ['mamax',241], ['vphurst',242], ['gbmband',243], ['gbmz',244], ['higfd',245], ['meii',246], ['liqfm',247], ['fuzmom',248], ['liqftdm',249], ['liqconfm',250], ['liqentm',251], ['liqmom',252], ['pppl',253], ['vpoc',254]]);   // V518: vpoc 254 (scalar mirror)
 
 // ═══════════════════════════════════════════════════════════════════
 // V494 — USER COMPOSITE INDICATORS (DSL-authored) + MAMAX primitive.
@@ -142385,14 +142471,17 @@ class StrategyRunner {
   _liqLt516(cf, vf) {
     const n = cf.length;
     const lt = new Float64Array(n), dl = new Float64Array(n);
-    let lastLT = 0;
+    const lv = new Float64Array(n), dlv = new Float64Array(n);
+    let lastLT = 0, lastLV = 0;
     for (let i = 0; i < n; i++) {
       const tv = cf[i] * vf[i];
       if (tv > 0) lastLT = Math.log(tv);
-      lt[i] = lastLT;
+      if (vf[i] > 0) lastLV = Math.log(vf[i]);
+      lt[i] = lastLT; lv[i] = lastLV;
       dl[i] = i > 0 ? lastLT - lt[i - 1] : 0;
+      dlv[i] = i > 0 ? lastLV - lv[i - 1] : 0;
     }
-    return { lt, dl };
+    return { lt, dl, lv, dlv };
   }
 
   // z-scored window price momentum (same as liqfm): cumulative log return
@@ -142431,29 +142520,31 @@ class StrategyRunner {
     return series;
   }
 
-  // LIQCONFM — correlation-confirmed LiqFM: factor =
-  // max(0.1, 0.6 + 0.8*corr(returns, dlogTurnover)) — momentum is muted
-  // when volume does not confirm it (rho <= 0), amplified when it does.
+  // LIQCONFm (V518 semantics) — price/volume AGREEMENT meter:
+  // 100*tanh(zPrice)*tanh(zVolume), zVolume from log-volume ONLY
+  // (turnover contains price — a turnover-based product is always
+  // positive, verified in diag_v518). +100 = strong agreement either
+  // direction, -100 = strong disagreement/divergence, 0 = one side flat.
+  // Replaces the V517 correlation-gated momentum, which was corr 1.00
+  // with liqfm on every synthetic regime (user verdict: «ничем не
+  // отличается»). Cache key bumped liqconf518_ (formula changed).
   getLiqconfmSeries(window) {
     const W = Math.min(300, Math.max(60, Math.floor(+window || 120)));
-    const key = `liqconf517_${W}`;
+    const key = `liqconf518_${W}`;
     if (this._u28Series[key]) return this._u28Series[key];
     { const _xc = this._xsTake('liqconfm', key); if (_xc) { this._u28Series[key] = _xc; return _xc; } }
     const { n, cf, vf, r } = this._v516Arrays();
     const series = new Float64Array(n).fill(NaN);
     this._u28Series[key] = series;
     if (!n) return series;
-    const { dl } = this._liqLt516(cf, vf);
+    const { lv, dlv } = this._liqLt516(cf, vf);
     for (let t = W - 1; t < n; t++) {
       const o = t - W + 1;
-      let ma = 0, mb = 0;
-      for (let i = 0; i < W; i++) { ma += r[o + i]; mb += dl[o + i]; }
-      ma /= W; mb /= W;
-      let num = 0, da = 0, db = 0;
-      for (let i = 0; i < W; i++) { const x = r[o + i] - ma, y = dl[o + i] - mb; num += x * y; da += x * x; db += y * y; }
-      const rho = da > 0 && db > 0 ? num / Math.sqrt(da * db) : 0;
-      const factor = Math.max(0.1, 0.6 + 0.8 * rho);
-      series[t] = 100 * Math.tanh(this._momZ516(cf, r, o, t, W) * factor);
+      let ml = 0, ql = 0;
+      for (let i = o; i <= t; i++) { ml += dlv[i]; ql += dlv[i] * dlv[i]; }
+      const sl = Math.sqrt(Math.max(ql / W - (ml / W) * (ml / W), 1e-18));
+      const zl = (lv[t] - lv[o]) / (sl * Math.sqrt(W));
+      series[t] = 100 * Math.tanh(this._momZ516(cf, r, o, t, W)) * Math.tanh(zl);
     }
     this._xsPut('liqconfm', key, series);
     return series;
@@ -142538,6 +142629,73 @@ class StrategyRunner {
       series[t] = den > 0 ? (num / den - 0.5) * 200 : 0;
     }
     this._xsPut('pppl', key, series);
+    return series;
+  }
+
+
+  // VPOC (V518) — rolling volume-profile POC oscillator (concept: POC
+  // Value Area Oscillator; formula ours): over the trailing W bars,
+  // B bins span [minLow, maxHigh]; each bar's volume spreads over the
+  // bins its [low,high] overlaps (proportional). POC = max bin center;
+  // value area expands from POC to 70% of volume; output =
+  // 100*tanh((close-POC)/max(VAwidth, binWidth)): 0 at POC, saturating
+  // beyond the value-area edges. Flat price (hi==lo) -> 0 exactly.
+  getVpocSeries(window, bins) {
+    const W = Math.min(1000, Math.max(50, Math.floor(+window || 240)));
+    const B = Math.min(64, Math.max(8, Math.floor(+bins || 24)));
+    const key = `vpoc518_${W}_${B}`;
+    if (this._u28Series[key]) return this._u28Series[key];
+    { const _xc = this._xsTake('vpoc', key); if (_xc) { this._u28Series[key] = _xc; return _xc; } }
+    const n = this.data.length;
+    const series = new Float64Array(n).fill(NaN);
+    this._u28Series[key] = series;
+    if (!n) return series;
+    const loA = new Float64Array(n), hiA = new Float64Array(n);
+    const clA = new Float64Array(n), voA = new Float64Array(n);
+    for (let i = 0; i < n; i++) {
+      const d = this.data[i] || {};
+      loA[i] = isFinite(d.low) ? d.low : 0;
+      hiA[i] = isFinite(d.high) ? d.high : loA[i];
+      clA[i] = isFinite(d.close) ? d.close : hiA[i];
+      voA[i] = isFinite(d.volume) && d.volume > 0 ? d.volume : 0;
+    }
+    const binsArr = new Float64Array(B);
+    for (let t = W - 1; t < n; t++) {
+      const o = t - W + 1;
+      let lo = Infinity, hi = -Infinity;
+      for (let i = o; i <= t; i++) { if (loA[i] < lo) lo = loA[i]; if (hiA[i] > hi) hi = hiA[i]; }
+      if (!(hi > lo)) { series[t] = 0; continue; }
+      binsArr.fill(0);
+      const bw = (hi - lo) / B;
+      let tot = 0;
+      for (let i = o; i <= t; i++) {
+        const v = voA[i];
+        if (!(v > 0)) continue;
+        const bl = Math.max(lo, loA[i]), bh = Math.min(hi, hiA[i]);
+        const span = bh - bl;
+        if (!(span > 0)) continue;
+        const b0 = Math.max(0, Math.min(B - 1, Math.floor((bl - lo) / bw)));
+        const b1 = Math.max(0, Math.min(B - 1, Math.floor((bh - lo) / bw)));
+        for (let b = b0; b <= b1; b++) {
+          const ov = Math.min(bh, lo + (b + 1) * bw) - Math.max(bl, lo + b * bw);
+          if (ov > 0) { const add = v * (ov / span); binsArr[b] += add; tot += add; }
+        }
+      }
+      if (!(tot > 0)) { series[t] = 0; continue; }
+      let bp = 0;
+      for (let b = 1; b < B; b++) if (binsArr[b] > binsArr[bp]) bp = b;
+      const poc = lo + (bp + 0.5) * bw;
+      let a = bp, bb = bp, acc = binsArr[bp];
+      const target = 0.7 * tot;
+      while (acc < target && (a > 0 || bb < B - 1)) {
+        const up = bb < B - 1 ? binsArr[bb + 1] : -1;
+        const dn = a > 0 ? binsArr[a - 1] : -1;
+        if (up >= dn) { bb++; acc += binsArr[bb]; } else { a--; acc += binsArr[a]; }
+      }
+      const vaW = (bb - a + 1) * bw;
+      series[t] = 100 * Math.tanh((clA[t] - poc) / Math.max(vaW, bw));
+    }
+    this._xsPut('vpoc', key, series);
     return series;
   }
 
@@ -146507,6 +146665,10 @@ class StrategyRunner {
         const s = this._rsvPure(exprNode, () => this.getPpplSeries(this.resolvePeriodArg(args[0], 30)));
         return s[barIndex] ?? NaN;
       }
+      if (name === 'vpoc') {
+        const s = this._rsvPure(exprNode, () => this.getVpocSeries(this.resolvePeriodArg(args[0], 240), this.resolvePeriodArg(args[1], 24)));
+        return s[barIndex] ?? NaN;
+      }
       if (name === 'tsn') {
         const s = this._rsvPure(exprNode, () => this.getTsnSeries(this.resolvePeriodArg(args[0], 50)));
         return s[barIndex] ?? NaN;
@@ -148441,6 +148603,7 @@ class StrategyRunner {
         else if (name === 'liqentm') _a = this.getLiqentmSeries(this.resolvePeriodArg(args[0], 120));
         else if (name === 'liqmom') _a = this.getLiqmomSeries(this.resolvePeriodArg(args[0], 120));
         else if (name === 'pppl') _a = this.getPpplSeries(this.resolvePeriodArg(args[0], 30));
+        else if (name === 'vpoc') _a = this.getVpocSeries(this.resolvePeriodArg(args[0], 240), this.resolvePeriodArg(args[1], 24));
         else if (name === 'tsn') _a = this.getTsnSeries(this.resolvePeriodArg(args[0], 50));
         else if (name === 'sgv') _a = this.getSgvSeries(this.resolvePeriodArg(args[0], 11));
         else if (name === 'sp15') _a = this.getSp15Series();
@@ -149265,6 +149428,11 @@ class StrategyRunner {
       }
       case 153: /* pppl */ {
         const s = this.getPpplSeries(this.resolvePeriodArg(args[0], 30));
+        for (let i = 0; i < n; i++) { const v = s[i]; out[i] = v !== v ? 0 : v; }
+        return true;
+      }
+      case 154: /* vpoc */ {
+        const s = this.getVpocSeries(this.resolvePeriodArg(args[0], 240), this.resolvePeriodArg(args[1], 24));
         for (let i = 0; i < n; i++) { const v = s[i]; out[i] = v !== v ? 0 : v; }
         return true;
       }
@@ -150727,6 +150895,7 @@ class StrategyRunner {
         else if (name === 'liqentm') _s = this.getLiqentmSeries(this.resolvePeriodArg(args[0], 120));
         else if (name === 'liqmom') _s = this.getLiqmomSeries(this.resolvePeriodArg(args[0], 120));
         else if (name === 'pppl') _s = this.getPpplSeries(this.resolvePeriodArg(args[0], 30));
+        else if (name === 'vpoc') _s = this.getVpocSeries(this.resolvePeriodArg(args[0], 240), this.resolvePeriodArg(args[1], 24));
         else if (name === 'tsn') _s = this.getTsnSeries(this.resolvePeriodArg(args[0], 50));
         else if (name === 'sgv') _s = this.getSgvSeries(this.resolvePeriodArg(args[0], 11));
         else if (name === 'sp15') _s = this.getSp15Series();
@@ -151758,6 +151927,11 @@ class StrategyRunner {
       }
       case 253: /* pppl */ {
         const val = this.getPpplSeries(this.resolvePeriodArg(args[0], 30))[this.currentBar];
+        result = isNaN(val) ? 0 : val;
+        break;
+      }
+      case 254: /* vpoc */ {
+        const val = this.getVpocSeries(this.resolvePeriodArg(args[0], 240), this.resolvePeriodArg(args[1], 24))[this.currentBar];
         result = isNaN(val) ? 0 : val;
         break;
       }
@@ -162265,22 +162439,25 @@ const LAB_GENERIC_FILTERS
   { id: 'gen_liqconfm_side', label: 'Liq-confirmed side', family: 'volume', fn: 'liqconfm', generic: true, experimental: true,
     params: { w: [80, 200, 20], v: [0, 40, 10] },
     cond(p, side) {
-      return side === 'long' ? `liqconfm(${p.w}) > ${p.v}` : `liqconfm(${p.w}) < -${p.v}`;
+      return side === 'long'
+        ? `liqconfm(${p.w}) > ${p.v} && liqfm(${p.w}) > 0`
+        : `liqconfm(${p.w}) > ${p.v} && liqfm(${p.w}) < 0`;
     } },
   { id: 'gen_liqentm_side', label: 'Liq-entropy side', family: 'volume', fn: 'liqentm', generic: true, experimental: true,
     params: { w: [80, 200, 20], v: [0, 30, 10] },
     cond(p, side) {
       return side === 'long' ? `liqentm(${p.w}) > ${p.v}` : `liqentm(${p.w}) < -${p.v}`;
     } },
-  { id: 'gen_liqmom_side', label: 'Liquidity momentum side', family: 'volume', fn: 'liqmom', generic: true, experimental: true,
-    params: { w: [80, 200, 20], v: [0, 40, 10] },
-    cond(p, side) {
-      return side === 'long' ? `liqmom(${p.w}) > ${p.v}` : `liqmom(${p.w}) < -${p.v}`;
-    } },
   { id: 'gen_pppl_side', label: 'PPPL profit-share side', family: 'momentum', fn: 'pppl', generic: true, experimental: true,
     params: { w: [15, 60, 5], v: [0, 30, 10] },
     cond(p, side) {
       return side === 'long' ? `pppl(${p.w}) > ${p.v}` : `pppl(${p.w}) < -${p.v}`;
+    } },
+  // ── V518 — VPOC, experimental family ──
+  { id: 'gen_vpoc_side', label: 'VPOC POC side', family: 'volume', fn: 'vpoc', generic: true, experimental: true,
+    params: { w: [120, 480, 60], b: [16, 40, 8], v: [0, 50, 10] },
+    cond(p, side) {
+      return side === 'long' ? `vpoc(${p.w}, ${p.b}) > ${p.v}` : `vpoc(${p.w}, ${p.b}) < -${p.v}`;
     } },
   { id: 'gen_sinwma_side', label: 'Sine WMA side', family: 'trend', fn: 'sinwma', generic: true,
     params: { p: [8, 60, 2] },
@@ -167054,6 +167231,41 @@ class StrategyLab {
   // the first 90% vs the last 10% of the period, decomposed from the
   // same compounded equity the displayed PnL comes from. Display-only:
   // nothing here feeds fitness, rank or the gates.
+  // V519 — LIVE finalScore: the moment full-period stats attach to a row
+  // (push-path refresh / live sweep), score it with the SAME formula the
+  // end-of-run rescore uses, on the SAME stats the board pills display.
+  // Before this, live rows showed full-period pills next to the
+  // search-window fitness — two different scales, so a great full-period
+  // strategy read as low «очки» and vice versa. The rescore recomputes
+  // finalScore from scratch at the end (this live value is display-only
+  // until then; plateau verify may still discount it once).
+  _liveFinalScore(tgt) {
+    if (!tgt || !tgt.full) return;
+    let st = null;
+    if (this.coins && this.coins.length > 1 && tgt.fullPerCoin) {
+      const per = tgt.fullPerCoin;
+      st = {
+        totalPnl: this._weightedPnl(per),
+        maxDrawdown: Object.values(per).reduce((m, s2) => Math.max(m, (s2 && s2.maxDrawdown) || 0), 0),
+        totalTrades: Object.values(per).reduce((a, s2) => a + ((s2 && s2.totalTrades) | 0), 0),
+        winRate: (per[this.primary.name] && per[this.primary.name].winRate) ?? null,
+        smooth: (per[this.primary.name] && per[this.primary.name].smooth) || null,
+        years: (per[this.primary.name] && per[this.primary.name].years) || null,
+      };
+    } else {
+      st = tgt.full;
+    }
+    if (!st) return;
+    let fs = this.options.scoreMode === 'winrate'
+      ? Math.round(labWinrateScore(st.winRate || 0, st.totalTrades || 0, st.maxDrawdown || 0, this.options.minTrades) * 100) / 100
+      : Math.round(((st.totalPnl || 0) - Math.max(0, (st.maxDrawdown || 0) - 12) * 1.2) * 100) / 100;
+    if (this.options.smoothMode > 0 && st.smooth) {
+      const sq = labShapeQuality(st.smooth, st.years || null);
+      fs = Math.round(fs * labShapeFactor(this.options.smoothMode, sq) * 100) / 100;
+    }
+    tgt.finalScore = fs;
+  }
+
   _fullStatsOnData(code, dataArr) {
     const ast = labParse(code);
     if (!ast || !dataArr || dataArr.length < 30) return null;
@@ -167910,6 +168122,7 @@ class StrategyLab {
           }
           tgt.fullPerCoin = perCoinFull;
         }
+        if (tgt.full) this._liveFinalScore(tgt);   // V519 — score = the pills' own scale
         // V490 — duration-aware throttle (mirrors the sweep gap): the old
         //   stamp at refresh START re-armed 1.2s later, so on a long
         //   history a ~1-2s attach could run back-to-back inside the
@@ -168656,7 +168869,7 @@ class StrategyLab {
       if (e.plateau < 0.3) {
         e.fragile = true;
         e.rank = (e.rank ?? e.fitness) * 0.75;
-        if (e.finalScore != null) e.finalScore *= 0.75;
+        if (e.finalScore != null && !e._fsFragileCut) { e.finalScore *= 0.75; e._fsFragileCut = true; }   // V519 guard
       }
       done++;
     }
@@ -168913,6 +169126,7 @@ class StrategyLab {
           }
           tgt.fullPerCoin = per;
         }
+        if (tgt.full) this._liveFinalScore(tgt);   // V519 — score = the pills' own scale
         // V489 — duty-cycle cap: the 500ms tick assumed a cheap attach.
         //   On a long history ONE full-period backtest can take ~1s; on
         //   the single-thread path that backtest runs on the UI thread
@@ -169649,7 +169863,7 @@ class StrategyLab {
           const sq = labShapeQuality(entry.smooth, entry.years || null);
           entry.finalScore = Math.round(entry.finalScore * labShapeFactor(this.options.smoothMode, sq) * 100) / 100;
         }
-        if (entry.fragile) entry.finalScore *= 0.75;
+        if (entry.fragile && !entry._fsFragileCut) { entry.finalScore *= 0.75; entry._fsFragileCut = true; }   // V519 guard
       }
       // V436 — DEFLATED SHARPE per row (Bailey & López de Prado, JPM
       // 2014): the probability the row's full-period Sharpe clears the
@@ -176737,36 +176951,23 @@ window.__dslTabsV376 = (function () {
             };
             const rows = _rowsAll.filter((e) => !_boardHidden(e));
             const _hiddenN = _rowsAll.length - rows.length;
-            // V489 — LIVE diversity order: round-robin best-of-each-family
-            //   first, so the visible top of the LIVE board spans signal
-            //   families instead of twelve param twins of the early winner
-            //   (the FINAL board gets this from selectFinalBoard + the
-            //   merge family caps; the live union of shard top-12s — each
-            //   pure top-by-rank — did not: «в лайве фаунд 40, а в топе 7,
-            //   все чайкины и вариации или cmf»). Display-only: row order
-            //   feeds the first-appearance skeleton grouping below; the
-            //   search and its leaderboard are untouched. The overall #1
-            //   stays first (its family leads the round-robin).
-            if (live && rows.length > 1) {
-                const _byFam = new Map();
-                for (const e of rows) {
-                    const f = e.fam || 'other';
-                    let a = _byFam.get(f);
-                    if (!a) { a = []; _byFam.set(f, a); }
-                    a.push(e);
-                }
-                if (_byFam.size > 1) {
-                    const _fams = [..._byFam.values()];
-                    const _rr = [];
-                    let _lvl = 0, _more = true;
-                    while (_more) {
-                        _more = false;
-                        for (const a of _fams) { if (a[_lvl]) { _rr.push(a[_lvl]); _more = true; } }
-                        _lvl++;
-                    }
-                    rows.length = 0;
-                    for (const e of _rr) rows.push(e);
-                }
+            // V519 — STRICT score order («в лайве не по очкам расположено»):
+            //   rows are sorted by the very number the card head displays
+            //   (finalScore — live rows now carry it from the full-stats
+            //   attach, see _liveFinalScore — else search fitness), nulls
+            //   sinking last. The V489 round-robin family interleave is
+            //   gone: it made the score column non-monotonic and the row
+            //   number meaningless as a rank. Twin-flooding («все
+            //   чайкины») is still handled structurally by the V440
+            //   skeleton grouping below, and family diversity survives in
+            //   the payload itself (V493 niche reservoir rows are in the
+            //   list — just in score order now).
+            if (rows.length > 1) {
+                const _dispScore = (e) => {
+                    const v = (e.finalScore != null && isFinite(e.finalScore)) ? e.finalScore : e.fitness;
+                    return isFinite(v) ? v : -Infinity;
+                };
+                rows.sort((a, b) => _dispScore(b) - _dispScore(a));
             }
             if (!rows.length) {
                 if (_rowsAll.length) {
@@ -176938,7 +177139,7 @@ window.__dslTabsV376 = (function () {
                     '<div class="ind-dsl-labrow-head">' +
                         '<span class="ind-dsl-lab-rank">' + (gi + 1) + '</span>' +
                         '<span class="ind-dsl-lab-fit" title="' + ((e.finalScore != null && isFinite(e.finalScore))
-                            ? escH('board score = full-period PnL − DD penalty (' + fmtN2(e.finalScore) + ') · search-window fitness ' + (isFinite(e.fitness) ? fmtN2(e.fitness) : '—'))
+                            ? escH('board score = full-period PnL − DD penalty, × equity-shape factor (PnL shape setting)'+' (' + fmtN2(e.finalScore) + ') · search-window fitness ' + (isFinite(e.fitness) ? fmtN2(e.fitness) : '—'))
                             : escH('search-window fitness (train/test blend)')) + '">' + ((e.finalScore != null && isFinite(e.finalScore)) ? fmtN2(e.finalScore) : (isFinite(e.fitness) ? fmtN2(e.fitness) : '—')) + '</span>' +
                         '<span class="ind-dsl-lab-desc" title="' + escH(e.desc || 'strategy') + '">' + escH(e.desc || 'strategy') + '</span>' +
                     '</div>' +
@@ -180373,8 +180574,8 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset, ini
         liqftdm:   { type: 'liqftdm',   args: { 0: ['window', 'p'] }, norm: { window: 120 } },
         liqconfm:  { type: 'liqconfm',  args: { 0: ['window', 'p'] }, norm: { window: 120 } },
         liqentm:   { type: 'liqentm',   args: { 0: ['window', 'p'] }, norm: { window: 120 } },
-        liqmom:    { type: 'liqmom',    args: { 0: ['window', 'p'] }, norm: { window: 120 } },
         pppl:      { type: 'pppl',      args: { 0: ['window', 'p'] }, norm: { window: 30 } },
+        vpoc:      { type: 'vpoc',      args: { 0: ['window', 'p'], 1: ['bins', 'p'] }, norm: { window: 240, bins: 24 } },
         // — V452: unusual / semi-forgotten families —
         inertia:   { type: 'inertia',   args: { 0: ['period', 'p'], 1: ['r', 'p'], 2: ['s', 'p'] }, norm: { period: 40, r: 10, s: 4 } },
         vhf:       { type: 'vhf',       args: { 0: ['period', 'p'] }, norm: { period: 28 } },
