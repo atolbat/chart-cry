@@ -1015,6 +1015,10 @@
         #tab-lab .ind-dsl-setsec { margin-top: 14px; padding: 0 10px; }
         #tab-lab .ind-dsl-setsec-t { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
         #tab-lab .ind-dsl-setsec-t::after { content: ''; flex: 1; height: 1px; background: rgba(255,255,255,.07); }
+        #tab-lab .ind-dsl-setsec > summary.ind-dsl-setsec-t { list-style: none; cursor: pointer; user-select: none; }   /* V511 — collapsible subsections */
+        #tab-lab .ind-dsl-setsec > summary.ind-dsl-setsec-t::-webkit-details-marker { display: none; }
+        #tab-lab .ind-dsl-setsec > summary.ind-dsl-setsec-t::before { content: '▸'; color: #58a6ff; font-size: 9px; }
+        #tab-lab .ind-dsl-setsec[open] > summary.ind-dsl-setsec-t::before { content: '▾'; }
         #tab-lab .ind-dsl-setsec .ind-dsl-cfgrow { display: grid; grid-template-columns: repeat(auto-fit, minmax(102px, 1fr)); gap: 9px 10px; align-items: start; }
         #tab-lab .ind-dsl-f { min-width: 0; gap: 3px; }
         #tab-lab .ind-dsl-f input, #tab-lab .ind-dsl-f select { width: 100%; min-width: 0; box-sizing: border-box; height: 28px; padding: 4px 7px; border-radius: 5px; }
@@ -96933,6 +96937,27 @@ class ChartFactory {
             if (/Mode$/.test(name)) return 'Calculation mode.';
             return '';
         }
+        function _periodGroup512(meta) {   // V512 — bare period params join the internal group
+            if (!meta || !meta.params || !meta.params.length) return;
+            if (!meta.params.some(p => p.group)) return;   // no named groups: everything already shares "Parameters"
+            const isPer = (p) => /(period|length|lookback|window|span)/i.test(p.name) || /^(n|len|bars|count)$/.test(p.name) || /\bperiod\b/i.test(p.label || '');
+            const snap = meta.params.map(p => p.group || null);
+            const _gs = [...new Set(meta.params.map(p => p.group).filter(Boolean))];
+            meta.params.forEach((p, i) => {
+                if (p.group) return;
+                let nextG = null, prevG = null;
+                for (let j = i + 1; j < meta.params.length && !nextG; j++) nextG = meta.params[j].group;
+                for (let j = i - 1; j >= 0 && !prevG; j--) prevG = meta.params[j].group;
+                let g = null;
+                if (isPer(p)) g = nextG || prevG;                 // V512 — period joins the following internal group
+                else if (_gs.length === 1) g = nextG || prevG;    // V512b — a single-group brick absorbs its bare params
+                else if (prevG && prevG === nextG) g = prevG;     // V512b — a sandwiched bare param rejoins its group
+                if (g) p.group = g;
+            });
+            let runs = 0, prev = '\u0001';   // contiguity guard (same contract as _polish507)
+            for (const bp of meta.params) { const g = bp.group || '__none__'; if (g !== prev) { runs++; prev = g; } }
+            if (runs > 4) meta.params.forEach((p, i) => { p.group = snap[i]; });
+        }
         function _polish507() {
             if (_polished507) return;
             _polished507 = true;
@@ -96965,6 +96990,7 @@ class ChartFactory {
                         for (const bp of meta.params) { const g = bp.group || '__none__'; if (g !== prev) { runs++; prev = g; } }
                         if (runs > 4) meta.params.forEach((p, i) => { p.group = snap[i]; });
                     }
+                    _periodGroup512(meta);   // V512 — bare period params join the internal group
                 }
             } catch (_) {}
         }
@@ -97001,6 +97027,7 @@ class ChartFactory {
             }
             const meta = brickRegistry.list().find(b => b.type === indType);
             if (!meta) { backToMgr(); return; }
+            _periodGroup512(meta);   // V512 — bare period joins the internal group (covers bricks registered after the one-time polish)
             const isExisting = !!existingInd;
             const title = isExisting ? `Configure ${meta.label}` : `Add ${meta.label}`;
             const _isUind499 = isExisting && String(indType || '').startsWith('uind_');   // V500: custom DSL indicator → Edit button in header
@@ -175284,6 +175311,7 @@ window.__dslTabsV376 = (function () {
         // <details> collapsed by default with the key values echoed in the
         // summary line. The open state persists offline.
         const _labSetCfg = _ls('ce_dsl_labsetopen_v1', { on: false });
+        const _labSecSt = _ls('ce_dsl_labsec_v1', {});   // V511 — INVENT subsection open states (persisted)
 
         page.innerHTML =
             '<details class="ind-dsl-setwrap" id="dsl-lab-setwrap"' + (_labSetCfg.on ? ' open' : '') + '>' +
@@ -175294,27 +175322,27 @@ window.__dslTabsV376 = (function () {
                 ' · DD ' + (cfg.maxDD | 0) + '% · ' + (cfg.bars | 0) + ' bars' +
                 (String(cfg.onlyFns || '').trim() ? ' · fns: ' + escH(String(cfg.onlyFns).trim().slice(0, 24)) : '') +
             '</summary>' +
-            '<div class="ind-dsl-setsec"><div class="ind-dsl-setsec-t">Search</div><div class="ind-dsl-cfgrow">' +
+            '<details class="ind-dsl-setsec" data-sec="search"' + (_labSecSt.search === false ? '' : ' open') + '><summary class="ind-dsl-setsec-t">Search</summary><div class="ind-dsl-cfgrow">' +
                 field('Budget', num('dsl-lab-evals', cfg.maxEvals, 10, 200000, 10), 'evaluations (strategy backtests); cached hits are free') +
                 field('Chains', num('dsl-lab-chains', cfg.chains, 1, 16, 1), 'parallel island searches — about as many as CPU cores') +
                 field('Sides', sel('dsl-lab-sides', [['both', 'Both'], ['long', 'Long'], ['short', 'Short'], ['dual', 'Dual']], cfg.sides), 'dual = long+short in one strategy') +
                 field('Score', sel('dsl-lab-score', [['pnl', 'PnL'], ['winrate', 'Win rate']], cfg.scoreMode)) +
                 field('Exits', sel('dsl-lab-exits', [['any', 'Any'], ['no_tp', 'No TP'], ['no_sl', 'No SL'], ['signal', 'Signal only']], cfg.exitMode), 'which stop/target orders the generator may use') +
-                '</div></div>' +
-            '<div class="ind-dsl-setsec"><div class="ind-dsl-setsec-t">Risk &amp; size</div><div class="ind-dsl-cfgrow">' +
+                '</div></details>' +
+            '<details class="ind-dsl-setsec" data-sec="risk"' + (_labSecSt.risk === false ? '' : ' open') + '><summary class="ind-dsl-setsec-t">Risk &amp; size</summary><div class="ind-dsl-cfgrow">' +
                 field('Leverage', sel('dsl-lab-lev', [['fixed', 'Fixed'], ['vol', 'Vol-target'], ['none', 'None']], cfg.levMode)) +
                 field('Lev retarget', sel('dsl-lab-ret', [['inherit', 'As set'], ['rebuy', 'Rebuy'], ['silent', 'Silent'], ['both', 'Both']], cfg.retMode || 'inherit'), 'V439 — the dynamic-leverage retarget mode for INVENTED strategies: As set = whatever the backtest settings switches say; Rebuy = real top-up orders (fee + slippage, ▲ ADD, «докупка/перезаход»); Silent = leverage grows with NO re-pricing (no order, no fee — the size is rescaled, ▲ LEV); Both = half the shards run Rebuy, half run Silent — the final board compares both on the same candidate pool (rows are tagged with their mode)') +
                 field('Min trades', num('dsl-lab-mintr', cfg.minTrades, 2, 200, 1)) +
                 field('Max complexity', num('dsl-lab-maxcpx', cfg.maxCpx, 0, 99, 1), 'V428/V436 — hard cap on strategy complexity in DEGREES OF FREEDOM: rule lines + && / || / clamp + tunable numbers + n_of vote members (a k-of-m consensus). Invented strategies above the cap are discarded. 0 = unlimited') +
                 field('Max DD %', num('dsl-lab-maxdd', cfg.maxDD, 0, 100, 1), 'V435/V485 — hard cap on the maximum drawdown a candidate may show, in percent (the same DD the board cards and the editor stats display). Candidates whose train/test windows exceed the cap are discarded before their test backtest is paid; board rows whose full-history DD still exceeds it are dropped at the final rescore — and the LIVE board hides liquidated rows and over-cap rows immediately while the search runs. 0 = unlimited (liquidated rows still hidden)') +
                 field('Size %', num('dsl-lab-size', cfg.sizeLock || 0, 0, 100, 5), 'V442 — FIX the position size of every invented strategy: 0 (default) = the search freely tries sizes 10–100% as before; 1–100 = EVERY strategy opens with exactly THIS size % — the search never mutates it (size ops disabled, seeds/imports clamped; board cards and the exported code show buy(N%)/short(N%))') +
-                '</div></div>' +
-            '<div class="ind-dsl-setsec"><div class="ind-dsl-setsec-t">Data &amp; scoring</div><div class="ind-dsl-cfgrow">' +
+                '</div></details>' +
+            '<details class="ind-dsl-setsec" data-sec="data"' + (_labSecSt.data === false ? '' : ' open') + '><summary class="ind-dsl-setsec-t">Data &amp; scoring</summary><div class="ind-dsl-cfgrow">' +
                 field('Search bars', num('dsl-lab-bars', cfg.bars || 4000, 500, 20000, 500), 'V488 — the search runs on the LAST N bars of the loaded history (the final leaderboard is still re-scored on the FULL history). This is the main speed lever: 4000 bars is the classic default, 2000 roughly doubles evals/sec at the cost of less history per candidate, 8000+ covers more regimes but slows the search proportionally.') +
                 field('PnL shape', sel('dsl-lab-smooth', [['0', 'Off'], ['1', 'Mild'], ['2', 'Normal'], ['3', 'Strong']], String(cfg.smooth === undefined ? 2 : cfg.smooth)), 'V436 — prefer strategies whose equity rides close to a straight/exponential line with no deep troughs: log-equity R² + slope steadiness (K-ratio) + thirds consistency + an extra deep-DD charge. Strong = search aggressively for smooth compounding curves; Off = classic PnL ranking') +
                 field('Seed', '<span class="ind-dsl-seedrow"><input type="text" id="dsl-lab-seed" value="' + escH(cfg.seed) + '" placeholder="random" /><button class="ind-dsl-btn tiny" id="dsl-lab-dice" type="button" title="Clear the fixed seed — every Start then explores fresh random territory (a fixed seed + the same data reproduces the SAME search, whose finds are already cached and never re-publish)">🎲</button></span>', 'reproducible runs: any number or word. Empty (🎲) = a fresh random search every Start. A fixed seed + the same data + the same settings re-tests the SAME strategies — already-cached results never re-publish board rows') +
-                '</div></div>' +
-            '<div class="ind-dsl-setsec"><div class="ind-dsl-setsec-t">Pool &amp; experiments</div><div class="ind-dsl-cfgrow">' +
+                '</div></details>' +
+            '<details class="ind-dsl-setsec" data-sec="pool"' + (_labSecSt.pool === false ? '' : ' open') + '><summary class="ind-dsl-setsec-t">Pool &amp; experiments</summary><div class="ind-dsl-cfgrow">' +
                 field('Use fns', '<input type="text" id="dsl-lab-fns" value="' + escH(cfg.onlyFns) + '" placeholder="e.g. rsi, !bb" />', 'comma separated; prefix ! to EXCLUDE a function (e.g. !rsi — built strategies will never call it); plain names force-include (>=1 per strategy)') +
                 '<label class="ind-dsl-chip' + (cfg.exploreSeed ? ' on' : '') + '" title="Explore around the CURRENT editor draft instead of random starts"><input type="checkbox" id="dsl-lab-explore"' + (cfg.exploreSeed ? ' checked' : '') + ' /><span>Seed: editor</span></label>' +
                 '<label class="ind-dsl-chip' + (cfg.flip ? ' on' : '') + '" title="Every strategy flips its position on the exit signal (stop-and-reverse) instead of going flat"><input type="checkbox" id="dsl-lab-flip"' + (cfg.flip ? ' checked' : '') + ' /><span>Flip</span></label>' +
@@ -175326,7 +175354,7 @@ window.__dslTabsV376 = (function () {
                 // research-grade templates (AlbaMA) out of the invention pool.
                 '<label class="ind-dsl-chip' + (cfg.expInd ? ' on' : '') + '" title="Allow EXPERIMENTAL indicators (AlbaMA — bagged-tree adaptive MA) in the invention pool. Heavier to compute, research-grade; off by default"><input type="checkbox" id="dsl-lab-expind"' + (cfg.expInd ? ' checked' : '') + ' /><span>Experimental</span></label>' +
                 '<label class="ind-dsl-chip' + (cfg.custInd ? ' on' : '') + '" title="V508 — allow your CUSTOM composite indicators (Custom tab) in the invention pool: definitions are shipped to the lab workers and every output becomes price-cross / zero-cross signal templates. Heavier to compute — off by default"><input type="checkbox" id="dsl-lab-custind"' + (cfg.custInd ? ' checked' : '') + ' /><span>Custom ind</span></label>' +
-            '</div></div>' +
+            '</div></details>' +
             '</details>' +
             '<div class="ind-dsl-runrow">' +
                 '<button class="ind-dsl-btn run" id="dsl-lab-run">▶ Start Lab</button>' +
@@ -175345,6 +175373,13 @@ window.__dslTabsV376 = (function () {
         try {
             const sw = q('#dsl-lab-setwrap');
             if (sw) sw.addEventListener('toggle', () => { try { _lsSave('ce_dsl_labsetopen_v1', { on: sw.open }); } catch (_) {} });
+        } catch (_) {}
+        try {   // V511 — remember each INVENT subsection's open state
+            page.querySelectorAll('#dsl-lab-setwrap .ind-dsl-setsec').forEach((d) => {
+                d.addEventListener('toggle', () => {
+                    try { const st = _ls('ce_dsl_labsec_v1', {}); st[d.getAttribute('data-sec')] = d.open; _lsSave('ce_dsl_labsec_v1', st); } catch (_) {}
+                });
+            });
         } catch (_) {}
         // ═══ V391: BACKGROUND INVENT — window-level run registry ═══
         // The run state used to live in THIS modal closure: closing the modal
@@ -177506,51 +177541,97 @@ window.__dslTabsV376 = (function () {
 // backdrop construction as the band-popup ⚡ path. Ownership is NOT touched
 // here: whoever runs next decides the marks source (band-owned via ⚡ or
 // persistent via indicators/Show).
-// ═══ V510: TOUCH-SCROLL FOCUS GUARD — a finger scroll that merely
-// STARTS on a text field inside a modal (indicator settings, Lab,
-// editors) must not focus the field — the keyboard popped up mid-scroll
-// («если попадешь случайно в текстбокс, то сразу фокусируется»).
-// A real tap (no movement) still focuses normally; once the gesture
-// moves past a small threshold the field is blurred and the
-// synthesized click suppressed. Range/checkbox-style controls excluded.
+// ═══ V511: TOUCH-SCROLL FOCUS GUARD v2 (supersedes V510 — on real
+// devices the browser focuses the field on pointerdown and may stop
+// delivering touchmove once it takes over the scroll, so the V510
+// touch-only blur never fired: «все еще фокусируется и клавиатура
+// выскакивает»). Defence in depth for text fields:
+//  • pointer + touch gesture tracking (any field, anywhere);
+//  • a focus landing mid-gesture is stashed + blurred (modal fields) and
+//    honoured only if the gesture ends as a clean TAP;
+//  • modal fields go readOnly for the gesture (no keyboard can appear)
+//    and unlock + focus on a tap — a scroll never unlocks them;
+//  • clicks right after a scroll gesture are suppressed briefly.
 (function () {
-    if (window.__touchScrollGuardV510) return;
-    window.__touchScrollGuardV510 = true;
+    if (window.__touchScrollGuardV511) return;
+    window.__touchScrollGuardV511 = true;
+    const _SKIP = { range: 1, checkbox: 1, radio: 1, color: 1, file: 1, button: 1, submit: 1, hidden: 1 };
     const _fieldOf = (el) => {
         if (!el || typeof el !== 'object') return null;
         const tag = el.tagName;
         if (tag !== 'INPUT' && tag !== 'TEXTAREA' && tag !== 'SELECT') return null;
-        if (tag === 'INPUT') {
-            const ty = String(el.type || 'text').toLowerCase();
-            if (ty === 'range' || ty === 'checkbox' || ty === 'radio' || ty === 'color' || ty === 'file' || ty === 'button' || ty === 'submit' || ty === 'hidden') return null;
-        }
-        return (el.closest && el.closest('.ind-modal')) ? el : null;
+        if (tag === 'INPUT' && _SKIP[String(el.type || 'text').toLowerCase()]) return null;
+        return el;
     };
-    let _sx = 0, _sy = 0, _tracking = false, _scrolled = false;
-    const _blurField = () => {
+    const _inModal = (el) => !!(el && el.closest && el.closest('.ind-modal'));
+    let _sx = 0, _sy = 0, _tracking = false, _scrolled = false, _pending = null, _suppressUntil = 0;
+    const _blur = () => {
         try {
             const ae = document.activeElement;
             if (ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.tagName === 'SELECT')) ae.blur();
         } catch (_) {}
     };
-    document.addEventListener('touchstart', (e) => {
+    const _start = (x, y, f) => {
+        _sx = x; _sy = y; _tracking = true; _scrolled = false; _pending = f || null;
+        if (f && _inModal(f) && f.tagName !== 'SELECT') { try { f.readOnly = true; } catch (_) {} }
+    };
+    const _moved = (x, y) => {
+        if (!_tracking || _scrolled) return;
+        if (Math.abs(y - _sy) + Math.abs(x - _sx) > 14) { _scrolled = true; _pending = null; _blur(); }
+    };
+    const _finish = () => {
+        if (!_tracking) return null;
+        const was = _scrolled;
         _tracking = false; _scrolled = false;
-        if (!_fieldOf(e.target)) return;
+        if (was) { _suppressUntil = Date.now() + 450; _pending = null; _blur(); return true; }
+        _suppressUntil = 0;
+        return false;
+    };
+    const _tapUnlock = (f) => {
+        const t = f || _pending;
+        _pending = null;
+        if (t && _inModal(t) && t.tagName !== 'SELECT') { try { t.readOnly = false; } catch (_) {} }
+        if (t) { try { t.focus(); } catch (_) {} }
+    };
+    const _isTouchPtr = (e) => !e.pointerType || e.pointerType === 'touch';
+    document.addEventListener('pointerdown', (e) => {
+        if (!_isTouchPtr(e)) return;
+        _start(e.clientX, e.clientY, _fieldOf(e.target));
+    }, { capture: true });
+    document.addEventListener('pointermove', (e) => { if (_isTouchPtr(e)) _moved(e.clientX, e.clientY); }, { capture: true, passive: true });
+    document.addEventListener('pointerup', (e) => {
+        if (!_isTouchPtr(e)) return;
+        if (_finish() === false) _tapUnlock(_fieldOf(e.target));
+    }, { capture: true });
+    document.addEventListener('pointercancel', () => { _finish(); }, { capture: true });
+    document.addEventListener('touchstart', (e) => {
         const t = e.changedTouches && e.changedTouches[0];
-        if (!t) return;
-        _sx = t.clientX; _sy = t.clientY; _tracking = true;
+        if (t) _start(t.clientX, t.clientY, _fieldOf(e.target));
     }, { capture: true, passive: true });
     document.addEventListener('touchmove', (e) => {
-        if (!_tracking || _scrolled) return;
         const t = e.changedTouches && e.changedTouches[0];
-        if (!t) return;
-        if (Math.abs(t.clientY - _sy) + Math.abs(t.clientX - _sx) > 14) { _scrolled = true; _blurField(); }
+        if (t) _moved(t.clientX, t.clientY);
     }, { capture: true, passive: true });
     document.addEventListener('touchend', (e) => {
-        if (!_tracking) return;
-        _tracking = false;
-        if (_scrolled) { _scrolled = false; _blurField(); try { e.preventDefault(); } catch (_) {} }
+        const r = _finish();
+        if (r === true || Date.now() < _suppressUntil) { try { e.preventDefault(); } catch (_) {} }
+        else if (r === false) _tapUnlock(_fieldOf(e.target));   // legacy path when pointer events are absent
     }, { capture: true, passive: false });
+    document.addEventListener('touchcancel', () => { _finish(); }, { capture: true, passive: true });
+    // a focus landing mid-gesture (browsers focus on pointerdown): stash
+    // + blur it — honoured later only for a clean tap.
+    document.addEventListener('focusin', (e) => {
+        const f = _fieldOf(e.target);
+        if (!f) return;
+        if (_tracking && _inModal(f) && f.tagName !== 'SELECT') { _pending = f; _blur(); }
+        else if (_scrolled || Date.now() < _suppressUntil) _blur();
+    }, { capture: true });
+    document.addEventListener('click', (e) => {
+        if (Date.now() < _suppressUntil && _fieldOf(e.target)) {
+            try { e.preventDefault(); e.stopPropagation(); } catch (_) {}
+            _blur();
+        }
+    }, { capture: true });
 })();
 
 window.__dslLabOpenFromMiniV391 = function (initialTab) {   // V447 — optional opening tab ('active' default)
