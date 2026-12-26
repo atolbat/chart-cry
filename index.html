@@ -1,4 +1,5 @@
 <!DOCTYPE html>
+<!-- V516 — ЭКСПЕРИМЕНТАЛЬНЫЕ ИНДИКАТОРЫ ИЗ СТАТЕЙ 2023–2026 (запрос: «Выводи что можешь, и суй в экспериментальные индикаторы»). Реализовано 7 кирпичей (категория experimental, гейт Invent «Experimental») из научного списка: ① vphurst — Li Peizhi et al., Applied Economics 57(39) 2025 (онлайн 2024): динамика связи объём–цена через кросс-экспоненту Херста; реконструкция по абстракту (полная формула за пейволом): DCCA q=2 (детренд. кросс-корреляция логарифмов профиля доходностей и изменений объёма, наклоны по масштабам 8..64) × знак корреляции окна, tanh 0..100 (50 — нейтральная связь), EMA(0.35). ② gbmband/gbmz — Bouasabah & Khalaf 2023 (NASDAQ): скользящая калибровка GBM = OLS-дрейф в лог-цене, полосы trend·exp(±1.96·σ_остатков), z = отклонение от тренда в σ; один геттер getGbmSeries(W, mode 0..3). ③ higfd — Patel 2025: фрактальная размерность Хигучи по лог-закрытиям (отдельный эстиматор, не путать с FDI chord/path): прямая = ровно 1, пила = ровно 2, случайное блуждание ≈1.5. ④ meii — Alijani SSRN 2025 (реконструкция): Market Efficiency Index II из Херста (двухмасштабный), взаимной информации соседних доходностей (8 квантильных бинов) и показателя Ляпунова Розенштейна (эмбеддинг доходностей d=3, пересчёт раз в 4 бара + EMA) — efficiency-нормализация компонент. ⑤ liqfm — Yan et al. 2024 (реконструкция LMP): z-импульс цены × усиление персистентностью Херста изменений лог-оборота (close×volume). ⑥ fuzmom — Sevastjanov et al. 2025 (реконструкция): tanh fuzzy-membership 14-барных доходности/объёма (0.4/0.3) + сглаженная позиция close в диапазоне (0.3), EMA(0.35), −100..100. ПРОВЕРКА diag_v516.js на синтетических режимах (iid/тренд/chop/flat): vphurst iid≈50, тренд≈97, chop≈5; higfd тренд≈1.05, iid≈1.56; meii iid 68 > chop 39 > тренд 30; время на 4000 баров: все ≤90 мс. ПОВЕРХНОСТЬ как у V459 + правильные карты: геттеры с XS-кэшем, кирпичи experimental, _PICKER_SHORT, KNOWN_FUNCTION_NAMES, _OP_BSV 142-148, _OP_DISPATCH 242-248, resolveSeriesValue, _buildSeriesVec + evaluateCallDispatch кейсы, зеркала в старых группах mama..nw, tmap, 7 gen_*-шаблонов Invent (experimental:true). НЕ ТРОНУТО: pe/hurst/fdi (уже есть — не дублировались), ни один существующий id/ключ кэша. -->
 <!-- V473 — ФИКС ЛИМИТНОГО РЕЖИМА (юзер: «в инвенте лимиткам все вешают намертво, а вручную точки не там где лимитки сыграли»). Зонды на реальном движке доказали: Lab(light) ≡ редактор(full) сделка-в-сделку — движок не виноват, дефекты были вокруг режима. ① ДОСТИЖИМОСТЬ ФЛАГА: getOpts() читал только DOM-чекбокс редактора; тоггл «Limit entry» в Main Candles → Renko (хаб, где настройки бриков) НЕ доходил ни до ручного запуска, ни до Invent — лимитки там молча были выключены (немедленные филлы по донору, точки на гранях бриков). Теперь хаб CE_MAIN_CANDLES.renko.limitEntry — единый источник правды: getOpts() = хаб || чекбокс; чекбокс редактора пишет хаб своим листенером (saveOpts больше не зеркалит на каждом изменении настроек и не затирает внешний тоггл); чекбокс хаба синхронизирует DOM редактора. ② ДЕТЕКТ ФИЛЛА: _checkRenkoLimit смотрел signals[-1], но в light-режиме сигналы не пишутся — Lab считал каждый филл отменой (limitStats врёт). Теперь детект — дельта массива trades (не зависит от режима); сигнал филла дополнительно несёт rkSrcT/rkBIdx — ТОЧНУЮ брику-триггер; setResult предпочитает эту идентичность donorRef-лукапу, поэтому лимитные метки резолвятся в брику триггера на всех путях запуска (worker/sync/борд/проекция). Плейсмент-сигналы в light больше не пушатся (churn в пуле Lab). ③ СКАН: гейт V472 отключал flat-scan V460, пока стоит лимитка; теперь скан приземляется и на барах триггера (чистый рид — сравнение реального рэнджа; сам филл по-прежнему в теле цикла) — Invent не теряет ускорение. РЕГРЕСС: test_v473 (L6–L9 + light≡full на продакшен-форме бриков), test_v472, все сьюты, 15/15. -->
 <!-- V472 — ТРИ ЗАПРОСА. ① ИНВЕНТ: «список созданных стратегий часто пропадает во время процесса (то 11, то 1)». Строки борда не пропадали — V440-группировка параметрических вариантов сворачивала их в одну карточку, когда hill-climb сходился к одному скелету кода (различия только в числах): карточек становилось 1 при тех же строках. Лайв-борд больше не сворачивает варианты (только финальный), а шапка финального честно пишет «N shown (parameter variants merged)». ② ЛИМИТНЫЙ РЕЖИМ БЭКТЕСТА НА РЕНКО («после сигнала — лимитка на закрытии брика, что выставил сигнал; если триггерит — хорошо, если нет — стоит до следующего сигнала; работает на инвенте и на ручном бэке»): опция раннера renkoLimit. Входной сигнал на брике не филлится по донору, а ставит LIMIT на close сигнального брика (маржа/плечо фиксируются при выставлении); триггер — поздний брик, чей РЕАЛЬНЫЙ lifetime-range (_wl/_wh) торгует сквозь лимит (филл ровно по лимиту, без проскальзывания); брики собственного донор-бара сигнала не триггерят (их диапазон предшествует ордеру). Невыстрелившая лимитка заменяется следующим ордерным сигналом (executeAction cancel→place). Работает везде, где ран получает брики с метадантой: редактор (чекбокс «Renko limit», worker+sync), Invent (getOpts → runnerOptions; ключ кэша _optsSig включает флаг), вотчер (хаб CE_MAIN_CANDLES.renko.limitEntry — чекбокс в Main Candles → Renko + зеркало из редактора; postMessage в bg_eval + фолбэк-раннер; dsig вотчера включает флаг). Обычные свечи — легаси-филлы бит-в-бит. Марксы: плейсменты не рисуются, филлы с флагом limit и суффиксом «·limit» в rule (персистится, резолвер не снапит честную лимитную цену). Статистика limitStats {placed,filled,cancelled} в результатах. ③ КРОССХЕЙРTUЛТИП НА РЕНКО: % дельты считалась от предыдущего close — у разворотного брика тело 2 размера и open ≠ prevClose, поэтому % читалась вдвое меньше реальной дельты брика. Теперь на Renko % = close vs OPEN самого брика. РЕГРЕСС: test_v472 (L1–L5 на реальном движке: плейсмент/скип донора/филл-по-лимиту/замена/шорт/паритет), все сьюты, 15/15. -->
 <!-- V471 — «иногда при переключении тикера свечи не меняются» + «при загрузке старые марки, даже с другого тикера» (воспроизведено на реальных классах, test_v471.js). ① Первая загрузка истории умирала от одного транзиентного фетча (429/прокси): loadHistory([]) штамповал НОВЫЙ символ на ПУСТОЙ стор, ретраев не было. Фикс: до 3 попыток с бэкоффом + пост-свич верификация идентичности стора в switchAsset (не совпал/пусто → инвалидация кэша и одна принудительная перезагрузка). ② Ленивая догрузка, пересекающаяся со свичем, мерджила старые бары в кэш-энтри НОВОГО символа (saveSymbol захватывался ПОСЛЕ await препенда вопреки комментарию) — отравленный кэш потом отдавал чужую монету. Фикс: gen-гарды перед каждым prepend и перед кэш-записью, захват символа ДО препенда. ③ _dataSymbol присваивался из this.symbol после await — при свиче во время await штамповал чужой символ. ④ Марки: кэш curSymTf ключировался только size@lastX стора — две монеты на одном ТФ делят этот штамп (одинаковое число баров, один формирующийся бар), кэш отвечал СТАРЫМ символом, symTfMatch пропускал чужую запись на новый график (и после reload+restore). Фикс: живой getSourceInfo в ключе. ⑤ _onParam сохранял экспорт (при Renko — брики) в кэш свечей без renko-гарда. РЕГРЕССИЯ: test_v471 (T1/T2a/T2b/T3), все сьюты, 15/15. -->
@@ -95924,6 +95925,13 @@ class ChartFactory {
             macdv: 'MACD-V volatility-normalized momentum (2022)',
             tsx: 'Trend Scanning t-statistic (López de Prado 2020)',
             rtrend: 'RobustTrend Huber+L1 trend (ICLR 2020, experimental)',
+            vphurst: 'VP-Hurst volume-price trend index (Li et al. 2024, experimental)',
+            gbmband: 'GBM drift trend + 95% prediction band (Bouasabah-Khalaf 2023, experimental)',
+            gbmz: 'GBM band z-score, |z|>1.96 = outside 95% (2023, experimental)',
+            higfd: 'Higuchi fractal dimension (Patel 2025, experimental)',
+            meii: 'Market Efficiency Index II: Hurst+MI+Lyapunov (Alijani 2025, experimental)',
+            liqfm: 'Liquidity fractal momentum (Yan et al. 2024, experimental)',
+            fuzmom: 'Fuzzy OHLCV momentum memberships (Sevastjanov et al. 2025, experimental)',
             mf: 'Median Filter over price', edsma: 'Elliot Decycler MA',
             kijun: 'Kijun-sen style mid-line', atr: 'Average True Range',
             alma: 'Arnaud Legoux MA', kalman: 'Kalman Filter estimate',
@@ -117614,7 +117622,7 @@ CE.registerModule('chart-engine-app', ['ce-engine', 'chart-engine-adapters', 'ce
         // ─── Overlay · RobustTrend — Experimental (V459 — ICLR 2020) ────
         {
             type: 'rtrend', label: 'RobustTrend (experimental)', shortLabel: 'RTREND',
-            description: 'RobustTrend — Huber-robust data loss + L1 fusion trend (ICLR 2020, Wen et al.); solved by IRLS on a rolling window with throttled refits and causal endpoint extrapolation. EXPERIMENTAL: heavy compute. Lab: rtrend(400, 10).',
+            description: 'RobustTrend — Huber-robust data loss + L1 fusion trend (ICLR 2020, Wen et al.); solved causally by per-bar warm-started IRLS on a rolling window (σ-normalized Huber + L1 fusion, endpoint readout + light EMA smoothing; scale-invariant). EXPERIMENTAL: heavier compute than MAs. Lab: rtrend(400, 10).',
             category: 'experimental', panelMode: 'overlay', color: '#e3b341',
             tags: ['robust', 'huber', 'trend filtering', 'research', 'experimental'],
             params: [P('window', 'Window', 400, 100, 1200, 50, 'Calculation'),
@@ -117629,6 +117637,123 @@ CE.registerModule('chart-engine-app', ['ce-engine', 'chart-engine-adapters', 'ce
         },
 
         // ─── Panel · Qstick (V451) ──────────────────────────────────────
+        // ─── EXPERIMENTAL · VP-Hurst Trend Index (V516 — Li et al. 2024/25) ────
+        {
+            type: 'vphurst', label: 'VP-Hurst Trend Idx (experimental)', shortLabel: 'VPHST',
+            description: 'VP-Hurst volume-price trend index (experimental) — Li Peizhi et al., Applied Economics 2024/25: dynamics of the volume-price relationship via a Hurst/DCCA cross-correlation exponent between log returns and volume changes, signed by their window correlation, tanh-mapped 0..100 (50 = neutral coupling). Reconstruction from the abstract. Lab: vphurst(120). Needs volume.',
+            category: 'experimental', panelMode: 'separate', color: '#f778ba',
+            tags: ['hurst', 'volume-price', 'dcca', 'research', 'experimental', '2024'],
+            params: [P('window', 'Window', 120, 40, 300, 10, 'Calculation')],
+            outputs: [new _BO({ name: 'line', label: 'VP-Hurst Idx', type: 'line', color: '#f778ba' })],
+            levels: [L(50, '50', 'mid', true, true)],
+            compute(params, inputs, count, ohlc) {
+                const a = DSLB.getter(ohlc, count, 'getVpHurstSeries', [_clampI(params.window, 40, 300)]);
+                if (!a) return null;
+                return { line: DSLB.mapArr(a, count) };
+            },
+        },
+
+        // ─── EXPERIMENTAL · GBM Trend + 95% Band (V516 — Bouasabah-Khalaf 2023) ────
+        {
+            type: 'gbmband', label: 'GBM Trend+Band (experimental)', shortLabel: 'GBMB',
+            description: 'GBM trend + 95% prediction band (experimental) — Bouasabah & Khalaf 2023: rolling geometric-Brownian calibration (OLS drift in log price); band = trend x exp(±1.96·residual sigma). Lab: gbmband(60) = trend line.',
+            category: 'experimental', panelMode: 'overlay', color: '#39c5cf',
+            tags: ['gbm', 'brownian', 'prediction band', 'research', 'experimental', '2023'],
+            params: [P('window', 'Window', 60, 20, 300, 5, 'Calculation')],
+            outputs: [new _BO({ name: 'line', label: 'GBM trend', type: 'line', color: '#39c5cf' }),
+                      new _BO({ name: 'upper', label: 'Upper 95%', type: 'line', color: '#8b949e' }),
+                      new _BO({ name: 'lower', label: 'Lower 95%', type: 'line', color: '#8b949e' })],
+            compute(params, inputs, count, ohlc) {
+                const W = _clampI(params.window, 20, 300);
+                const line = DSLB.getter(ohlc, count, 'getGbmSeries', [W, 0]);
+                if (!line) return null;
+                const up = DSLB.getter(ohlc, count, 'getGbmSeries', [W, 1]);
+                const lo = DSLB.getter(ohlc, count, 'getGbmSeries', [W, 2]);
+                return { line: DSLB.mapArr(line, count), upper: DSLB.mapArr(up, count), lower: DSLB.mapArr(lo, count) };
+            },
+        },
+
+        // ─── EXPERIMENTAL · GBM Band Z (V516 — Bouasabah-Khalaf 2023) ────
+        {
+            type: 'gbmz', label: 'GBM Band Z (experimental)', shortLabel: 'GBMZ',
+            description: 'GBM band z-score (experimental) — same Bouasabah & Khalaf 2023 GBM calibration: z = (log close − drift trend)/residual sigma; |z| > 1.96 breaks the 95% prediction band. Lab: gbmz(60).',
+            category: 'experimental', panelMode: 'separate', color: '#79b8ff',
+            tags: ['gbm', 'zscore', 'prediction band', 'research', 'experimental', '2023'],
+            params: [P('window', 'Window', 60, 20, 300, 5, 'Calculation')],
+            outputs: [new _BO({ name: 'line', label: 'GBM z', type: 'line', color: '#79b8ff' })],
+            levels: [L(1.96, '1.96', 'up', true, false), L(-1.96, '-1.96', 'down', true, false), L(0, '0', 'zero', true, true)],
+            compute(params, inputs, count, ohlc) {
+                const a = DSLB.getter(ohlc, count, 'getGbmSeries', [_clampI(params.window, 20, 300), 3]);
+                if (!a) return null;
+                return { line: DSLB.mapArr(a, count) };
+            },
+        },
+
+        // ─── EXPERIMENTAL · Higuchi Fractal Dimension (V516 — Patel 2025) ────
+        {
+            type: 'higfd', label: 'Higuchi Fractal Dim (experimental)', shortLabel: 'HIGFD',
+            description: 'Higuchi fractal dimension (experimental) — Patel 2025 fractal panel: Higuchi FD of log closes, 1 = straight trend, ~1.5 = random walk, 2 = zigzag chop. A different estimator than FDI (chord/path). Lab: higfd(128, 10).',
+            category: 'experimental', panelMode: 'separate', color: '#bc8cff',
+            tags: ['higuchi', 'fractal dimension', 'research', 'experimental', '2025'],
+            params: [P('window', 'Window', 128, 48, 256, 8, 'Calculation'),
+                     P('kmax', 'Max lag k', 10, 4, 16, 1, 'Calculation')],
+            outputs: [new _BO({ name: 'line', label: 'Higuchi FD', type: 'line', color: '#bc8cff' })],
+            levels: [L(1.5, '1.5', 'mid', true, true)],
+            compute(params, inputs, count, ohlc) {
+                const a = DSLB.getter(ohlc, count, 'getHigfdSeries', [_clampI(params.window, 48, 256), _clampI(params.kmax, 4, 16)]);
+                if (!a) return null;
+                return { line: DSLB.mapArr(a, count) };
+            },
+        },
+
+        // ─── EXPERIMENTAL · Market Efficiency Index II (V516 — Alijani 2025) ────
+        {
+            type: 'meii', label: 'MEII Efficiency Idx (experimental)', shortLabel: 'MEII',
+            description: 'Market Efficiency Index II (experimental) — Alijani SSRN 2025 reconstruction: bounded efficiency from Hurst + mutual information of consecutive returns + Rosenstein largest Lyapunov exponent, efficiency-normalized and averaged x100. Higher = more efficient/less predictable structure. Lab: meii(160).',
+            category: 'experimental', panelMode: 'separate', color: '#d29922',
+            tags: ['efficiency', 'hurst', 'mutual information', 'lyapunov', 'research', 'experimental', '2025'],
+            params: [P('window', 'Window', 160, 80, 300, 10, 'Calculation')],
+            outputs: [new _BO({ name: 'line', label: 'MEII', type: 'line', color: '#d29922' })],
+            levels: [L(50, '50', 'mid', true, true)],
+            compute(params, inputs, count, ohlc) {
+                const a = DSLB.getter(ohlc, count, 'getMeiiSeries', [_clampI(params.window, 80, 300)]);
+                if (!a) return null;
+                return { line: DSLB.mapArr(a, count) };
+            },
+        },
+
+        // ─── EXPERIMENTAL · Liquidity Fractal Momentum (V516 — Yan et al. 2024) ────
+        {
+            type: 'liqfm', label: 'Liquidity Fractal Mom (experimental)', shortLabel: 'LFM',
+            description: 'Liquidity fractal momentum (experimental) — Yan et al. 2024 reconstruction: z-scored window price momentum amplified by the Hurst persistence of log-turnover changes; persistent liquidity confirms momentum. Lab: liqfm(120). Needs volume.',
+            category: 'experimental', panelMode: 'separate', color: '#3fb950',
+            tags: ['liquidity', 'fractal', 'momentum', 'hurst', 'research', 'experimental', '2024'],
+            params: [P('window', 'Window', 120, 60, 300, 10, 'Calculation')],
+            outputs: [new _BO({ name: 'line', label: 'LiqFM', type: 'line', color: '#3fb950' })],
+            levels: [L(0, '0', 'zero', true, true)],
+            compute(params, inputs, count, ohlc) {
+                const a = DSLB.getter(ohlc, count, 'getLiqfmSeries', [_clampI(params.window, 60, 300)]);
+                if (!a) return null;
+                return { line: DSLB.mapArr(a, count) };
+            },
+        },
+
+        // ─── EXPERIMENTAL · Fuzzy OHLCV Momentum (V516 — Sevastjanov et al. 2025) ────
+        {
+            type: 'fuzmom', label: 'Fuzzy OHLCV Mom (experimental)', shortLabel: 'FUZZ',
+            description: 'Fuzzy OHLCV momentum (experimental) — Sevastjanov et al. 2025 reconstruction: tanh fuzzy memberships of 14-bar return and volume change plus smoothed close-in-range position, aggregated -100..100. Lab: fuzmom(50).',
+            category: 'experimental', panelMode: 'separate', color: '#ff7b72',
+            tags: ['fuzzy', 'ohlcv', 'momentum', 'membership', 'research', 'experimental', '2025'],
+            params: [P('window', 'Window', 50, 20, 150, 5, 'Calculation')],
+            outputs: [new _BO({ name: 'line', label: 'FuzzyMom', type: 'line', color: '#ff7b72' })],
+            levels: [L(0, '0', 'zero', true, true)],
+            compute(params, inputs, count, ohlc) {
+                const a = DSLB.getter(ohlc, count, 'getFuzmomSeries', [_clampI(params.window, 20, 150)]);
+                if (!a) return null;
+                return { line: DSLB.mapArr(a, count) };
+            },
+        },
+
         {
             type: 'qstick', label: 'Qstick', shortLabel: 'QSTK',
             description: 'Qstick (Lab: qstick(14)) — SMA of candle bodies (close − open); who owns the average bar.',
@@ -135936,6 +136061,7 @@ const KNOWN_FUNCTION_NAMES = new Set([
   'mama','itr','btr','bde','hpt','tsn','sgv','sp15','lvs','nw','chaosc','heikin','pivots','fractal','facil','parkvol','env','cvol','sinewave','prank',
   'alba',   // V457 — AlbaMA (experimental bagged-tree MA)
   'reflex','fmd','macdv','tsx','rtrend',   // V459 — 2020+ research batch
+  'vphurst','gbmband','gbmz','higfd','meii','liqfm','fuzmom',   // V516 — 2023-2026 papers, experimental
   'oef','frama','rema','evwma','volatility',   // V484 — audit fix: wired scalars (volatility was dispatch-only)
 ]);
 
@@ -136638,12 +136764,12 @@ const _OP_BSV = new Map([['rsi',0], ['atr',1], ['chop',2], ['cmf',3], ['coppock'
   ['rma',90], ['trima',91], ['fibwma',92], ['rainbow',93], ['kairi',94],
   ['seosc',95], ['pgo',96], ['vixfix',97], ['fdi',98], ['spear',99],
   ['chaosc',100], ['heikin',101], ['pivots',102], ['fractal',103], ['facil',104],
-  ['parkvol',105], ['env',106], ['cvol',107], ['sinewave',108], ['prank',109], ['oef', 110], ['frama', 111], ['rema', 112], ['evwma', 113], ['macd', 114], ['bb', 115], ['kc', 116], ['ppo', 117], ['pvo', 118], ['stochf', 119], ['kvo', 120], ['ichimoku', 121], ['alligator', 122], ['wavetrend', 123], ['elderray', 124], ['adx', 125], ['stoch', 126], ['supertrend', 127], ['donchian', 128], ['aroon', 129], ['stoch_rsi', 130], ['chandelier', 131], ['fisher', 132], ['vi', 133], ['rvi', 134], ['rwi', 135], ['td_seq', 136], ['tdrp', 137], ['cam', 138], ['safezone', 139], ['ckstop', 140], ['mamax', 141]]);
+  ['parkvol',105], ['env',106], ['cvol',107], ['sinewave',108], ['prank',109], ['oef', 110], ['frama', 111], ['rema', 112], ['evwma', 113], ['macd', 114], ['bb', 115], ['kc', 116], ['ppo', 117], ['pvo', 118], ['stochf', 119], ['kvo', 120], ['ichimoku', 121], ['alligator', 122], ['wavetrend', 123], ['elderray', 124], ['adx', 125], ['stoch', 126], ['supertrend', 127], ['donchian', 128], ['aroon', 129], ['stoch_rsi', 130], ['chandelier', 131], ['fisher', 132], ['vi', 133], ['rvi', 134], ['rwi', 135], ['td_seq', 136], ['tdrp', 137], ['cam', 138], ['safezone', 139], ['ckstop', 140], ['mamax', 141], ['vphurst', 142], ['gbmband', 143], ['gbmz', 144], ['higfd', 145], ['meii', 146], ['liqfm', 147], ['fuzmom', 148]]);   // V516: 142-148
 const _OP_DISPATCH = new Map([['rsi',0], ['ema',1], ['sma',2], ['wma',3], ['vwma',4], ['hma',5], ['dema',6], ['tema',7], ['kama',8], ['atr',9], ['zig_dir',10], ['zig_pct',11], ['entropy',12], ['hurst',13], ['ppo',14], ['atr_pct',15], ['vol',16], ['volatility',17], ['strat_vol',18], ['strategy_vol',19], ['stochf',20], ['mass_index',21], ['bop',22], ['eom',23], ['kvo',24], ['force_index',25], ['ichimoku',26], ['alligator',27], ['wavetrend',28], ['cmo',29], ['qstick',30], ['smi',31], ['kst',32], ['pvo',33], ['ulcer',34], ['crsi',35], ['elderray',36], ['cog',37], ['cfo',38], ['mcgd',39], ['ssf',40], ['sinwma',41], ['mama',42], ['itr',43], ['btr',44], ['bde',45], ['hpt',46], ['tsn',47], ['sgv',48], ['sp15',49], ['lvs',50], ['nw',51], ['inertia',52], ['vhf',53], ['pfe',54], ['pno',55], ['hilo',56], ['asi',57], ['r2',58], ['gapo',59], ['yz',60], ['psr',61], ['vr',62], ['pe',63], ['mk',64], ['tii',65], ['vidya',66], ['laguerre',67], ['roof',68], ['ifish',69], ['ac',70], ['rwi',71], ['td_seq',72], ['tdrp',73], ['cam',74], ['safezone',75], ['ckstop',76], ['sqzmom',77], ['nvi',78], ['pvi',79], ['vwap',80], ['obv',81], ['kalman',82], ['macd',83], ['bb',84], ['adx',85], ['cci',86], ['mfi',87], ['stoch',88], ['roc',89], ['mom',90], ['willr',91], ['psar',92], ['supertrend',93], ['donchian',94], ['kc',95], ['aroon',96], ['tsi',97], ['chop',98], ['uo',99], ['cmf',100], ['coppock',101], ['stoch_rsi',102], ['ao',103], ['stc',104], ['alma',105], ['zlema',106], ['t3',107], ['ad',108], ['trix',109], ['er',110], ['pvt',111], ['rvol',112], ['bbw',113], ['chandelier',114], ['fisher',115], ['vi',116], ['rvi',117], ['cross_up',118], ['cross_down',119], ['cross',120], ['crossed',121], ['crossed_up',122], ['crossed_down',123], ['cloud_top',124], ['cloud_bot',125], ['in_cloud',126], ['above_cloud',127], ['below_cloud',128], ['sum',129], ['avg',130], ['stdev',131], ['highest',132], ['lowest',133], ['min',134], ['max',135], ['change',136], ['pct_change',137], ['above_zone',138], ['below_zone',139], ['cross_up_zone',140], ['cross_down_zone',141], ['bars_since',142], ['count',143], ['all',144], ['any',145], ['abs',146], ['sqrt',147], ['pow',148], ['log',149], ['exp',150], ['floor',151], ['ceil',152], ['round',153], ['clamp',154], ['clip',155], ['sign',156], ['linreg',157], ['slope',158], ['vwlr',159], ['vwls',160], ['range_pos',161], ['avwap',162], ['dpo',163], ['zscore',164], ['correlation',165], ['median',166], ['tr',167], ['all_of',168], ['any_of',169], ['none_of',170], ['n_of',171], ['at_least',172], ['xor',173], ['iff',174], ['if',175], ['rising',176], ['falling',177], ['value_when',178], ['near',179], ['between',180], ['breakout',181], ['breakdown',182], ['new_high',183], ['new_low',184], ['bars_since_high',185], ['bars_since_low',186], ['pivot_high',187], ['pivot_low',188], ['bullish_divergence',189], ['bearish_divergence',190], ['is_doji',191], ['is_hammer',192], ['is_shooting_star',193], ['is_engulfing_bull',194], ['is_engulfing_bear',195], ['is_marubozu',196], ['is_inside_bar',197], ['is_outside_bar',198], ['is_bullish_harami',199], ['is_bearish_harami',200], ['is_piercing',201], ['is_dark_cloud',202], ['is_three_white_soldiers',203], ['is_three_black_crows',204], ['is_tweezer_bottom',205], ['is_tweezer_top',206], ['gap_up',207], ['gap_down',208], ['uptrend',209], ['downtrend',210], ['sideways',211], ['higher_high',212], ['lower_low',213], ['is_volatile',214], ['is_quiet',215], ['squeeze',216],
   ['rma',217], ['trima',218], ['fibwma',219], ['rainbow',220], ['kairi',221],
   ['seosc',222], ['pgo',223], ['vixfix',224], ['fdi',225], ['spear',226],
   ['chaosc',227], ['heikin',228], ['pivots',229], ['fractal',230], ['facil',231],
-  ['parkvol',232], ['env',233], ['cvol',234], ['sinewave',235], ['prank',236], ['oef',237], ['frama',238], ['rema',239], ['evwma',240], ['mamax',241]]);
+  ['parkvol',232], ['env',233], ['cvol',234], ['sinewave',235], ['prank',236], ['oef',237], ['frama',238], ['rema',239], ['evwma',240], ['mamax',241], ['vphurst',242], ['gbmband',243], ['gbmz',244], ['higfd',245], ['meii',246], ['liqfm',247], ['fuzmom',248]]);   // V516: 242-248 (scalar mirror of _OP_BSV 142-148)
 
 // ═══════════════════════════════════════════════════════════════════
 // V494 — USER COMPOSITE INDICATORS (DSL-authored) + MAMAX primitive.
@@ -141671,95 +141797,442 @@ class StrategyRunner {
   // The paper's objective: a trend minimizing Huber-robust data loss + L1
   // fusion (roughness), solved there by a combined first/second-order
   // gradient scheme. This causal adaptation solves the SAME objective by
-  // IRLS: Huber/fusion reweighting → tridiagonal system → Thomas solves
-  // (6 iterations, σ = MAD of OLS-seed residuals). Full refits are
-  // THROTTLED every step = W/25 bars; between retrains the trend
-  // extrapolates linearly from the fitted endpoint — honestly causal.
+  // IRLS: Huber/fusion reweighting → tridiagonal system → Thomas solves.
+  // V515 — refits EVERY bar (warm-started, σ-normalized) + endpoint readout
+  // with light causal EMA; the old throttled-extrapolation scheme sawtoothed
+  // and degraded badly at large price scales (penalty carried price units).
   getRtrendSeries(window, lam) {
+    // V515 — see the file-header note. Per-bar warm-started IRLS (3 iters),
+    // sigma from MAD of warm residuals, dimensionless fusion weight LAM;
+    // readout = fitted endpoint, lightly EMA-smoothed causally (alpha .4).
     const W = Math.min(1200, Math.max(100, Math.floor(+window || 400)));
     const LAM = Math.min(100, Math.max(0.5, +lam || 10));
-    const key = `rtrend_${W}_${LAM}`;
+    const key = `rtrend2_${W}_${LAM}`;   // V515 — bumped: invalidates pre-fix cached series
     if (this._u28Series[key]) return this._u28Series[key];
     { const _xc = this._xsTake('rtrend', key); if (_xc) { this._u28Series[key] = _xc; return _xc; } }
     const len = this.data.length;
     const series = new Float64Array(len).fill(NaN);
     this._u28Series[key] = series;
     if (!len) return series;
-    const step = Math.max(8, Math.round(W / 25));
     const warm = Math.min(W, 40);
-    const y = new Float64Array(W), tw = new Float64Array(W);
-    const uW = new Float64Array(W), vW = new Float64Array(W);
-    const dW = new Float64Array(W), loW = new Float64Array(W), upW = new Float64Array(W), rhW = new Float64Array(W);
-    const rW = new Float64Array(W);
-    let lastFC = NaN, retrainAt = warm, retrainBar = 0, outVal = 0, outSlope = 0;
+    const tw = new Float64Array(W), uW = new Float64Array(W), vW = new Float64Array(W);
+    const dW = new Float64Array(W), loW = new Float64Array(W), upW = new Float64Array(W), rhW = new Float64Array(W), rW = new Float64Array(W);
+    let Ce = 0, lastFC = NaN, emaOut = NaN;
     for (let t = 0; t < len; t++) {
-      const xc = this.data[t].close;
+      const xc = this.data[t] && this.data[t].close;
       if (isFinite(xc)) lastFC = xc;
       if (t < warm) continue;
       const yv = isFinite(lastFC) ? lastFC : 0;
-      if (t >= retrainAt) {
-        const Ce = Math.min(W, t + 1);
-        const w0 = t - Ce + 1;
+      const Y = (idx) => { const v = this.data[idx] && this.data[idx].close; return isFinite(v) ? v : yv; };
+      const nCe = Math.min(W, t + 1);
+      const w0 = t - nCe + 1;
+      if (Ce === 0) {   // cold seed: OLS line over the grown window
         let sy = 0, sk = 0, sky = 0;
-        for (let i = 0; i < Ce; i++) {
-          let yy = this.data[w0 + i].close;
-          if (!isFinite(yy)) yy = yv;
-          y[i] = yy;
-          sy += yy; sk += i; sky += i * yy;
-        }
-        const SK2 = Ce * (Ce - 1) * (2 * Ce - 1) / 6;
-        const D = Ce * SK2 - sk * sk;
-        const b0 = D > 0 ? (Ce * sky - sk * sy) / D : 0;
-        const a0 = (sy - b0 * sk) / Ce;
-        for (let i = 0; i < Ce; i++) tw[i] = a0 + b0 * i;
-        // robust σ = MAD of residuals from the OLS seed
-        for (let i = 0; i < Ce; i++) rW[i] = Math.abs(y[i] - tw[i]);
-        rW.subarray(0, Ce).sort();
-        const med = rW[Ce >> 1];
-        const sig = med > 1e-12 ? med / 0.6745 : 1e-6;
-        const hubD = 1.345 * sig;
-        const lamEff = LAM * (Ce / 400);
-        // IRLS: reweight → tridiagonal Thomas → repeat
-        for (let it = 0; it < 6; it++) {
-          for (let i = 0; i < Ce; i++) {
-            const r = Math.abs(y[i] - tw[i]);
-            uW[i] = r <= hubD ? 1 : hubD / Math.max(r, 1e-12);
-          }
-          for (let j = 0; j < Ce - 1; j++) {
-            const d = Math.abs(tw[j + 1] - tw[j]);
-            vW[j] = 1 / (d + 0.1 * sig);
-          }
-          dW[0] = uW[0] + lamEff * vW[0];
-          loW[0] = 0; upW[0] = -lamEff * vW[0];
-          rhW[0] = uW[0] * y[0];
-          for (let i = 1; i < Ce - 1; i++) {
-            dW[i] = uW[i] + lamEff * (vW[i - 1] + vW[i]);
-            loW[i] = -lamEff * vW[i - 1];
-            upW[i] = -lamEff * vW[i];
-            rhW[i] = uW[i] * y[i];
-          }
-          dW[Ce - 1] = uW[Ce - 1] + lamEff * vW[Ce - 2];
-          loW[Ce - 1] = -lamEff * vW[Ce - 2];
-          upW[Ce - 1] = 0;
-          rhW[Ce - 1] = uW[Ce - 1] * y[Ce - 1];
-          // Thomas forward sweep
-          for (let i = 1; i < Ce; i++) {
-            const m = loW[i] / dW[i - 1];
-            dW[i] -= m * upW[i - 1];
-            rhW[i] -= m * rhW[i - 1];
-          }
-          tw[Ce - 1] = rhW[Ce - 1] / dW[Ce - 1];
-          for (let i = Ce - 2; i >= 0; i--) {
-            tw[i] = (rhW[i] - upW[i] * tw[i + 1]) / dW[i];
-          }
-        }
-        outVal = tw[Ce - 1];
-        outSlope = Ce >= 2 ? tw[Ce - 1] - tw[Ce - 2] : 0;
-        retrainBar = t;
-        retrainAt = t + step;
+        for (let i = 0; i < nCe; i++) { const yy = Y(w0 + i); tw[i] = yy; sy += yy; sk += i; sky += i * yy; }
+        const SK2 = nCe * (nCe - 1) * (2 * nCe - 1) / 6;
+        const D = nCe * SK2 - sk * sk;
+        const b0 = D > 0 ? (nCe * sky - sk * sy) / D : 0;
+        const a0 = (sy - b0 * sk) / nCe;
+        for (let i = 0; i < nCe; i++) tw[i] = a0 + b0 * i;
+      } else if (nCe === Ce) {   // slide the window by one (warm start)
+        tw.copyWithin(0, 1);
+        tw[Ce - 1] = tw[Ce - 2];
+      } else {   // grow the window by one: append the endpoint slope step
+        tw[Ce] = tw[Ce - 1] + (Ce >= 2 ? tw[Ce - 1] - tw[Ce - 2] : 0);
       }
-      series[t] = outVal + outSlope * (t - retrainBar);
+      Ce = nCe;
+      // sigma = MAD of OLS-seed residuals, fresh each bar. (NOT warm-fit
+      // residuals: they collapse toward 0 through the warm-start loop —
+      // fusion penalty vanishes, trend interpolates noise, then NaNs. V515b.)
+      let sy = 0, sk = 0, sky = 0;
+      for (let i = 0; i < Ce; i++) { const yy = Y(w0 + i); sy += yy; sk += i; sky += i * yy; }
+      const SK2 = Ce * (Ce - 1) * (2 * Ce - 1) / 6;
+      const Dd = Ce * SK2 - sk * sk;
+      const bb = Dd > 0 ? (Ce * sky - sk * sy) / Dd : 0;
+      const aa = (sy - bb * sk) / Ce;
+      for (let i = 0; i < Ce; i++) rW[i] = Math.abs(Y(w0 + i) - (aa + bb * i));
+      rW.subarray(0, Ce).sort();
+      const med = rW[Ce >> 1];
+      const sig = med > 1e-18 ? med / 0.6745 : Math.max(1e-12, Math.abs(aa) * 1e-9);
+      // IRLS in sigma units: Huber weights on standardized residuals,
+      // fusion weights 1/(|dTrend|/sig + .1) — everything dimensionless.
+      for (let it = 0; it < 3; it++) {
+        for (let i = 0; i < Ce; i++) {
+          const rs = Math.abs(Y(w0 + i) - tw[i]) / sig;
+          uW[i] = rs <= 1.345 ? 1 : 1.345 / Math.max(rs, 1e-18);
+        }
+        for (let j = 0; j < Ce - 1; j++) vW[j] = 1 / (Math.abs(tw[j + 1] - tw[j]) / sig + 0.1);
+        dW[0] = uW[0] + LAM * vW[0]; loW[0] = 0; upW[0] = -LAM * vW[0]; rhW[0] = uW[0] * Y(w0);
+        for (let i = 1; i < Ce - 1; i++) {
+          dW[i] = uW[i] + LAM * (vW[i - 1] + vW[i]);
+          loW[i] = -LAM * vW[i - 1]; upW[i] = -LAM * vW[i]; rhW[i] = uW[i] * Y(w0 + i);
+        }
+        dW[Ce - 1] = uW[Ce - 1] + LAM * vW[Ce - 2]; loW[Ce - 1] = -LAM * vW[Ce - 2]; upW[Ce - 1] = 0; rhW[Ce - 1] = uW[Ce - 1] * Y(w0 + Ce - 1);
+        for (let i = 1; i < Ce; i++) { const m = loW[i] / dW[i - 1]; dW[i] -= m * upW[i - 1]; rhW[i] -= m * rhW[i - 1]; }
+        tw[Ce - 1] = rhW[Ce - 1] / dW[Ce - 1];
+        for (let i = Ce - 2; i >= 0; i--) tw[i] = (rhW[i] - upW[i] * tw[i + 1]) / dW[i];
+      }
+      if (!isFinite(tw[Ce - 1])) { Ce = 0; emaOut = NaN; continue; }   // V515b — degenerate fit: reseed cold next bar
+      const raw = tw[Ce - 1];
+      emaOut = isFinite(emaOut) ? emaOut + 0.4 * (raw - emaOut) : raw;
+      series[t] = emaOut;
     }
+    this._xsPut('rtrend', key, series);
+    return series;
+  }
+
+
+  // ═══ V516 — EXPERIMENTAL indicators from 2023-2026 papers ═══
+  // vphurst (Li et al. 2024/25 volume-price Hurst index, DCCA reconstruction),
+  // gbmband/gbmz (Bouasabah-Khalaf 2023 GBM calibration), higfd (Patel 2025
+  // Higuchi FD), meii (Alijani 2025 Hurst+MI+Lyapunov reconstruction),
+  // liqfm (Yan et al. 2024 liquidity fractal momentum reconstruction),
+  // fuzmom (Sevastjanov et al. 2025 fuzzy OHLCV reconstruction).
+  // All causal, NaN warmup, XS-cached. See diag_v516.js for regime checks.
+
+  // Two-scale variance-ratio Hurst of vals[o..o+m): Var of 2-sums of
+  // consecutive VALUES vs Var of values — H = .5*log2(v2/v1), the same
+  // estimator as getHurstSeries, applied to arbitrary increment series.
+  _hurst2scale516(vals, o, m) {
+    if (m < 8) return 0.5;
+    let s1 = 0, q1 = 0, s2 = 0, q2 = 0;
+    for (let i = o + 1; i < o + m; i++) { const a = vals[i]; s1 += a; q1 += a * a; }
+    const m1 = m - 1; const v1 = q1 / m1 - (s1 / m1) * (s1 / m1);
+    for (let i = o + 2; i < o + m; i++) { const b = vals[i] + vals[i - 1]; s2 += b; q2 += b * b; }
+    const m2 = m - 2; const v2 = m2 > 0 ? q2 / m2 - (s2 / m2) * (s2 / m2) : 0;
+    if (!(v1 > 0) || !(v2 > 0)) return 0.5;
+    const h = 0.5 * Math.log2(Math.max(v2 / v1, 1e-9));
+    return h < 0 ? 0 : (h > 1 ? 1 : h);
+  }
+
+  // Shared prepass for the V516 getters: forward-filled closes (>0),
+  // volumes (>=0, else 0), log returns and dlog-volume arrays.
+  _v516Arrays() {
+    const n = this.data.length;
+    const cf = new Float64Array(n), vf = new Float64Array(n);
+    let lastC = 1;
+    for (let i = 0; i < n; i++) {
+      const d = this.data[i] || {};
+      const c = d.close; if (isFinite(c) && c > 0) lastC = c;
+      cf[i] = lastC;
+      const v = d.volume; vf[i] = isFinite(v) && v > 0 ? v : 0;
+    }
+    const r = new Float64Array(n), dv = new Float64Array(n);
+    for (let i = 1; i < n; i++) {
+      r[i] = Math.log(cf[i] / cf[i - 1]);
+      dv[i] = Math.log1p(vf[i]) - Math.log1p(vf[i - 1]);
+    }
+    return { n, cf, vf, r, dv };
+  }
+
+  // VP-HURST (Li et al. 2024/25 reconstruction): DCCA q=2 cross-Hurst
+  // between log returns and volume changes over the window — profile
+  // covariance F2(s) at scales s, slope of log sqrt|F2| vs log s = Hxy —
+  // signed by the window return/volume-change correlation rho and
+  // tanh-mapped to 0..100 (50 neutral), causal EMA(0.35) readout.
+  getVpHurstSeries(window) {
+    const W = Math.min(300, Math.max(40, Math.floor(+window || 120)));
+    const key = `vp516_${W}`;
+    if (this._u28Series[key]) return this._u28Series[key];
+    { const _xc = this._xsTake('vphurst', key); if (_xc) { this._u28Series[key] = _xc; return _xc; } }
+    const { n, r, dv } = this._v516Arrays();
+    const series = new Float64Array(n).fill(NaN);
+    this._u28Series[key] = series;
+    if (!n) return series;
+    const scales = [8, 12, 16, 24, 32, 48, 64].filter(s => s <= W / 2);
+    const X = new Float64Array(W), Y = new Float64Array(W);
+    const px = new Float64Array(scales.length), py = new Float64Array(scales.length);
+    const segCov = (st, s) => {
+      let mx = 0, my = 0;
+      for (let i = 0; i < s; i++) { mx += X[st + i]; my += Y[st + i]; }
+      mx /= s; my /= s;
+      const ik = (s - 1) / 2;
+      let den = 0, nx = 0, ny = 0;
+      for (let i = 0; i < s; i++) { const d = i - ik; den += d * d; nx += d * (X[st + i] - mx); ny += d * (Y[st + i] - my); }
+      const bx = den > 0 ? nx / den : 0, by = den > 0 ? ny / den : 0;
+      let cov = 0;
+      for (let i = 0; i < s; i++) { const d = i - ik; cov += ((X[st + i] - mx) - bx * d) * ((Y[st + i] - my) - by * d); }
+      return cov / s;
+    };
+    let ema = NaN;
+    for (let t = W - 1; t < n; t++) {
+      const o = t - W + 1;
+      let mr = 0, mv = 0;
+      for (let i = 0; i < W; i++) { mr += r[o + i]; mv += dv[o + i]; }
+      mr /= W; mv /= W;
+      let sx = 0, sy = 0, num = 0, da = 0, db = 0;
+      for (let i = 0; i < W; i++) {
+        const xr = r[o + i] - mr, yv = dv[o + i] - mv;
+        sx += xr; sy += yv; X[i] = sx; Y[i] = sy;
+        num += xr * yv; da += xr * xr; db += yv * yv;
+      }
+      const rho = da > 0 && db > 0 ? num / Math.sqrt(da * db) : 0;
+      let np = 0;
+      for (let si = 0; si < scales.length; si++) {
+        const s = scales[si];
+        const nseg = Math.floor(W / s);
+        let F2 = 0;
+        for (let seg = 0; seg < 2 * nseg; seg++) {
+          const st = seg < nseg ? seg * s : W - (seg - nseg + 1) * s;
+          F2 += segCov(st, s);
+        }
+        F2 /= (2 * nseg);
+        if (isFinite(F2) && F2 !== 0) { px[np] = Math.log(s); py[np] = 0.5 * Math.log(Math.abs(F2)); np++; }
+      }
+      let Hxy = 0.5;
+      if (np >= 3) {
+        let sm = 0, sn = 0;
+        for (let i = 0; i < np; i++) { sm += px[i]; sn += py[i]; }
+        sm /= np; sn /= np;
+        let nn = 0, dd = 0;
+        for (let i = 0; i < np; i++) { nn += (px[i] - sm) * (py[i] - sn); dd += (px[i] - sm) * (px[i] - sm); }
+        if (dd > 0) Hxy = nn / dd;
+      }
+      const raw = 50 + 50 * Math.tanh(3 * (Hxy - 0.5) * rho);
+      if (isFinite(raw)) {
+        ema = isFinite(ema) ? ema + 0.35 * (raw - ema) : raw;
+        series[t] = ema;
+      }
+    }
+    this._xsPut('vphurst', key, series);
+    return series;
+  }
+
+  // GBM (Bouasabah-Khalaf 2023): rolling geometric-Brownian calibration =
+  // OLS drift line in log price over the window; residual sigma from the
+  // fit. mode 0 = trend exp(fit_end), 1 = upper trend*exp(+1.96s),
+  // 2 = lower trend*exp(-1.96s), 3 = z = (log close - fit_end)/s.
+  getGbmSeries(window, mode) {
+    const W = Math.min(300, Math.max(20, Math.floor(+window || 60)));
+    const modeC = Math.min(3, Math.max(0, Math.floor(+mode || 0)));
+    const key = `gbm516_${W}_${modeC}`;
+    if (this._u28Series[key]) return this._u28Series[key];
+    { const _xc = this._xsTake('gbm', key); if (_xc) { this._u28Series[key] = _xc; return _xc; } }
+    const n = this.data.length;
+    const series = new Float64Array(n).fill(NaN);
+    this._u28Series[key] = series;
+    if (!n) return series;
+    const lc = new Float64Array(n);
+    let lastC = 1;
+    for (let i = 0; i < n; i++) { const c = this.data[i] && this.data[i].close; if (isFinite(c) && c > 0) lastC = c; lc[i] = Math.log(lastC); }
+    const sk = W * (W - 1) / 2, skk = (W - 1) * W * (2 * W - 1) / 6, D = W * skk - sk * sk;
+    for (let t = W - 1; t < n; t++) {
+      const o = t - W + 1;
+      let sy = 0, sky = 0;
+      for (let i = 0; i < W; i++) { const y = lc[o + i]; sy += y; sky += i * y; }
+      const b = D > 0 ? (W * sky - sk * sy) / D : 0;
+      const a = (sy - b * sk) / W;
+      const fitEnd = a + b * (W - 1);
+      if (modeC === 0) { series[t] = Math.exp(fitEnd); continue; }
+      let se = 0;
+      for (let i = 0; i < W; i++) { const e = lc[o + i] - (a + b * i); se += e * e; }
+      const sig = Math.sqrt(se / Math.max(W - 2, 1));
+      if (modeC === 3) series[t] = sig > 0 ? (lc[t] - fitEnd) / sig : 0;
+      else if (modeC === 1) series[t] = Math.exp(fitEnd + 1.96 * sig);
+      else series[t] = Math.exp(fitEnd - 1.96 * sig);
+    }
+    this._xsPut('gbm', key, series);
+    return series;
+  }
+
+  // HIGUCHI fractal dimension (Patel 2025) of log closes over the window:
+  // L(k) from k-strided subsequences, FD = -slope of log L(k) vs log k.
+  // Straight line -> 1, full zigzag -> 2, random walk ~1.5. Clamped [1,2].
+  getHigfdSeries(window, kmax) {
+    const W = Math.min(256, Math.max(48, Math.floor(+window || 128)));
+    const K = Math.min(Math.max(4, Math.floor(+kmax || 10)), 16, Math.floor(W / 4));
+    const key = `hig516_${W}_${K}`;
+    if (this._u28Series[key]) return this._u28Series[key];
+    { const _xc = this._xsTake('higfd', key); if (_xc) { this._u28Series[key] = _xc; return _xc; } }
+    const n = this.data.length;
+    const series = new Float64Array(n).fill(NaN);
+    this._u28Series[key] = series;
+    if (!n) return series;
+    const lc = new Float64Array(n);
+    let lastC = 1;
+    for (let i = 0; i < n; i++) { const c = this.data[i] && this.data[i].close; if (isFinite(c) && c > 0) lastC = c; lc[i] = Math.log(lastC); }
+    const px = new Float64Array(K), py = new Float64Array(K);
+    for (let t = W - 1; t < n; t++) {
+      const o = t - W + 1;
+      let np = 0, anyDiff = false;
+      for (let k = 1; k <= K; k++) {
+        let Lk = 0, cnt = 0;
+        for (let m = 0; m < k; m++) {
+          let ssum = 0, cntI = 0;
+          for (let i = o + m + k; i < o + W; i += k) { const ad = Math.abs(lc[i] - lc[i - k]); ssum += ad; if (ad > 0) anyDiff = true; cntI++; }
+          if (cntI <= 0) continue;
+          Lk += (ssum * (W - 1) / (cntI * k)) / k; cnt++;
+        }
+        if (cnt > 0 && Lk > 0) { px[np] = Math.log(k); py[np] = Math.log(Lk / cnt); np++; }
+      }
+      if (!anyDiff) { series[t] = 1; continue; }
+      if (np < 2) continue;
+      let sm = 0, sn = 0;
+      for (let i = 0; i < np; i++) { sm += px[i]; sn += py[i]; }
+      sm /= np; sn /= np;
+      let nn = 0, dd = 0;
+      for (let i = 0; i < np; i++) { nn += (px[i] - sm) * (py[i] - sn); dd += (px[i] - sm) * (px[i] - sm); }
+      if (dd > 0) {
+        const fd = -nn / dd;
+        series[t] = fd < 1 ? 1 : (fd > 2 ? 2 : fd);
+      }
+    }
+    this._xsPut('higfd', key, series);
+    return series;
+  }
+
+  // MEII (Alijani SSRN 2025, reconstruction): market-efficiency index from
+  // eH = 1-|2H-1| (two-scale Hurst of returns), eMI = 1 - MI/ln8 (mutual
+  // information of consecutive returns, 8 quantile bins), eL =
+  // 1/(1+exp(4*lambda)) (Rosenstein Lyapunov on 3-D return embedding).
+  // MEII = 100 * mean(eH, eMI, eL), recomputed every 4 bars (anchor =
+  // absolute bar index, causal) with EMA(0.35) on the recomputed values.
+  getMeiiSeries(window) {
+    const W = Math.min(300, Math.max(80, Math.floor(+window || 160)));
+    const key = `meii516_${W}`;
+    if (this._u28Series[key]) return this._u28Series[key];
+    { const _xc = this._xsTake('meii', key); if (_xc) { this._u28Series[key] = _xc; return _xc; } }
+    const { n, r } = this._v516Arrays();
+    const series = new Float64Array(n).fill(NaN);
+    this._u28Series[key] = series;
+    if (!n) return series;
+    const M = W;
+    const sb = new Float64Array(M), edges = new Float64Array(7);
+    const joint = new Float64Array(64), cx = new Float64Array(8), cy = new Float64Array(8);
+    const binOf = (x) => { let b = 0; while (b < 7 && x > edges[b]) b++; return b; };
+    const recompute = (o) => {
+      const H = this._hurst2scale516(r, o, M);
+      const eH = 1 - Math.abs(2 * H - 1);
+      for (let i = 0; i < M; i++) sb[i] = r[o + i];
+      sb.sort();
+      for (let b = 1; b < 8; b++) edges[b - 1] = sb[Math.min(M - 1, Math.floor(M * b / 8))];
+      joint.fill(0); cx.fill(0); cy.fill(0);
+      let P = 0;
+      for (let i = o; i < o + M - 1; i++) { const a = binOf(r[i]), b = binOf(r[i + 1]); joint[a * 8 + b]++; cx[a]++; cy[b]++; P++; }
+      let mi = 0;
+      if (P > 0) for (let a = 0; a < 8; a++) for (let b = 0; b < 8; b++) {
+        const pab = joint[a * 8 + b] / P;
+        if (pab > 0 && cx[a] > 0 && cy[b] > 0) mi += pab * Math.log(pab / ((cx[a] / P) * (cy[b] / P)));
+      }
+      const eMI = 1 - Math.min(1, mi / Math.log(8));
+      const horizon = 5, Nv = M - 2;   // 3-D embedding vectors of the returns window
+      let s0 = 0, s1 = 0, cn = 0;
+      for (let i = 0; i + horizon < Nv; i += 2) {
+        let best = Infinity, bj = -1;
+        const ax = r[o + i], ay = r[o + i + 1], az = r[o + i + 2];
+        for (let j = 0; j + horizon < Nv; j++) {
+          if (Math.abs(i - j) <= 3) continue;
+          const dx = ax - r[o + j], dy = ay - r[o + j + 1], dz = az - r[o + j + 2];
+          const dd = dx * dx + dy * dy + dz * dz;
+          if (dd < best) { best = dd; bj = j; }
+        }
+        if (bj < 0 || !(best > 0)) continue;
+        const ex = r[o + i + horizon] - r[o + bj + horizon];
+        const ey = r[o + i + horizon + 1] - r[o + bj + horizon + 1];
+        const ez = r[o + i + horizon + 2] - r[o + bj + horizon + 2];
+        const dH = ex * ex + ey * ey + ez * ez;
+        if (dH > 0) { s0 += 0.5 * Math.log(best); s1 += 0.5 * Math.log(dH); cn++; }
+      }
+      const lam = cn > 0 ? (s1 / cn - s0 / cn) / horizon : 0;
+      const lamC = Math.max(-2, Math.min(2, lam));
+      const eL = 1 / (1 + Math.exp(4 * lamC));
+      return 100 * (eH + eMI + eL) / 3;
+    };
+    let ema = NaN, last = NaN;
+    for (let t = M - 1; t < n; t++) {
+      if (t % 4 === 0 || !isFinite(last)) {
+        last = recompute(t - M + 1);
+        ema = isFinite(ema) ? ema + 0.35 * (last - ema) : last;
+      }
+      series[t] = ema;
+    }
+    this._xsPut('meii', key, series);
+    return series;
+  }
+
+  // LIQFM (Yan et al. 2024, reconstruction): z-scored window price momentum
+  // amplified by the Hurst persistence of log-turnover (close x volume)
+  // changes — persistent liquidity confirms momentum, anti-persistent
+  // liquidity mutes it. 100*tanh(momZ * (0.35 + 0.65*H_liq)).
+  getLiqfmSeries(window) {
+    const W = Math.min(300, Math.max(60, Math.floor(+window || 120)));
+    const key = `liq516_${W}`;
+    if (this._u28Series[key]) return this._u28Series[key];
+    { const _xc = this._xsTake('liqfm', key); if (_xc) { this._u28Series[key] = _xc; return _xc; } }
+    const { n, cf, vf, r } = this._v516Arrays();
+    const series = new Float64Array(n).fill(NaN);
+    this._u28Series[key] = series;
+    if (!n) return series;
+    const dl = new Float64Array(n);
+    let lastLT = 0, prevLT = 0;
+    for (let i = 0; i < n; i++) {
+      const tv = cf[i] * vf[i];
+      if (tv > 0) lastLT = Math.log(tv);
+      dl[i] = i > 0 ? lastLT - prevLT : 0;
+      prevLT = lastLT;
+    }
+    for (let t = W - 1; t < n; t++) {
+      const o = t - W + 1;
+      const Hl = this._hurst2scale516(dl, o, W);
+      let mr = 0, qr = 0;
+      for (let i = o; i <= t; i++) { mr += r[i]; qr += r[i] * r[i]; }
+      const sr = Math.sqrt(Math.max(qr / W - (mr / W) * (mr / W), 1e-18));
+      const mom = Math.log(cf[t] / cf[o]);
+      const momZ = mom / (sr * Math.sqrt(W));
+      series[t] = 100 * Math.tanh(momZ * (0.35 + 0.65 * Hl));
+    }
+    this._xsPut('liqfm', key, series);
+    return series;
+  }
+
+  // FUZMOM (Sevastjanov et al. 2025, reconstruction): fuzzy OHLCV momentum.
+  // S-shaped tanh memberships of the 14-bar cumulative log return (0.4)
+  // and volume change (0.3) standardized within the window, plus the
+  // 14-bar smoothed close-in-range position (0.3); aggregated to
+  // -100..100 with causal EMA(0.35).
+  getFuzmomSeries(window) {
+    const W = Math.min(150, Math.max(20, Math.floor(+window || 50)));
+    const key = `fuz516_${W}`;
+    if (this._u28Series[key]) return this._u28Series[key];
+    { const _xc = this._xsTake('fuzmom', key); if (_xc) { this._u28Series[key] = _xc; return _xc; } }
+    const { n, r, dv } = this._v516Arrays();
+    const series = new Float64Array(n).fill(NaN);
+    this._u28Series[key] = series;
+    if (!n) return series;
+    const PR = new Float64Array(n + 1), PV = new Float64Array(n + 1), PP = new Float64Array(n + 1);
+    for (let i = 0; i < n; i++) {
+      PR[i + 1] = PR[i] + r[i]; PV[i + 1] = PV[i] + dv[i];
+      const d = this.data[i] || {};
+      const hi = d.high, lo = d.low, c = d.close;
+      const range = isFinite(hi) && isFinite(lo) ? hi - lo : 0;
+      const pos = range > 0 && isFinite(c) ? Math.max(0, Math.min(1, (c - lo) / range)) : 0.5;
+      PP[i + 1] = PP[i] + pos;
+    }
+    const R14 = new Float64Array(n), V14 = new Float64Array(n);
+    for (let i = 0; i < n; i++) {
+      const o5 = Math.max(0, i - 13);
+      R14[i] = PR[i + 1] - PR[o5]; V14[i] = PV[i + 1] - PV[o5];
+    }
+    const memb = (arr, o, t, x) => {
+      let m = 0;
+      for (let i = o; i <= t; i++) m += arr[i];
+      m /= (t - o + 1);
+      let sd = 0;
+      for (let i = o; i <= t; i++) { const dd = arr[i] - m; sd += dd * dd; }
+      sd = Math.sqrt(sd / (t - o + 1));
+      return sd > 0 ? 0.5 + 0.5 * Math.tanh((x - m) / (1.5 * sd)) : 0.5;
+    };
+    let ema = NaN;
+    for (let t = W - 1; t < n; t++) {
+      const o = t - W + 1;
+      const rm = memb(R14, o, t, R14[t]);
+      const vm = memb(V14, o, t, V14[t]);
+      const pos14 = (PP[t + 1] - PP[Math.max(0, t - 13)]) / Math.min(14, t + 1);
+      const raw = ((0.4 * rm + 0.3 * vm + 0.3 * pos14) - 0.5) * 200;
+      ema = isFinite(ema) ? ema + 0.35 * (raw - ema) : raw;
+      series[t] = ema;
+    }
+    this._xsPut('fuzmom', key, series);
     return series;
   }
 
@@ -145679,6 +146152,35 @@ class StrategyRunner {
         const s = this._rsvPure(exprNode, () => this.getRtrendSeries(this.resolvePeriodArg(args[0], 400), this.resolvePeriodArg(args[1], 10)));
         return s[barIndex] ?? NaN;
       }
+      // ── V516: 2023-2026 paper indicators (experimental) ──
+      if (name === 'vphurst') {
+        const s = this._rsvPure(exprNode, () => this.getVpHurstSeries(this.resolvePeriodArg(args[0], 120)));
+        return s[barIndex] ?? NaN;
+      }
+      if (name === 'gbmband') {
+        const s = this._rsvPure(exprNode, () => this.getGbmSeries(this.resolvePeriodArg(args[0], 60), 0));
+        return s[barIndex] ?? NaN;
+      }
+      if (name === 'gbmz') {
+        const s = this._rsvPure(exprNode, () => this.getGbmSeries(this.resolvePeriodArg(args[0], 60), 3));
+        return s[barIndex] ?? NaN;
+      }
+      if (name === 'higfd') {
+        const s = this._rsvPure(exprNode, () => this.getHigfdSeries(this.resolvePeriodArg(args[0], 128), this.resolvePeriodArg(args[1], 10)));
+        return s[barIndex] ?? NaN;
+      }
+      if (name === 'meii') {
+        const s = this._rsvPure(exprNode, () => this.getMeiiSeries(this.resolvePeriodArg(args[0], 160)));
+        return s[barIndex] ?? NaN;
+      }
+      if (name === 'liqfm') {
+        const s = this._rsvPure(exprNode, () => this.getLiqfmSeries(this.resolvePeriodArg(args[0], 120)));
+        return s[barIndex] ?? NaN;
+      }
+      if (name === 'fuzmom') {
+        const s = this._rsvPure(exprNode, () => this.getFuzmomSeries(this.resolvePeriodArg(args[0], 50)));
+        return s[barIndex] ?? NaN;
+      }
       if (name === 'tsn') {
         const s = this._rsvPure(exprNode, () => this.getTsnSeries(this.resolvePeriodArg(args[0], 50)));
         return s[barIndex] ?? NaN;
@@ -147601,6 +148103,13 @@ class StrategyRunner {
         else if (name === 'macdv') _a = this.getMacdvSeries(this.resolvePeriodArg(args[0], 12), this.resolvePeriodArg(args[1], 26), this.resolvePeriodArg(args[2], 9)).line;
         else if (name === 'tsx') _a = this.getTsxSeries(this.resolvePeriodArg(args[0], 20), this.resolvePeriodArg(args[1], 100));
         else if (name === 'rtrend') _a = this.getRtrendSeries(this.resolvePeriodArg(args[0], 400), this.resolvePeriodArg(args[1], 10));
+        else if (name === 'vphurst') _a = this.getVpHurstSeries(this.resolvePeriodArg(args[0], 120));
+        else if (name === 'gbmband') _a = this.getGbmSeries(this.resolvePeriodArg(args[0], 60), 0);
+        else if (name === 'gbmz') _a = this.getGbmSeries(this.resolvePeriodArg(args[0], 60), 3);
+        else if (name === 'higfd') _a = this.getHigfdSeries(this.resolvePeriodArg(args[0], 128), this.resolvePeriodArg(args[1], 10));
+        else if (name === 'meii') _a = this.getMeiiSeries(this.resolvePeriodArg(args[0], 160));
+        else if (name === 'liqfm') _a = this.getLiqfmSeries(this.resolvePeriodArg(args[0], 120));
+        else if (name === 'fuzmom') _a = this.getFuzmomSeries(this.resolvePeriodArg(args[0], 50));
         else if (name === 'tsn') _a = this.getTsnSeries(this.resolvePeriodArg(args[0], 50));
         else if (name === 'sgv') _a = this.getSgvSeries(this.resolvePeriodArg(args[0], 11));
         else if (name === 'sp15') _a = this.getSp15Series();
@@ -148366,6 +148875,41 @@ class StrategyRunner {
           const v = _a[i];
           out[i] = v !== v ? (_fm === 'close' ? this.getRawField('c', i) : (_fm === 'raw' ? v : (_fm === 'fifty' ? 50 : 0))) : v;
         }
+        return true;
+      }
+      case 142: /* vphurst */ {
+        const s = this.getVpHurstSeries(this.resolvePeriodArg(args[0], 120));
+        for (let i = 0; i < n; i++) { const v = s[i]; out[i] = v !== v ? 50 : v; }
+        return true;
+      }
+      case 143: /* gbmband */ {
+        const s = this.getGbmSeries(this.resolvePeriodArg(args[0], 60), 0);
+        for (let i = 0; i < n; i++) { const v = s[i]; out[i] = v !== v ? this.getRawField('c', i) : v; }
+        return true;
+      }
+      case 144: /* gbmz */ {
+        const s = this.getGbmSeries(this.resolvePeriodArg(args[0], 60), 3);
+        for (let i = 0; i < n; i++) { const v = s[i]; out[i] = v !== v ? 0 : v; }
+        return true;
+      }
+      case 145: /* higfd */ {
+        const s = this.getHigfdSeries(this.resolvePeriodArg(args[0], 128), this.resolvePeriodArg(args[1], 10));
+        for (let i = 0; i < n; i++) { const v = s[i]; out[i] = v !== v ? 1.5 : v; }
+        return true;
+      }
+      case 146: /* meii */ {
+        const s = this.getMeiiSeries(this.resolvePeriodArg(args[0], 160));
+        for (let i = 0; i < n; i++) { const v = s[i]; out[i] = v !== v ? 50 : v; }
+        return true;
+      }
+      case 147: /* liqfm */ {
+        const s = this.getLiqfmSeries(this.resolvePeriodArg(args[0], 120));
+        for (let i = 0; i < n; i++) { const v = s[i]; out[i] = v !== v ? 0 : v; }
+        return true;
+      }
+      case 148: /* fuzmom */ {
+        const s = this.getFuzmomSeries(this.resolvePeriodArg(args[0], 50));
+        for (let i = 0; i < n; i++) { const v = s[i]; out[i] = v !== v ? 0 : v; }
         return true;
       }
       default:
@@ -149815,6 +150359,13 @@ class StrategyRunner {
         else if (name === 'macdv') _s = this.getMacdvSeries(this.resolvePeriodArg(args[0], 12), this.resolvePeriodArg(args[1], 26), this.resolvePeriodArg(args[2], 9)).line;
         else if (name === 'tsx') _s = this.getTsxSeries(this.resolvePeriodArg(args[0], 20), this.resolvePeriodArg(args[1], 100));
         else if (name === 'rtrend') _s = this.getRtrendSeries(this.resolvePeriodArg(args[0], 400), this.resolvePeriodArg(args[1], 10));
+        else if (name === 'vphurst') _s = this.getVpHurstSeries(this.resolvePeriodArg(args[0], 120));
+        else if (name === 'gbmband') _s = this.getGbmSeries(this.resolvePeriodArg(args[0], 60), 0);
+        else if (name === 'gbmz') _s = this.getGbmSeries(this.resolvePeriodArg(args[0], 60), 3);
+        else if (name === 'higfd') _s = this.getHigfdSeries(this.resolvePeriodArg(args[0], 128), this.resolvePeriodArg(args[1], 10));
+        else if (name === 'meii') _s = this.getMeiiSeries(this.resolvePeriodArg(args[0], 160));
+        else if (name === 'liqfm') _s = this.getLiqfmSeries(this.resolvePeriodArg(args[0], 120));
+        else if (name === 'fuzmom') _s = this.getFuzmomSeries(this.resolvePeriodArg(args[0], 50));
         else if (name === 'tsn') _s = this.getTsnSeries(this.resolvePeriodArg(args[0], 50));
         else if (name === 'sgv') _s = this.getSgvSeries(this.resolvePeriodArg(args[0], 11));
         else if (name === 'sp15') _s = this.getSp15Series();
@@ -150785,6 +151336,44 @@ class StrategyRunner {
       case 216: /* squeeze */
         result = this.isSqueeze();
         break;
+
+      // ── V516: 2023-2026 paper indicators (experimental) — scalar mirrors
+      // of _buildSeriesVec 142-148 (identical getters + NaN fallbacks) ──
+      case 242: /* vphurst */ {
+        const val = this.getVpHurstSeries(this.resolvePeriodArg(args[0], 120))[this.currentBar];
+        result = isNaN(val) ? 50 : val;
+        break;
+      }
+      case 243: /* gbmband */ {
+        const val = this.getGbmSeries(this.resolvePeriodArg(args[0], 60), 0)[this.currentBar];
+        result = isNaN(val) ? this.getRawField('c', this.currentBar) : val;
+        break;
+      }
+      case 244: /* gbmz */ {
+        const val = this.getGbmSeries(this.resolvePeriodArg(args[0], 60), 3)[this.currentBar];
+        result = isNaN(val) ? 0 : val;
+        break;
+      }
+      case 245: /* higfd */ {
+        const val = this.getHigfdSeries(this.resolvePeriodArg(args[0], 128), this.resolvePeriodArg(args[1], 10))[this.currentBar];
+        result = isNaN(val) ? 1.5 : val;
+        break;
+      }
+      case 246: /* meii */ {
+        const val = this.getMeiiSeries(this.resolvePeriodArg(args[0], 160))[this.currentBar];
+        result = isNaN(val) ? 50 : val;
+        break;
+      }
+      case 247: /* liqfm */ {
+        const val = this.getLiqfmSeries(this.resolvePeriodArg(args[0], 120))[this.currentBar];
+        result = isNaN(val) ? 0 : val;
+        break;
+      }
+      case 248: /* fuzmom */ {
+        const val = this.getFuzmomSeries(this.resolvePeriodArg(args[0], 50))[this.currentBar];
+        result = isNaN(val) ? 0 : val;
+        break;
+      }
 
       default: {
         // V494 — user-defined composite indicators (dynamic registry):
@@ -161247,6 +161836,38 @@ const LAB_GENERIC_FILTERS
     params: { w: [150, 600, 50], lam: [4, 20, 2] },
     cond(p, side) {
       return side === 'long' ? `c > rtrend(${p.w}, ${p.lam})` : `c < rtrend(${p.w}, ${p.lam})`;
+    } },
+  // ── V516 — 2023-2026 papers, experimental family ──
+  { id: 'gen_vphurst_side', label: 'VP-Hurst coupling side', family: 'volume', fn: 'vphurst', generic: true, experimental: true,
+    params: { w: [80, 200, 20], v: [55, 80, 5] },
+    cond(p, side) {
+      return side === 'long' ? `vphurst(${p.w}) > ${p.v}` : `vphurst(${p.w}) < ${100 - p.v}`;
+    } },
+  { id: 'gen_gbmband_side', label: 'GBM trend side', family: 'trend', fn: 'gbmband', generic: true, experimental: true,
+    params: { w: [30, 120, 10] },
+    cond(p, side) {
+      return side === 'long' ? `c > gbmband(${p.w})` : `c < gbmband(${p.w})`;
+    } },
+  { id: 'gen_gbmz_band', label: 'GBM band break', family: 'momentum', fn: 'gbmz', generic: true, experimental: true,
+    params: { w: [30, 120, 10], v: [1, 2.5, 0.5] },
+    cond(p, side) {
+      return side === 'long' ? `gbmz(${p.w}) > ${p.v}` : `gbmz(${p.w}) < -${p.v}`;
+    } },
+  { id: 'gen_higfd_smooth', label: 'Higuchi smooth filter', family: 'composite', fn: 'higfd', generic: true, experimental: true,
+    params: { w: [80, 200, 16], k: [6, 14, 2], v: [1.2, 1.6, 0.1] },
+    cond(p) { return `higfd(${p.w}, ${p.k}) < ${p.v}`; } },
+  { id: 'gen_meii_efficient', label: 'MEII efficiency filter', family: 'composite', fn: 'meii', generic: true, experimental: true,
+    params: { w: [120, 240, 20], v: [50, 75, 5] },
+    cond(p) { return `meii(${p.w}) > ${p.v}`; } },
+  { id: 'gen_liqfm_side', label: 'Liquidity fractal mom side', family: 'volume', fn: 'liqfm', generic: true, experimental: true,
+    params: { w: [80, 200, 20], v: [0, 40, 10] },
+    cond(p, side) {
+      return side === 'long' ? `liqfm(${p.w}) > ${p.v}` : `liqfm(${p.w}) < -${p.v}`;
+    } },
+  { id: 'gen_fuzmom_side', label: 'Fuzzy OHLCV side', family: 'momentum', fn: 'fuzmom', generic: true, experimental: true,
+    params: { w: [30, 80, 10], v: [0, 30, 10] },
+    cond(p, side) {
+      return side === 'long' ? `fuzmom(${p.w}) > ${p.v}` : `fuzmom(${p.w}) < -${p.v}`;
     } },
   { id: 'gen_sinwma_side', label: 'Sine WMA side', family: 'trend', fn: 'sinwma', generic: true,
     params: { p: [8, 60, 2] },
@@ -179327,6 +179948,14 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset, ini
         macdv:     { type: 'macdv',     args: { 0: ['fast', 'p'], 1: ['slow', 'p'], 2: ['signal', 'p'] }, norm: { fast: 12, slow: 26, signal: 9 } },
         tsx:       { type: 'tsx',       args: { 0: ['minL', 'p'], 1: ['maxL', 'p'] }, norm: { minL: 20, maxL: 100 } },
         rtrend:    { type: 'rtrend',    args: { 0: ['window', 'p'], 1: ['lam', 'p'] }, norm: { window: 400, lam: 10 } },
+        // — V516: 2023-2026 papers, experimental —
+        vphurst:   { type: 'vphurst',   args: { 0: ['window', 'p'] }, norm: { window: 120 } },
+        gbmband:   { type: 'gbmband',   args: { 0: ['window', 'p'] }, norm: { window: 60 } },
+        gbmz:      { type: 'gbmz',      args: { 0: ['window', 'p'] }, norm: { window: 60 } },
+        higfd:     { type: 'higfd',     args: { 0: ['window', 'p'], 1: ['kmax', 'p'] }, norm: { window: 128, kmax: 10 } },
+        meii:      { type: 'meii',      args: { 0: ['window', 'p'] }, norm: { window: 160 } },
+        liqfm:     { type: 'liqfm',     args: { 0: ['window', 'p'] }, norm: { window: 120 } },
+        fuzmom:    { type: 'fuzmom',    args: { 0: ['window', 'p'] }, norm: { window: 50 } },
         // — V452: unusual / semi-forgotten families —
         inertia:   { type: 'inertia',   args: { 0: ['period', 'p'], 1: ['r', 'p'], 2: ['s', 'p'] }, norm: { period: 40, r: 10, s: 4 } },
         vhf:       { type: 'vhf',       args: { 0: ['period', 'p'] }, norm: { period: 28 } },
@@ -185432,5 +186061,5 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset, ini
 })();
 </script>
 <script type="module" src="https://static.cloudflareinsights.com/beacon.min.js/vce701823e78c4301a35b7e07294d87301792088814092" integrity="sha512-UKNk8GbxkABxKcXYuLkO16EleLGUkcvJWtpSNmExE0Too3ZaFAxTscNWEc1OdAv5/BikHawapSCaiD2XCmp+Bw==" data-cf-beacon='{"version":"2024.11.0","token":"1954b47c125f43f8b4338b3c4f804e4f","spa":2}' crossorigin="anonymous"></script>
-</body>
+<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a6fe8956ba594c0b',t:'MTc5ODI3MTg2NQ=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a6fe8956ba594c0b',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
 </html>
