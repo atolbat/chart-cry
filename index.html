@@ -2249,7 +2249,7 @@
         .ind-pick-act.danger { color: #f85149; }
         .ind-pick-act.danger:hover { border-color: #f85149; background: rgba(248,81,73,.14); }
         /* V495: DSL indicator editor (Lab-style highlight overlay + gutter) */
-        .ind-uind-ed { display: flex; border: 1px solid #30363d; border-radius: 6px; background: #0d1117; overflow: hidden; margin-top: 8px; }
+        .ind-uind-ed { display: flex; border: 1px solid #30363d; border-radius: 6px; background: #0d1117; overflow: hidden; margin-top: 8px; flex: 0 0 auto; }   /* V502: fixed height — syntax expand must not shrink the textarea */
         .ind-uind-ed:focus-within { border-color: #58a6ff; }
         .ind-uind-gutter { position: relative; width: 36px; flex-shrink: 0; overflow: hidden; text-align: right; color: #55606c; font: 11.5px/18px ui-monospace, SFMono-Regular, Menlo, monospace; background: rgba(255,255,255,.02); border-right: 1px solid rgba(255,255,255,.06); user-select: none; box-sizing: border-box; }
         .ind-uind-glnwrap { position: absolute; top: 0; left: 0; right: 0; bottom: 0; overflow: hidden; padding: 8px 5px 8px 0; }
@@ -2262,11 +2262,11 @@
         .ind-uind-ed .ind-uind-code::selection { background: rgba(88,166,255,.3); color: transparent; }
         .ind-uind-out { font-size: 12px; min-height: 18px; margin: 8px 0 2px; color: #8b949e; line-height: 1.45; }
         /* V501: syntax reference — structured section that wraps to the modal width */
-        .ind-uind-cheats { margin-top: 10px; border: 1px solid #21262d; border-radius: 8px; background: rgba(255,255,255,.02); overflow: hidden; }
+        .ind-uind-cheats { margin-top: 10px; border: 1px solid #21262d; border-radius: 8px; background: rgba(255,255,255,.02); overflow: hidden; flex: 0 0 auto; }   /* V502 */
         .ind-uind-cheats-head { display: flex; align-items: center; justify-content: space-between; width: 100%; padding: 7px 10px; background: none; border: none; color: #8b949e; font-size: 10px; font-weight: 700; letter-spacing: .5px; text-transform: uppercase; cursor: pointer; }
         .ind-uind-cheats-chev { transition: transform .15s; font-size: 11px; }
         .ind-uind-cheats.closed .ind-uind-cheats-chev { transform: rotate(-90deg); }
-        .ind-uind-cheats-body { padding: 2px 10px 9px; display: flex; flex-direction: column; gap: 5px; }
+        .ind-uind-cheats-body { padding: 2px 10px 9px; display: flex; flex-direction: column; gap: 5px; max-height: min(34vh, 300px); overflow-y: auto; -webkit-overflow-scrolling: touch; scrollbar-width: thin; }   /* V502: own scroll region — nothing lost below the fold */
         .ind-uind-cheats.closed .ind-uind-cheats-body { display: none; }
         .ind-uind-cheat-group { font-size: 9px; font-weight: 700; letter-spacing: .6px; text-transform: uppercase; color: #58a6ff; margin-top: 5px; }
         .ind-uind-cheat-group:first-child { margin-top: 0; }
@@ -2274,6 +2274,11 @@
         .ind-uind-cheat-row code { font: 10.5px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; color: #ffa657; background: #0d1117; border: 1px solid rgba(255,255,255,.09); border-radius: 4px; padding: 1px 6px; white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
         .ind-uind-cheat-row > span { flex: 1 1 150px; min-width: 0; font-size: 10.5px; line-height: 1.45; color: #8b949e; overflow-wrap: anywhere; }
         .ind-uind-cheat-note code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: #ffa657; }
+        /* V502: editor modal body scroll safety + @param help "?" button/popover */
+        .ind-uind-modal .ind-modal-body { overflow-y: auto; }
+        .s-help-btn { flex: none; width: 15px; height: 15px; border-radius: 50%; border: 1px solid rgba(88,166,255,.5); background: rgba(88,166,255,.12); color: #58a6ff; font-size: 9.5px; font-weight: 700; line-height: 1; padding: 0; cursor: pointer; }
+        .s-help-btn:hover { background: rgba(88,166,255,.3); }
+        .s-help-pop { position: fixed; z-index: 300000; max-width: min(270px, 86vw); padding: 8px 10px; background: #1c2333; border: 1px solid #30363d; border-radius: 7px; box-shadow: 0 10px 30px rgba(0,0,0,.55); color: #e6edf3; font-size: 11.5px; line-height: 1.45; overflow-wrap: anywhere; }
         /* V501: header grouping — edit sits by the title, × pinned right */
         .ind-modal-header .s-edit-uind { margin-left: 8px; }
         .ind-modal-header .ind-modal-close { margin-left: auto; }
@@ -24447,7 +24452,7 @@ class IndicatorManager {
 // ─── Brick Metadata ────────────────────────────────────────────────────────
 
 class BrickParam {
-    constructor({ name, label, type = 'number', default: def, min, max, step, options, group }) {
+    constructor({ name, label, type = 'number', default: def, min, max, step, options, group, help }) {
         this.name = name;
         this.label = label || name;
         this.type = type;        // 'number' | 'select' | 'color' | 'bool'
@@ -24457,6 +24462,7 @@ class BrickParam {
         this.step = step;
         this.options = options;  // for 'select': [{value, label}]
         this.group = group;     // V51-param-group: optional group label for UI sectioning
+        this.help = help || '';   // V502 @param "| help text" — settings "?" popover
     }
 }
 
@@ -27603,6 +27609,7 @@ class BrickRegistry {
                     name: p.name, label: p.label, type: p.type, default: p.default,
                     min: p.min, max: p.max, step: p.step, options: p.options,
                     group: p.group,  // V51-param-group: pass through group field
+                    help: p.help,  // V502: @param | help text ("?" popover in settings)
                     requires: p.requires,  // V497: @requires dependency (settings/expose UI gate)
                 })),
                 // V38: include ALL output fields (color, lineWidth, alpha,
@@ -96106,8 +96113,10 @@ class ChartFactory {
                                 '<div class="ind-uind-cheat-row"><code>@category trend</code><span>optional picker section (default: composite)</span></div>' +
                                 '<div class="ind-uind-cheat-group">Parameters — become the settings panel</div>' +
                                 '<div class="ind-uind-cheat-row"><code>@param fast = 0.5 [0.05, 1, 0.05] Label</code><span>number with range and label</span></div>' +
-                                '<div class="ind-uind-cheat-row"><code>@param flag = true Label</code><span>checkbox</span></div>' +
+                                '<div class="ind-uind-cheat-row"><code>@param flag = true Label</code><span>checkbox — automatic: just write true/false as the default, no special directive</span></div>' +
                                 '<div class="ind-uind-cheat-row"><code>@param mode = a|b|c Label</code><span>dropdown (all-numeric stays numeric)</span></div>' +
+                                '<div class="ind-uind-cheat-row"><code>@param fast = 12 [2, 100, 1] Fast | longer = smoother</code><span>after the label, | text is the parameter description — a ? button by the label opens it in settings</span></div>' +
+                                '<div class="ind-uind-cheat-row"><code>@group Alpha engine</code><span>every following @param joins this collapsible settings section (until the next @group)</span></div>' +
                                 '<div class="ind-uind-cheat-row"><code>@requires fftWin when hMode == 2</code><span>dependent setting inactive until the condition holds</span></div>' +
                                 '<div class="ind-uind-cheat-group">Outputs</div>' +
                                 '<div class="ind-uind-cheat-row"><code>out fama = mamax(...).fama</code><span>one line each — earlier outs are usable below</span></div>' +
@@ -96852,6 +96861,7 @@ class ChartFactory {
                 html += `<div class="s-section-label">${label}</div>`;
                 groupStarted = true;
             }
+            const _hb = (p) => p.help ? '<button type="button" class="s-help-btn" data-help="' + esc(String(p.help)) + '" aria-label="About ' + esc(String(p.label)) + '" title="About">?</button>' : '';   // V502: @param "| help" → "?" right by the label
             for (const p of meta.params) {
                 // V121-offset: skip 'markers' and 'defaultColor' for timemarker
                 if (indType === 'timemarker' && (p.name === 'markers' || p.name === 'defaultColor')) continue;
@@ -96873,14 +96883,14 @@ class ChartFactory {
                         label: String(o.label != null ? o.label : o.value),
                     }));
                     const ddCur = (val != null && String(val) !== '') ? String(val) : (ddItems.length ? ddItems[0].value : '');
-                    html += `<div class="s-row"><span class="s-row-label" title="${esc(String(p.label))}">${esc(String(p.label))}</span><div class="s-dd" data-param="${esc(String(p.name))}"></div></div>`;
+                    html += `<div class="s-row"><span class="s-row-label" title="${esc(String(p.label))}">${esc(String(p.label))}</span>${_hb(p)}<div class="s-dd" data-param="${esc(String(p.name))}"></div></div>`;
                     ddMounts.push({
                         sel: `[data-param="${esc(String(p.name))}"]`,
                         groups: [{ label: null, items: ddItems }],
                         current: ddCur,
                     });
                 } else if (p.type === 'bool') {
-                    html += `<div class="s-check-row"><input type="checkbox" class="s-check" data-param="${esc(String(p.name))}" ${val ? 'checked' : ''}><span class="s-check-label" title="${esc(String(p.label))}">${esc(String(p.label))}</span></div>`;
+                    html += `<div class="s-check-row"><input type="checkbox" class="s-check" data-param="${esc(String(p.name))}" ${val ? 'checked' : ''}><span class="s-check-label" title="${esc(String(p.label))}">${esc(String(p.label))}</span>${_hb(p)}</div>`;
                 } else if (p.type === 'color') {
                     // V332: color picker row (first 'color' params in the
                     //   project — cvd Vol % lines). The [data-param] wiring
@@ -96888,11 +96898,11 @@ class ChartFactory {
                     //   generic else (plain string value), which is exactly
                     //   what a '#rrggbb' param needs; presets, persistence and
                     //   the save handler need nothing new.
-                    html += `<div class="s-row"><span class="s-row-label" title="${esc(String(p.label))}">${esc(String(p.label))}</span><input type="color" class="s-input s-color-input" data-param="${esc(String(p.name))}" value="${esc(String(val))}" style="width:42px;height:26px;padding:1px 2px;cursor:pointer;flex:none;"></div>`;
+                    html += `<div class="s-row"><span class="s-row-label" title="${esc(String(p.label))}">${esc(String(p.label))}</span>${_hb(p)}<input type="color" class="s-input s-color-input" data-param="${esc(String(p.name))}" value="${esc(String(val))}" style="width:42px;height:26px;padding:1px 2px;cursor:pointer;flex:none;"></div>`;
                 } else {
                     // V122-fix(XSS): `val` can come from an imported preset — escape
                     //   it (a crafted value could break out of the attribute).
-                    html += `<div class="s-row"><span class="s-row-label" title="${esc(String(p.label))}">${esc(String(p.label))}</span><input type="number" class="s-input" data-param="${esc(String(p.name))}" value="${esc(String(val))}" min="${esc(String(p.min ?? ''))}" max="${esc(String(p.max ?? ''))}" step="${esc(String(p.step ?? 1))}"></div>`;
+                    html += `<div class="s-row"><span class="s-row-label" title="${esc(String(p.label))}">${esc(String(p.label))}</span>${_hb(p)}<input type="number" class="s-input" data-param="${esc(String(p.name))}" value="${esc(String(val))}" min="${esc(String(p.min ?? ''))}" max="${esc(String(p.max ?? ''))}" step="${esc(String(p.step ?? 1))}"></div>`;
                 }
             }
             // V121-offset: add offset input for all indicators (not in META)
@@ -97734,6 +97744,36 @@ class ChartFactory {
                 };
                 configArea.querySelectorAll('[data-param]').forEach(inp => inp.addEventListener('input', _refreshReqs497));
                 _refreshReqs497();
+            }
+            // V502: @param "| help" — "?" button popover (one at a time; toggle / outside-click / Esc closes)
+            document.querySelectorAll('.s-help-pop').forEach(el => el.remove());
+            {
+                let _hpop = null, _hBtn = null;
+                const _closeHelp = () => { if (_hpop) { _hpop.remove(); _hpop = null; _hBtn = null; document.removeEventListener('pointerdown', _hOutside, true); document.removeEventListener('keydown', _hEsc, true); } };
+                const _hOutside = (e) => { if (_hpop && !(e.target.closest && (e.target.closest('.s-help-pop') || e.target.closest('.s-help-btn')))) _closeHelp(); };
+                const _hEsc = (e) => { if (e.key === 'Escape') _closeHelp(); };
+                configArea.querySelectorAll('.s-help-btn[data-help]').forEach(btn => {
+                    btn.addEventListener('click', (e) => {
+                        e.stopPropagation();
+                        const same = _hBtn === btn;
+                        _closeHelp();
+                        if (same) return;
+                        const pop = document.createElement('div');
+                        pop.className = 's-help-pop';
+                        pop.textContent = btn.dataset.help || '';
+                        document.body.appendChild(pop);
+                        _hpop = pop; _hBtn = btn;
+                        const r = btn.getBoundingClientRect();
+                        const pw = pop.offsetWidth, ph = pop.offsetHeight;
+                        const lx = Math.max(8, Math.min(r.left + r.width / 2 - pw / 2, window.innerWidth - pw - 8));
+                        let ty = r.bottom + 6;
+                        if (ty + ph > window.innerHeight - 8) ty = Math.max(8, r.top - ph - 6);
+                        pop.style.left = lx + 'px';
+                        pop.style.top = ty + 'px';
+                        document.addEventListener('pointerdown', _hOutside, true);
+                        document.addEventListener('keydown', _hEsc, true);
+                    });
+                });
             }
             updateCvdSrc();
             // V339-excl-mirror: did the user touch the autofit checkbox in this
@@ -118237,6 +118277,7 @@ CE.registerModule('chart-engine-app', ['ce-engine', 'chart-engine-adapters', 'ce
                             o.group = p.group || 'Calculation';
                             const _bp497 = new _BP(o);
                             if (p.requires) _bp497.requires = p.requires;   // V497 conditional activation
+                            if (p.help) _bp497.help = p.help;   // V502 @param | help text
                             return _bp497;
                         }),
                         inputs: [],
@@ -118299,8 +118340,9 @@ CE.registerModule('chart-engine-app', ['ce-engine', 'chart-engine-adapters', 'ce
         if (_B494 && typeof _B494.addSpec === 'function') {
             const _pal494 = ['#ff9800', '#58a6ff', '#bc8cff', '#3fb950', '#f778ba', '#79c0ff', '#d29922', '#56d4dd'];
             const _mini494 = (txt) => {
-                let nm = null, cat494 = null; const params = [], outputs = [], reqs494 = [], auxs498 = [];   // V495 cat494 / V497 reqs494 / V498 auxs498
+                let nm = null, cat494 = null, grpCur502 = 'Calculation'; const params = [], outputs = [], reqs494 = [], auxs498 = [];   // V495 cat494 / V497 reqs494 / V498 auxs498 / V502 @group
                 const _rv494 = (tok) => tok === 'true' ? true : tok === 'false' ? false : (String(tok).trim() !== '' && isFinite(Number(tok)) ? Number(tok) : String(tok).replace(/^['"]|['"]$/g, ''));   // V497 (local copy — engine block not parsed yet)
+                const _sh502 = (rest) => { const s = String(rest || ''); const i = s.indexOf('|'); return i < 0 ? { label: s.trim(), help: '' } : { label: s.slice(0, i).trim(), help: s.slice(i + 1).trim().slice(0, 300) }; };   // V502: @param Label | help (local copy)
                 const num = '-?(?:\\d+\\.?\\d*|\\.\\d+)(?:[eE][+-]?\\d+)?';
                 const pRe = new RegExp('^@param\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*=\\s*(' + num + ')\\s*(?:\\[\\s*(?:(' + num + ')\\s*\\.\\.\\s*(' + num + ')(?:\\s+step\\s+(' + num + '))?|(' + num + ')\\s*,\\s*(' + num + ')(?:\\s*,\\s*(' + num + '))?)\\s*\\])?\\s*(.*)$');
                 for (const raw of String(txt || '').split(/\r?\n/)) {
@@ -118311,6 +118353,9 @@ CE.registerModule('chart-engine-app', ['ce-engine', 'chart-engine-adapters', 'ce
                     else if ((m = /^@requires\s+([A-Za-z_][A-Za-z0-9_]*)\s+when\s+([A-Za-z_][A-Za-z0-9_]*)(?:\s*(==|!=)\s*(\S+))?\s*$/.exec(line))) {
                         reqs494.push({ param: m[1], name: m[2], op: m[3] || null, value: m[4] !== undefined ? _rv494(m[4]) : null });   // V497
                     }
+                    else if ((m = /^@group(?:\s+(.+))?$/.exec(line))) {
+                        grpCur502 = String(m[1] || '').replace(/[^A-Za-z0-9 _-]/g, '').replace(/\s+/g, ' ').trim().slice(0, 32) || 'Calculation';   // V502
+                    }
                     else if ((m = /^@aux\s+([A-Za-z_][A-Za-z0-9_]*)\s*$/.exec(line))) {
                         if (!auxs498.includes(m[1])) auxs498.push(m[1]);   // V498
                     }
@@ -118319,14 +118364,15 @@ CE.registerModule('chart-engine-app', ['ce-engine', 'chart-engine-adapters', 'ce
                         let ms = null;
                         if (!mb) { const tm = /^@param\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(\S+)\s*(.*)$/.exec(line); if (tm && tm[2].indexOf('|') >= 0) ms = tm; }
                         if (mb) {
-                            params.push({ name: mb[1], label: (mb[3] || '').trim() || mb[1], default: mb[2] === 'true', type: 'bool', group: 'Calculation' });   // V497
+                            { const _o = { name: mb[1], label: _sh502(mb[3]).label || mb[1], default: mb[2] === 'true', type: 'bool', group: grpCur502 }; const _hh = _sh502(mb[3]).help; if (_hh) _o.help = _hh; params.push(_o); }   // V497 bool · V502 group/help
                         } else if (ms) {
                             const ch = ms[2].split('|').map((s) => s.trim().replace(/^['"]|['"]$/g, '')).filter((s) => s.length > 0);
                             const allNum = ch.every((s) => s.trim() !== '' && isFinite(Number(s)));
                             const opts = ch.map((s) => { const v = allNum ? Number(s) : s; return { value: v, label: String(v) }; });
-                            params.push({ name: ms[1], label: (ms[3] || '').trim() || ms[1], default: opts.length ? opts[0].value : '', type: 'select', options: opts, group: 'Calculation' });   // V497
+                            { const _o = { name: ms[1], label: _sh502(ms[3]).label || ms[1], default: opts.length ? opts[0].value : '', type: 'select', options: opts, group: grpCur502 }; const _hh = _sh502(ms[3]).help; if (_hh) _o.help = _hh; params.push(_o); }   // V497 select · V502 group/help
                         } else if ((m = pRe.exec(line))) {
-                            const p = { name: m[1], label: (m[9] || '').trim() || m[1], default: parseFloat(m[2]), group: 'Calculation' };
+                            const p = { name: m[1], label: _sh502(m[9]).label || m[1], default: parseFloat(m[2]), group: grpCur502 };
+                            { const _hh = _sh502(m[9]).help; if (_hh) p.help = _hh; }   // V502
                             const mn = m[3] !== undefined ? m[3] : m[6], mx = m[4] !== undefined ? m[4] : m[7], st = m[5] !== undefined ? m[5] : m[8];
                             if (mn !== undefined) p.min = parseFloat(mn);
                             if (mx !== undefined) p.max = parseFloat(mx);
@@ -118347,12 +118393,15 @@ CE.registerModule('chart-engine-app', ['ce-engine', 'chart-engine-adapters', 'ce
             };
             const _preset494 = _mini494([
                 '@indicator MamaX',
-                '@param fast = 0.5 [0.05, 1, 0.05] Fast limit',
-                '@param slow = 0.05 [0.01, 0.5, 0.01] Slow limit',
-                '@param div = 2 [1, 30, 0.5] FAMA slow divisor (2 = classic 0.5*alpha)',
-                '@param aSmooth = 0 [0, 40, 1] Alpha SuperSmoother length (0 = off)',
-                '@param hMode = 0 [0, 2, 1] Alpha engine: 0 homodyne delta-phase, 1 homodyne period-law, 2 FFT Hilbert window',
-                '@param fftWin = 128 [32, 512, 32] FFT window (engine 2 only)',
+                '@group Limits',
+                '@param fast = 0.5 [0.05, 1, 0.05] Fast limit | Mama alpha fast limit',
+                '@param slow = 0.05 [0.01, 0.5, 0.01] Slow limit | Mama alpha slow limit',
+                '@group FAMA',
+                '@param div = 2 [1, 30, 0.5] FAMA slow divisor | 2 = classic (0.5*alpha); higher = slower FAMA',
+                '@group Alpha engine',
+                '@param aSmooth = 0 [0, 40, 1] Alpha SuperSmoother length (0 = off) | Smooths the alpha curve itself',
+                '@param hMode = 0 [0, 2, 1] Alpha engine: 0 homodyne delta-phase, 1 homodyne period-law, 2 FFT Hilbert window | Mode 2 also needs fftWin (@requires)',
+                '@param fftWin = 128 [32, 512, 32] FFT window (engine 2 only) | Window length for the FFT Hilbert mode',
                 '@requires fftWin when hMode == 2',
                 'out mama = mamax(fast, slow, div, aSmooth, hMode, fftWin).mama',
                 'out fama = mamax(fast, slow, div, aSmooth, hMode, fftWin).fama',
@@ -136369,6 +136418,8 @@ function __uindReqVal494(tok) {   // V497: @requires literal → typed value
 function __uindParseDef494(text) {
   const errors = [];
   const def = { name: null, params: [], outputs: [], requires: [], aux: [], text: String(text || '') };   // V497: requires[] · V498: aux[]
+  let _curGroup = 'Calculation';   // V502: @group — following @params join this settings section (bare @group resets)
+  const _splitHelp = (rest) => { const s = String(rest || ''); const i = s.indexOf('|'); return i < 0 ? { label: s.trim(), help: '' } : { label: s.slice(0, i).trim(), help: s.slice(i + 1).trim().slice(0, 300) }; };   // V502: @param Label | help text
   const _num = '-?(?:\\d+\\.?\\d*|\\.\\d+)(?:[eE][+-]?\\d+)?';
   const _paramRe = new RegExp('^@param\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*=\\s*(' + _num + ')\\s*(?:\\[\\s*(?:(' + _num + ')\\s*\\.\\.\\s*(' + _num + ')(?:\\s+step\\s+(' + _num + '))?|(' + _num + ')\\s*,\\s*(' + _num + ')(?:\\s*,\\s*(' + _num + '))?)\\s*\\])?\\s*(.*)$');   // V494c — bracket accepts canonical DSL [min, max, step] AND [min..max step s]; groups: 3/4/5 range, 6/7/8 comma, 9 label
   const _outRe = /^(?:out|output)\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.+)$/;
@@ -136389,6 +136440,8 @@ function __uindParseDef494(text) {
       if (def.category) errors.push('line ' + (li + 1) + ': duplicate @category');
       def.category = String(m[1]).toLowerCase().replace(/[^a-z0-9 _-]/g, '').replace(/\s+/g, ' ').trim().slice(0, 24) || undefined;
       if (!def.category) errors.push('line ' + (li + 1) + ': @category needs a name (letters/digits)');
+    } else if ((m = /^@group(?:\s+(.+))?$/.exec(line))) {
+      _curGroup = String(m[1] || '').replace(/[^A-Za-z0-9 _-]/g, '').replace(/\s+/g, ' ').trim().slice(0, 32) || 'Calculation';   // V502
     } else if ((m = _auxRe.exec(line))) {
       if (def.aux.includes(m[1])) errors.push('line ' + (li + 1) + ': duplicate @aux ' + m[1]);
       else def.aux.push(m[1]);
@@ -136414,15 +136467,18 @@ function __uindParseDef494(text) {
       _pNames.add(nm);
       let p;
       if (_pb) {
-        p = { name: nm, label: (_pb[3] || '').trim() || nm, default: _pb[2] === 'true', type: 'bool', group: 'Calculation' };
+        p = { name: nm, label: _splitHelp(_pb[3]).label || nm, default: _pb[2] === 'true', type: 'bool', group: _curGroup };
+        { const _hh = _splitHelp(_pb[3]).help; if (_hh) p.help = _hh; }   // V502
       } else if (_ps) {
         const _choices = _ps[2].split('|').map((s) => s.trim().replace(/^['"]|['"]$/g, '')).filter((s) => s.length > 0);
         if (_choices.length < 2) { errors.push('line ' + (li + 1) + ': choice @param ' + nm + ' needs at least two values (a|b)'); return; }
         const _allNum = _choices.every((s) => s.trim() !== '' && isFinite(Number(s)));
         const _opts = _choices.map((s) => { const v = _allNum ? Number(s) : s; return { value: v, label: String(v) }; });
-        p = { name: nm, label: (_ps[3] || '').trim() || nm, default: _opts[0].value, type: 'select', options: _opts, group: 'Calculation' };
+        p = { name: nm, label: _splitHelp(_ps[3]).label || nm, default: _opts[0].value, type: 'select', options: _opts, group: _curGroup };
+        { const _hh = _splitHelp(_ps[3]).help; if (_hh) p.help = _hh; }   // V502
       } else {
-        p = { name: nm, label: (_pm[9] || '').trim() || nm, default: parseFloat(_pm[2]), group: 'Calculation' };
+        p = { name: nm, label: _splitHelp(_pm[9]).label || nm, default: parseFloat(_pm[2]), group: _curGroup };
+        { const _hh = _splitHelp(_pm[9]).help; if (_hh) p.help = _hh; }   // V502
         const _mn494 = _pm[3] !== undefined ? _pm[3] : _pm[6];
         const _mx494 = _pm[4] !== undefined ? _pm[4] : _pm[7];
         const _st494 = _pm[5] !== undefined ? _pm[5] : _pm[8];
@@ -136438,7 +136494,7 @@ function __uindParseDef494(text) {
       try { def.outputs.push({ name: nm, ast: __uindParseExpr494(m[2]) }); }
       catch (e) { errors.push('line ' + (li + 1) + ': cannot parse expression for out ' + nm + ' — ' + (e && e.message ? String(e.message).split('\n')[0] : e)); }
     } else {
-      errors.push('line ' + (li + 1) + ': unrecognized line (expected @indicator / @category / @param / @requires / @aux / out)');
+      errors.push('line ' + (li + 1) + ': unrecognized line (expected @indicator / @category / @param / @requires / @aux / @group / out)');
     }
   });
   if (!def.name) errors.push('missing @indicator Name line');
@@ -136494,7 +136550,7 @@ function __uindBrickDesc494(def) {
     description: 'User DSL composite indicator "' + def.name + '" — outputs: ' + def.outputs.map((o) => o.name).join(', ') + '.',
     category: def.category || 'composite', panelMode: 'overlay', color: palette[0],   // V495: @category section (still mirrored into the picker's Custom tab)
     tags: ['user', 'dsl', def.category || 'composite'],
-    params: def.params.map((p) => ({ name: p.name, label: p.label, default: p.default, min: p.min, max: p.max, step: p.step, type: p.type || 'number', options: p.options, group: p.group, requires: ((def.requires || []).find((r) => r.param === p.name)) || undefined })),   // V497
+    params: def.params.map((p) => ({ name: p.name, label: p.label, default: p.default, min: p.min, max: p.max, step: p.step, type: p.type || 'number', options: p.options, group: p.group, help: p.help, requires: ((def.requires || []).find((r) => r.param === p.name)) || undefined })),   // V497 · V502 help
     outputs: def.outputs.map((o, i) => { const _r = { name: o.name, label: o.name, color: palette[i % palette.length] }; if ((def.aux || []).includes(o.name)) { _r.aux = true; _r.optional = true; _r.defaultVisible = false; } return _r; }),   // V498 @aux
   };
 }
@@ -136535,12 +136591,15 @@ function unregisterUserIndicatorV494(name) {
 
 const USER_IND_PRESET_MAMAX_V494 = [
   '@indicator MamaX',
-  '@param fast = 0.5 [0.05, 1, 0.05] Fast limit',
-  '@param slow = 0.05 [0.01, 0.5, 0.01] Slow limit',
-  '@param div = 2 [1, 30, 0.5] FAMA slow divisor (2 = classic 0.5*alpha)',
-  '@param aSmooth = 0 [0, 40, 1] Alpha SuperSmoother length (0 = off)',
-  '@param hMode = 0 [0, 2, 1] Alpha engine: 0 homodyne delta-phase, 1 homodyne period-law, 2 FFT Hilbert window',
-  '@param fftWin = 128 [32, 512, 32] FFT window (engine 2 only)',
+  '@group Limits',
+  '@param fast = 0.5 [0.05, 1, 0.05] Fast limit | Mama alpha fast limit',
+  '@param slow = 0.05 [0.01, 0.5, 0.01] Slow limit | Mama alpha slow limit',
+  '@group FAMA',
+  '@param div = 2 [1, 30, 0.5] FAMA slow divisor | 2 = classic (0.5*alpha); higher = slower FAMA',
+  '@group Alpha engine',
+  '@param aSmooth = 0 [0, 40, 1] Alpha SuperSmoother length (0 = off) | Smooths the alpha curve itself',
+  '@param hMode = 0 [0, 2, 1] Alpha engine: 0 homodyne delta-phase, 1 homodyne period-law, 2 FFT Hilbert window | Mode 2 also needs fftWin (@requires)',
+  '@param fftWin = 128 [32, 512, 32] FFT window (engine 2 only) | Window length for the FFT Hilbert mode',
   '@requires fftWin when hMode == 2',
   'out mama = mamax(fast, slow, div, aSmooth, hMode, fftWin).mama',
   'out fama = mamax(fast, slow, div, aSmooth, hMode, fftWin).fama',
