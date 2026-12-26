@@ -1,4 +1,6 @@
 <!DOCTYPE html>
+<!-- V521 — ANTI-KILL AUDIO: ПЕРЕНОС В ОБЩИЕ НАСТРОЙКИ (Advanced) + РАБОЧИЙ ANDROID-ВАРИАНТ (запрос: «Инвент жрёт ещё больше батареи, так что аудио неважно. Сделай эту настройку не в инвенте, а в общих настройках, эдварсед. Посмотри в инете ещё хаки, иногда бывают неочевидные»). НАХОДКИ ВЕБ-ИССЛЕДОВАНИЯ: ① WebAudio-осциллятор с gain~0 НЕ считается для Chrome «audible» («Silent audio streams do not grant exemptions» — Chrome DevRel) — V520-вариант был слаб. ② Рабочий андроид-путь: HTMLAudioElement играет >5с near-silent клип (volume ~0.01-0.05, НЕ muted) → Chrome показывает media-нотификацию и держит tab в media foreground service, такой таб убивают заметно позже; полностью тихий (silent) клип НЕ работает — нужны ненулевые сэмплы. ③ Разрывы между треками убивают foreground service (gap в playback) — поэтому loop одним элементом без ended-перезапуска. ④ _liveFinalScore-урок V519 неприменим; Web Lock по-прежнему только anti-freeze (Chrome 133 Energy Saver exemptions: audio/video conferencing через getUserMedia/RTC, Web Lock, IDB-блокировки — первые требуют пермишенов камеры/микрофона, отвергнуто). ЧТО СДЕЛАНО: настройка «Anti-kill audio» ПЕРЕНЕСЕНА из Invent settings в общие Settings → Advanced (hub V373, кнопка btn-antikill-audio, LS-ключ ce_ant_kill_audio_v1, ДЕФОЛТ ВКЛ — батарея на фоне Инвента несущественна); Invent-чип и cfg.antiKillAudio удалены (старт читает общий флаг, absent = ON); __dslSilentAudioV520 переписан на <audio> loop с рантайм-генерацией 6с near-silent WAV (440 Гц, амплитуда 2%, volume 0.02, MediaSession metadata+playbackState). НЕ ТРОНУТО: Wake Lock, чекпоинт-флаши, поиск. -->
+<!-- V520 — ANTI-KILL ПАКЕТ (запрос: «есть ли способы заставить вкладку или даже полностью свёрнутый браузер на андроиде не убивать вкладку в памяти? Нужен хак или обход»). ЧЕСТНО: запретить ОС/Chrome убивать вкладку нельзя — такого API нет; Web Lock V401 защищает от FREEZE (заморозки скрытой вкладки), но НЕ от KILL (убийства процесса под давлением памяти). Что сделано: ① Wake Lock (navigator.wakeLock 'screen') на время ранов Лабы: hold рядом с keepalive-acquire (single+pool), release рядом с release; при возврате во вкладку — re-request (ОС отпускает лок при hidden). Пока экран горит, вкладка в высшем приоритете выживания. ② Silent-audio анти-килл (тумблер «Anti-kill audio» в Invent settings, по умолчанию ВЫКЛ): после жеста Start стартует inaudible осциллятор (gain 0.0005) — Chrome считает вкладку «играющей медиа» и убивает её заметно позже остальных; жрёт батарею, гарантий нет; стоп при финале/stop рана. ③ Форс-чекпоинт Invent-рана на visibilitychange→hidden в дополнение к pagehide (периодические сейвы с троттлом 3с + авто-резюм на буте уже были — теперь и скрытие вкладки сеивит синхронно в localStorage). НЕ ТРОНУТО: поиск, воркеры, Web Lock, формулы очков. -->
 <!-- V519 — LIVE-BOARD ОЧКИ И ПОРЯДОК (жалоба: «в инвенте в лайве стратегии в списке не по очкам расположены — положительное, потом отрицательное, потом опять положительное; очки неправильные: хорошие метрики имеют очко меньше, чем стратегии с отр. PnL»). ДИАГНОЗ (по коду): ① ПОРЯДОК: V489 round-robin в drawBoard перемешивал лайв-строки по семействам (лучшая каждой семьи первой) — список ВЫГЛЯДЕЛ несортированным по очкам, а номер строки = позиция показа, не ранг. ② ОЧКИ vs МЕТРИКИ: в лайве пилюли показывают FULL-период (V431 sweep прикладывает e.full), а число очков = fitness поискового окна (finalScore ставится только финальным рескором в конце рана) — две разные шкалы рядом, отсюда «хорошие метрики — низкие очки». ФИКС: (а) движок — _liveFinalScore(tgt) в ОБОИХ местах прикладывания full (push-refresh топ-3 и лайв-sweep): finalScore считается той же формулой рескора (PnL-режим: totalPnl − max(0,DD−12)·1.2; winrate-режим: labWinrateScore; smoothMode>0 — тот же shapeFactor) по тем же статам, что показывают пилюли (multi-coin: weighted PnL + max DD по корзине, как в рескоре); (б) UI drawBoard — round-robin УБРАН, строгая сортировка по отображаемому числу очков (finalScore ?? fitness, null/NaN вниз) ДО группировки скелетов (V440-группировка остаётся — она и решает «все чайкины» без поломки порядка; разнообразие сохраняет сам payload с niche-резервуаром V493); (в) попутно гард от ДВОЙНОГО fragile-дисконта ×0.75 (_fsFragileCut): на возобновлённых ранах рескрор и verifyPlateaus могли применить ×0.75 дважды. НЕ ТРОНУТО: поиск, labLivePoolBoard payload, финальный порядок фьюжна (уже по finalScore), формулы рескора. -->
 <!-- V518 — ФИКС LIQCONFM + УБОРКА LIQMOM + VPOC + OI MOMENTUM (запрос: «liqconfm ничем не отличается от lqm. Lmom бесполезен. Может есть какие индикаторы что зависят от OI или волюм профиля. Или вольюм профиля по oi»). ДИАГНОСТИКА diag_v518.js ПОДТВЕРДИЛА ЖАЛОБУ: старая liqconfm = corr 1.00 с liqfm на всех режимах (в тренде обе насыщены ±100). ПЕРЕДЕЛКА liqconfm: семантика изменена на «agreement meter» — 100*tanh(zPrice)*tanh(zVolume): +100 сильное согласие цены и объёма (в любую сторону), −100 сильное расхождение (дивергенция), 0 — один из них плоский; zVolume считается по ЧИСТОМУ объёму (оборот содержит цену — произведение на обороте всегда положительно, проверено в diag). Имя/код 150/250 сохранены, кэш-ключ поднят liqconf518_, подпись кирпича = «Liq Agreement». НАПРАВЛЕННОЕ подтверждение («только подтверждённый импульс») в diag (gated/min) дало corr 0.6-1.0 с liqfm — в подтверждённых трендах оно неизбежно совпадает с liqfm, поэтому выбран честный agreement-meter. LIQMOM: кирпич УБРАН с канваса и из подборки (вердикт пользователя «бесполезен»), gen-шаблон и tmap-запись удалены; геттер+dispatch+KNOWN оставлены для Lab-совместимости сохранённых стратегий. НОВЫЙ VPOC (код 154/254): скользящий вольюм-профиль окна W по B бинов (объём бара распределяется по бинам, перекрытым [low,high], пропорционально); POC = бин максимума, VA расширением от POC до 70%; осциллятор 100*tanh((close−POC)/max(VAwidth, binW)) — на плоской цене ровно 0. Концепция POC Value Area Oscillator (TradingView 2026), формула своя. НОВЫЙ OIMOMENTUM: чарт-aux-кирпич (категория composite, как openinterest) — осциллятор роста OI по Binance openInterestHist: z-scored ΔlogOI за окно точек ×100 tanh (Hong & Yogo 2012: рост OI предсказывает доходности). В ЛАБУ OI СЕЙЧАС НЕ ДОХОДИТ: свечи датасетов — чистый OHLCV, поля oi нет ни в одном пути (проверено: маппинг data.arr→ohlcv, пул-воркеры), подмешивание OI в датасеты = отдельная задача; геттеры OI в Lab не делались, чтобы не плодить мёртвые линии. Напомню: «вольюм профиля по oi» УЖЕ ЕСТЬ — системный Volume Profile, режим OI (кнопка ⇄ циклит volume→oi→cvd-perp→cvd-spot; профиль строится по ΔOI по свечам, V423). Время: vpoc 240/24 на 4000 барах — 22 мс, liqconfm — 3 мс. НЕ ТРОНУТО: все коды/ключи V516-V517 кроме liqconfm (семантика+ключ) и удаления liqmom-кирпича. -->
 <!-- V517 — ВАРИАЦИИ LIQFM + КЛЮЧИ К «НЕДОДЕЛАННЫМ» СТАТЬЯМ (запрос: «Liq fm неплох. Можешь сделать еще вариации. Так же можешь поискать ключи, как делать остальные что ты не смог по абстрактам»). НАЙДЕННЫЕ КЛЮЧИ: ① Wu & Xiong 2025 (QFE, открытый полный текст) — точные формулы FTD из линии Ву (Wu et al. 2018 trend entropy dimension, которой пользуется Yan et al. 2024): L(R)=Σ|P_{i+R}−P_i|, L+/L− по знаку приращения, D=1−slope(log L vs log R), фазы momentum lifecycle по сравнению D+/D−/D с порогом 1.5. ② Sevastjanov et al. 2025 (ScienceDirect section-snippet): фрагмент определения PPPL — «if Open_t ≤ Close_t then PP_t = Close_t − Open_t is the maximum [possible profit]» — реализован pppl как доля профит-потенциала тел в окне. ③ Li et al.: вторичная литература подтверждает MF-DCCA именно между лог-доходностями и вариациями логарифма объёма (наш vphurst на тех же входах; описание уточнено). ④ Alijani: полное имя Market Efficiency Independence Index; PDF препринта за SSRN bot-wall (Delivery.cfm отдаёт HTML) — направление нормализации проверить не удалось, формулу MEII не менял, честно подписал в описании. НОВЫЕ ЭКСПЕРИМЕНТАЛЬНЫЕ КИРПИЧИ (прототипы diag_v517.js на режимах iid/trend/voltrend/chop; liqvofm и liqfdm отсеяны как дубли liqfm с corr 1.00): liqftdm — FTD по Ву–Сюну на лог-обороте: направленный D (D+ при mom≥0, D− при mom<0) фактором (2−D); liqconfm — импульс, подтверждённый корреляцией доходность↔ΔlogT (в chop глушится с ±75 до ±29); liqentm — перестановочная энтропия (m=3) лог-оборота фактором 1.6(1−PE): говорит только при упорядоченной ликвидности; liqmom — чистый ликвидный импульс (ΔlogT z-scored × собственный Херст) — следует за фазами объёма даже без цены; pppl — доля Σbull(Close−Open)/Σ|Close−Open| за N, −100..100, якоря: все бычьи тела = +100, все медвежьи = −100. ПОВЕРХНОСТЬ как V516: геттеры XS (_ftd516/_peNorm516 хелперы), кирпичи experimental, _PICKER_SHORT, KNOWN, _OP_BSV 149-153, _OP_DISPATCH 249-253, resolveSeriesValue, кейсы БСВ/скаляр + зеркала, tmap, 5 gen_*-шаблонов (experimental:true). Время на 4000 барах ≤16 мс. НЕ ТРОНУТО: формулы V516 (только текстовые уточнения описаний vphurst/meii), все id/ключи кэшей V516. -->
@@ -91576,6 +91578,7 @@ const TOOLBAR_ARIA_LABELS = {
     'btn-cache-stats':  'Show cache statistics',
     'btn-portfolio':    'Portfolio — live balances, positions & orders (needs API keys)',
     'btn-pf-sim':       'Toggle portfolio simulation (default OFF)',
+    'btn-antikill-audio': 'Toggle the anti-kill near-silent Lab tone (default ON)',   // V521
     'btn-api-keys':     'Exchange API keys manager (Bybit / Bitunix)',
     'btn-exch-pf':      'Live portfolio — exchange balances & positions',
     'btn-cache-clear':  'Clear all cached candles',
@@ -92294,6 +92297,11 @@ class ChartFactory {
         _addBodyBtn(bodyAdv, ['btn-lock',        'Lock: OFF',    { bg: '#5d4037' }]);
         _addBodyBtn(bodyAdv, ['btn-y-smooth',    'Y Smooth: OFF']);
         _addBodyBtn(bodyAdv, ['btn-dev-mode',    'Dev']);
+        // V521 — anti-kill silent audio moved here from the Invent settings
+        //   (user call; battery is a non-issue next to the Lab itself, so
+        //   the default is ON — LS absent = on, only an explicit '0' = off)
+        const _akAudioInitial = (() => { try { return localStorage.getItem('ce_ant_kill_audio_v1') !== '0'; } catch (_) { return true; } })();
+        _addBodyBtn(bodyAdv, ['btn-antikill-audio', 'Anti-kill audio: ' + (_akAudioInitial ? 'ON' : 'OFF'), { active: _akAudioInitial }]);
 
         // ─── Section: Theme ─── (V50: multi-theme support)
         const bodyTheme = _mkSetBody('theme', 'Theme');
@@ -92488,6 +92496,30 @@ class ChartFactory {
                 if (!on) { try { window.PaperPortfolio && window.PaperPortfolio.close(); } catch (_) {} }
                 _pfSimSyncAll(on);
                 try { showToast(on ? '💼 Portfolio simulation ON' : 'Portfolio simulation OFF'); } catch (_) {}
+            });
+        }
+
+        // V521 — anti-kill audio toggle (Advanced section): flips
+        //   'ce_ant_kill_audio_v1'; the Lab Start reads it (absent = ON).
+        //   Deliberately NOT in CLOSE_ROLES: the modal stays open (toggle).
+        const akBtn = toolbarDiv.querySelector('[data-role="btn-antikill-audio"]');
+        if (akBtn) {
+            const _akRead = () => {
+                try { return localStorage.getItem('ce_ant_kill_audio_v1') !== '0'; } catch (_) { return true; }
+            };
+            const _akSyncAll = (on) => {
+                document.querySelectorAll('[data-role="btn-antikill-audio"]').forEach(b => {
+                    b.textContent = 'Anti-kill audio: ' + (on ? 'ON' : 'OFF');
+                    b.classList.toggle('active', on);
+                    b.setAttribute('aria-pressed', on ? 'true' : 'false');
+                });
+            };
+            akBtn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                const on = !_akRead();
+                try { localStorage.setItem('ce_ant_kill_audio_v1', on ? '1' : '0'); } catch (_) {}
+                _akSyncAll(on);
+                try { showToast(on ? 'Anti-kill audio ON — Lab runs play a near-silent tone' : 'Anti-kill audio OFF'); } catch (_) {}
             });
         }
 
@@ -177537,6 +177569,7 @@ window.__dslTabsV376 = (function () {
             RT.notify();
             // V401 — hold the anti-freeze Web Lock while the run lives
             try { window.__dslLabKeepaliveV401.acquire(); } catch (_) {}
+            try { window.__dslWakeLockV520.hold(); } catch (_) {}   // V520
             _labSetButtons(true);
             try { q('#dsl-lab-progwrap').style.display = ''; } catch (_) {}
             out.innerHTML = '<div class="ind-dsl-hint">Inventing strategies…</div>';
@@ -177577,6 +177610,7 @@ window.__dslTabsV376 = (function () {
                 if (RT.jobSingle === jobLocal) RT.jobSingle = null;
                 // V401 — run over → the tab may freeze again
                 try { window.__dslLabKeepaliveV401.release(); } catch (_) {}
+                try { window.__dslWakeLockV520.release(); window.__dslSilentAudioV520.stop(); } catch (_) {}   // V520
                 try { document.removeEventListener('visibilitychange', _onVisS); } catch (_) {}   // V432
                 _labSetButtons(false);
             }
@@ -177649,6 +177683,7 @@ window.__dslTabsV376 = (function () {
             RT.notify();
             // V401 — hold the anti-freeze Web Lock while the run lives
             try { window.__dslLabKeepaliveV401.acquire(); } catch (_) {}
+            try { window.__dslWakeLockV520.hold(); } catch (_) {}   // V520
             _labSetButtons(true);
             try { q('#dsl-lab-progwrap').style.display = ''; } catch (_) {}
             out.innerHTML = '<div class="ind-dsl-hint">Inventing strategies — ' + threads + ' worker shards…</div>';
@@ -177908,6 +177943,7 @@ window.__dslTabsV376 = (function () {
             try { _labScheduleIdleKill(); } catch (_) {}   // V442 — free the workers 120s after the run
             // V401 — run over → the tab may freeze again
             try { window.__dslLabKeepaliveV401.release(); } catch (_) {}
+            try { window.__dslWakeLockV520.release(); window.__dslSilentAudioV520.stop(); } catch (_) {}   // V520
             try { document.removeEventListener('visibilitychange', job._onVis); } catch (_) {}
             if (job._bootT) { clearTimeout(job._bootT); job._bootT = null; }
             if (job._silenceT) { clearInterval(job._silenceT); job._silenceT = null; }   // V490
@@ -178042,6 +178078,7 @@ window.__dslTabsV376 = (function () {
             if (RT.status === 'running') { _syncFromRT(); return; }
             try { RT.paused = false; } catch (_) {}   // V509 — a fresh run starts unpaused
             saveCfg();
+            try { const _akOn = (() => { try { return localStorage.getItem('ce_ant_kill_audio_v1') !== '0'; } catch (_) { return true; } })(); if (_akOn) window.__dslSilentAudioV520.start(); } catch (_) {}   // V521 — general Advanced setting (default ON), inside the click gesture
             // V401 — AUTO-RESUME uses the checkpoint's OWN dataset snapshot:
             // the freshly re-loaded chart may carry a different bar count
             // («количество свечей может поменяться самовольно») — the resumed
@@ -179000,6 +179037,109 @@ window.__dslLabKeepaliveV401 = {
     },
 };
 
+// ═══ V520: ANTI-KILL helpers — Wake Lock + silent audio ═══
+// The OS still wins (there is no "never kill me" API), but these two
+// raise the tab's survival priority: a held screen wake lock keeps the
+// device awake while the tab is visible (foreground = killed last), and
+// a playing (inaudible) audio stream makes Chrome treat the tab as
+// active media (killed much later than silent tabs). Best-effort only.
+window.__dslWakeLockV520 = {
+    _want: false, _sentinel: null, _pending: false,
+    hold() {
+        this._want = true;
+        this._request();
+    },
+    release() {
+        this._want = false;
+        try { if (this._sentinel) this._sentinel.release(); } catch (_) {}
+        this._sentinel = null;
+    },
+    _request() {
+        if (this._sentinel || this._pending) return;
+        try {
+            if (typeof navigator === 'undefined' || !navigator.wakeLock || !navigator.wakeLock.request) return;
+            this._pending = true;
+            const wl = navigator.wakeLock.request('screen');
+            if (wl && typeof wl.then === 'function') {
+                wl.then((sn) => {
+                    this._pending = false;
+                    if (!this._want) { try { sn.release(); } catch (_) {} return; }
+                    this._sentinel = sn;
+                    try {
+                        if (sn.addEventListener) sn.addEventListener('release', () => { if (this._sentinel === sn) this._sentinel = null; });
+                    } catch (_) {}
+                }).catch(() => { this._pending = false; });
+            } else this._pending = false;
+        } catch (_) { this._pending = false; }
+    },
+};
+// The OS auto-releases the wake lock when the tab hides; re-acquire on
+// return while a run is still live (standard WakeLock pattern).
+document.addEventListener('visibilitychange', () => {
+    try {
+        const w = window.__dslWakeLockV520;
+        if (w && !document.hidden && w._want && !w._sentinel) w._request();
+    } catch (_) {}
+});
+window.__dslSilentAudioV520 = {
+    _el: null, _url: null,
+    // V521 — generated 6s near-silent WAV (16-bit PCM mono 22050 Hz, a
+    // faint 440 Hz sine at ~2% amplitude). Chrome only treats a tab as
+    // "audible" when an actual media element plays non-muted audio —
+    // a WebAudio oscillator at ~0 gain does NOT count ("silent audio
+    // streams do not grant exemptions", Chrome DevRel). A >5s clip
+    // additionally raises an Android media notification, and the tab
+    // is kept alive by Chrome's media foreground service — the
+    // reliable anti-kill route on Android. loop= keeps playback
+    // gapless (a gap drops the foreground service).
+    _makeUrl() {
+        try {
+            const sr = 22050, dur = 6, n = sr * dur;
+            const buf = new ArrayBuffer(44 + n * 2);
+            const v = new DataView(buf);
+            const wstr = (o, str) => { for (let i = 0; i < str.length; i++) v.setUint8(o + i, str.charCodeAt(i)); };
+            wstr(0, 'RIFF'); v.setUint32(4, 36 + n * 2, true); wstr(8, 'WAVE');
+            wstr(12, 'fmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true);
+            v.setUint16(22, 1, true); v.setUint32(24, sr, true);
+            v.setUint32(28, sr * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+            wstr(36, 'data'); v.setUint32(40, n * 2, true);
+            for (let i = 0; i < n; i++) {
+                v.setInt16(44 + i * 2, Math.round(Math.sin(2 * Math.PI * 440 * i / sr) * 655), true);
+            }
+            return URL.createObjectURL(new Blob([v], { type: 'audio/wav' }));
+        } catch (_) { return null; }
+    },
+    start() {
+        try {
+            if (this._el) {
+                const p = this._el.play();
+                if (p && p.catch) p.catch(() => {});
+                return;
+            }
+            const url = this._makeUrl();
+            if (!url) return;
+            const el = new Audio(url);
+            el.loop = true;
+            el.volume = 0.02;
+            this._url = url; this._el = el;
+            const p = el.play();
+            if (p && p.catch) p.catch(() => {});
+            try {
+                if (navigator.mediaSession) {
+                    navigator.mediaSession.metadata = new MediaMetadata({ title: 'Lab anti-kill tone', artist: 'ChartEx' });
+                    navigator.mediaSession.playbackState = 'playing';
+                }
+            } catch (_) {}
+        } catch (_) {}
+    },
+    stop() {
+        try { if (this._el) this._el.pause(); } catch (_) {}
+        try { if (this._url) URL.revokeObjectURL(this._url); } catch (_) {}
+        this._el = null; this._url = null;
+        try { if (navigator.mediaSession) navigator.mediaSession.playbackState = 'none'; } catch (_) {}
+    },
+};
+
 // ═══ V401: RUN DATASET SNAPSHOT — the resume uses the ORIGINAL candles ═══
 // «когда инвент возобновляется, количество свечей может поменяться
 // самовольно» — after a crash/reload the chart re-loads from the feed and
@@ -179127,6 +179267,19 @@ Object.assign(window.__dslRunCkptV399, {
 // the next throttled tick; the last progress post carries everything needed.
 window.addEventListener('pagehide', () => {
     try {
+        const collect = window.__dslLabCkptCollectV399;
+        if (typeof collect !== 'function') return;
+        const snap = collect();
+        if (snap) window.__dslRunCkptV399.save(snap, true);
+    } catch (_) {}
+});
+// V520 — same forced flush when the tab becomes hidden: Android often
+// discards a background tab without a reliable pagehide (process kill),
+// and graceful discards may fire visibilitychange-hidden first. The
+// store is synchronous localStorage, so this completes before any kill.
+document.addEventListener('visibilitychange', () => {
+    try {
+        if (!document.hidden) return;
         const collect = window.__dslLabCkptCollectV399;
         if (typeof collect !== 'function') return;
         const snap = collect();
