@@ -96073,7 +96073,7 @@ class ChartFactory {
                    '@param slow = 0.05 [0.01, 0.5, 0.01] Slow limit',
                    '@param div = 2 [1, 30, 0.5] FAMA slow divisor (2 = classic 0.5*alpha)',
                    '@param aSmooth = 0 [0, 40, 1] Alpha SuperSmoother length (0 = off)',
-                   '@param hMode = 0|1|2 Alpha engine | 0 = homodyne delta-phase\\n1 = homodyne period-law\\n2 = FFT Hilbert window — needs fftWin (@requires)',
+                   '@param hMode = 0:"homodyne delta-phase"|1:"homodyne period-law"|2:"FFT Hilbert window" Alpha engine | 0 = homodyne delta-phase\\n1 = homodyne period-law\\n2 = FFT Hilbert window — needs fftWin (@requires)',
                    '@param fftWin = 128 [32, 512, 32] FFT window (engine 2 only)',
                    '@requires fftWin when hMode == 2',
                    'out mama = mamax(fast, slow, div, aSmooth, hMode, fftWin).mama',
@@ -96117,7 +96117,7 @@ class ChartFactory {
                                 '<div class="ind-uind-cheat-group">Parameters — become the settings panel</div>' +
                                 '<div class="ind-uind-cheat-row"><code>@param fast = 0.5 [0.05, 1, 0.05] Label</code><span>number with range and label</span></div>' +
                                 '<div class="ind-uind-cheat-row"><code>@param flag = true Label</code><span>checkbox — automatic: just write true/false as the default, no special directive</span></div>' +
-                                '<div class="ind-uind-cheat-row"><code>@param mode = a|b|c Label</code><span>dropdown (all-numeric stays numeric)</span></div>' +
+                                '<div class="ind-uind-cheat-row"><code>@param hMode = 0:"delta phase"|1:"period law"|2:"FFT window" Alpha engine</code><span>dropdown — value stays numeric, "label" is what the list shows (quotes allow spaces)</span></div>' +
                                 '<div class="ind-uind-cheat-row"><code>@param fast = 12 [2, 100, 1] Fast | longer = smoother</code><span>after the label, | text is the parameter description — a ? button by the label opens it in settings; \\n inside = line break in the popup</span></div>' +
                                 '<div class="ind-uind-cheat-row"><code>@group Alpha engine</code><span>every following @param joins this collapsible settings section (until the next @group)</span></div>' +
                                 '<div class="ind-uind-cheat-row"><code>@requires fftWin when hMode == 2</code><span>dependent setting inactive until the condition holds</span></div>' +
@@ -118352,6 +118352,7 @@ CE.registerModule('chart-engine-app', ['ce-engine', 'chart-engine-adapters', 'ce
             const _mini494 = (txt) => {
                 let nm = null, cat494 = null, grpCur502 = 'Calculation'; const params = [], outputs = [], reqs494 = [], auxs498 = [];   // V495 cat494 / V497 reqs494 / V498 auxs498 / V502 @group
                 const _rv494 = (tok) => tok === 'true' ? true : tok === 'false' ? false : (String(tok).trim() !== '' && isFinite(Number(tok)) ? Number(tok) : String(tok).replace(/^['"]|['"]$/g, ''));   // V497 (local copy — engine block not parsed yet)
+                const _splitChoices506 = (tok) => { const out = []; let cur = '', q = null; for (const ch of String(tok)) { if (q) { cur += ch; if (ch === q) q = null; } else if (ch === '"' || ch === "'") { q = ch; cur += ch; } else if (ch === '|') { out.push(cur); cur = ''; } else cur += ch; } out.push(cur); return out.map((s) => { const t = s.trim(); let ci = -1, qq = null; for (let i = 0; i < t.length; i++) { const c = t[i]; if (qq) { if (c === qq) qq = null; } else if (c === '"' || c === "'") qq = c; else if (c === ':') { ci = i; break; } } const v = (ci < 0 ? t : t.slice(0, ci)).trim().replace(/^['"]|['"]$/g, ''); const l = ci < 0 ? '' : t.slice(ci + 1).trim().replace(/^['"]|['"]$/g, ''); return { v, l }; }).filter((x) => x.v.length > 0); };   // V506: choice items value[:label] (quotes respected) — label shows in dropdown, value stays typed
                 const _sh502 = (rest) => { const s = String(rest || ''); const i = s.indexOf('|'); return i < 0 ? { label: s.trim(), help: '' } : { label: s.slice(0, i).trim(), help: s.slice(i + 1).trim().slice(0, 300).replace(/\\n/g, '\n') }; };   // V504: \n in help = line break in the popup   // V502: @param Label | help (local copy)
                 const num = '-?(?:\\d+\\.?\\d*|\\.\\d+)(?:[eE][+-]?\\d+)?';
                 const pRe = new RegExp('^@param\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*=\\s*(' + num + ')\\s*(?:\\[\\s*(?:(' + num + ')\\s*\\.\\.\\s*(' + num + ')(?:\\s+step\\s+(' + num + '))?|(' + num + ')\\s*,\\s*(' + num + ')(?:\\s*,\\s*(' + num + '))?)\\s*\\])?\\s*(.*)$');
@@ -118372,13 +118373,13 @@ CE.registerModule('chart-engine-app', ['ce-engine', 'chart-engine-adapters', 'ce
                     else if (line.startsWith('@param')) {
                         const mb = /^@param\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(true|false)\b\s*(.*)$/.exec(line);
                         let ms = null;
-                        if (!mb) { const tm = /^@param\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(\S+)\s*(.*)$/.exec(line); if (tm && tm[2].indexOf('|') >= 0) ms = tm; }
+                        if (!mb) { const tm = /^@param\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*((?:[^\s"]|"[^"]*")+)\s*(.*)$/.exec(line); if (tm && tm[2].indexOf('|') >= 0) ms = tm; }   // V506: quoted labels with spaces
                         if (mb) {
                             { const _o = { name: mb[1], label: _sh502(mb[3]).label || mb[1], default: mb[2] === 'true', type: 'bool', group: grpCur502 }; const _hh = _sh502(mb[3]).help; if (_hh) _o.help = _hh; params.push(_o); }   // V497 bool · V502 group/help
                         } else if (ms) {
-                            const ch = ms[2].split('|').map((s) => s.trim().replace(/^['"]|['"]$/g, '')).filter((s) => s.length > 0);
-                            const allNum = ch.every((s) => s.trim() !== '' && isFinite(Number(s)));
-                            const opts = ch.map((s) => { const v = allNum ? Number(s) : s; return { value: v, label: String(v) }; });
+                            const ch = _splitChoices506(ms[2]);   // V506: value[:label] items
+                            const allNum = ch.every((x) => x.v.trim() !== '' && isFinite(Number(x.v)));
+                            const opts = ch.map((x) => { const v = allNum ? Number(x.v) : x.v; return { value: v, label: x.l || String(v) }; });
                             { const _o = { name: ms[1], label: _sh502(ms[3]).label || ms[1], default: opts.length ? opts[0].value : '', type: 'select', options: opts, group: grpCur502 }; const _hh = _sh502(ms[3]).help; if (_hh) _o.help = _hh; params.push(_o); }   // V497 select · V502 group/help
                         } else if ((m = pRe.exec(line))) {
                             const p = { name: m[1], label: _sh502(m[9]).label || m[1], default: parseFloat(m[2]), group: grpCur502 };
@@ -118410,7 +118411,7 @@ CE.registerModule('chart-engine-app', ['ce-engine', 'chart-engine-adapters', 'ce
                 '@param div = 2 [1, 30, 0.5] FAMA slow divisor | 2 = classic (0.5*alpha); higher = slower FAMA',
                 '@group Alpha engine',
                 '@param aSmooth = 0 [0, 40, 1] Alpha SuperSmoother length (0 = off) | Smooths the alpha curve itself',
-                '@param hMode = 0|1|2 Alpha engine | 0 = homodyne delta-phase\\n1 = homodyne period-law\\n2 = FFT Hilbert window — needs fftWin (@requires)',
+                '@param hMode = 0:"homodyne delta-phase"|1:"homodyne period-law"|2:"FFT Hilbert window" Alpha engine | 0 = homodyne delta-phase\\n1 = homodyne period-law\\n2 = FFT Hilbert window — needs fftWin (@requires)',
                 '@param fftWin = 128 [32, 512, 32] FFT window (engine 2 only) | Window length for the FFT Hilbert mode',
                 '@requires fftWin when hMode == 2',
                 'out mama = mamax(fast, slow, div, aSmooth, hMode, fftWin).mama',
@@ -136427,6 +136428,7 @@ function __uindReqVal494(tok) {   // V497: @requires literal → typed value
 function __uindParseDef494(text) {
   const errors = [];
   const def = { name: null, params: [], outputs: [], requires: [], aux: [], text: String(text || '') };   // V497: requires[] · V498: aux[]
+  const _splitChoices506 = (tok) => { const out = []; let cur = '', q = null; for (const ch of String(tok)) { if (q) { cur += ch; if (ch === q) q = null; } else if (ch === '"' || ch === "'") { q = ch; cur += ch; } else if (ch === '|') { out.push(cur); cur = ''; } else cur += ch; } out.push(cur); return out.map((s) => { const t = s.trim(); let ci = -1, qq = null; for (let i = 0; i < t.length; i++) { const c = t[i]; if (qq) { if (c === qq) qq = null; } else if (c === '"' || c === "'") qq = c; else if (c === ':') { ci = i; break; } } const v = (ci < 0 ? t : t.slice(0, ci)).trim().replace(/^['"]|['"]$/g, ''); const l = ci < 0 ? '' : t.slice(ci + 1).trim().replace(/^['"]|['"]$/g, ''); return { v, l }; }).filter((x) => x.v.length > 0); };   // V506: choice items value[:label] (quotes respected) — label shows in dropdown, value stays typed
   let _curGroup = 'Calculation';   // V502: @group — following @params join this settings section (bare @group resets)
   const _splitHelp = (rest) => { const s = String(rest || ''); const i = s.indexOf('|'); return i < 0 ? { label: s.trim(), help: '' } : { label: s.slice(0, i).trim(), help: s.slice(i + 1).trim().slice(0, 300).replace(/\\n/g, '\n') }; };   // V504: \n in help = line break in the popup   // V502: @param Label | help text
   const _num = '-?(?:\\d+\\.?\\d*|\\.\\d+)(?:[eE][+-]?\\d+)?';
@@ -136466,7 +136468,7 @@ function __uindParseDef494(text) {
       const _pb = /^@param\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(true|false)\b\s*(.*)$/.exec(line);
       let _ps = null;
       if (!_pb) {
-        const _tok497 = /^@param\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(\S+)\s*(.*)$/.exec(line);
+        const _tok497 = /^@param\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*((?:[^\s"]|"[^"]*")+)\s*(.*)$/.exec(line);   // V506: token may contain quoted labels with spaces
         if (_tok497 && _tok497[2].indexOf('|') >= 0) _ps = _tok497;
       }
       const _pm = (!_pb && !_ps) ? _paramRe.exec(line) : null;
@@ -136479,10 +136481,10 @@ function __uindParseDef494(text) {
         p = { name: nm, label: _splitHelp(_pb[3]).label || nm, default: _pb[2] === 'true', type: 'bool', group: _curGroup };
         { const _hh = _splitHelp(_pb[3]).help; if (_hh) p.help = _hh; }   // V502
       } else if (_ps) {
-        const _choices = _ps[2].split('|').map((s) => s.trim().replace(/^['"]|['"]$/g, '')).filter((s) => s.length > 0);
-        if (_choices.length < 2) { errors.push('line ' + (li + 1) + ': choice @param ' + nm + ' needs at least two values (a|b)'); return; }
-        const _allNum = _choices.every((s) => s.trim() !== '' && isFinite(Number(s)));
-        const _opts = _choices.map((s) => { const v = _allNum ? Number(s) : s; return { value: v, label: String(v) }; });
+        const _items506 = _splitChoices506(_ps[2]);
+        if (_items506.length < 2) { errors.push('line ' + (li + 1) + ': choice @param ' + nm + ' needs at least two values (a|b)'); return; }
+        const _allNum = _items506.every((x) => x.v.trim() !== '' && isFinite(Number(x.v)));
+        const _opts = _items506.map((x) => { const v = _allNum ? Number(x.v) : x.v; return { value: v, label: x.l || String(v) }; });   // V506: label shown in dropdown, value stays typed
         p = { name: nm, label: _splitHelp(_ps[3]).label || nm, default: _opts[0].value, type: 'select', options: _opts, group: _curGroup };
         { const _hh = _splitHelp(_ps[3]).help; if (_hh) p.help = _hh; }   // V502
       } else {
@@ -136607,7 +136609,7 @@ const USER_IND_PRESET_MAMAX_V494 = [
   '@param div = 2 [1, 30, 0.5] FAMA slow divisor | 2 = classic (0.5*alpha); higher = slower FAMA',
   '@group Alpha engine',
   '@param aSmooth = 0 [0, 40, 1] Alpha SuperSmoother length (0 = off) | Smooths the alpha curve itself',
-  '@param hMode = 0|1|2 Alpha engine | 0 = homodyne delta-phase\\n1 = homodyne period-law\\n2 = FFT Hilbert window — needs fftWin (@requires)',
+  '@param hMode = 0:"homodyne delta-phase"|1:"homodyne period-law"|2:"FFT Hilbert window" Alpha engine | 0 = homodyne delta-phase\\n1 = homodyne period-law\\n2 = FFT Hilbert window — needs fftWin (@requires)',
   '@param fftWin = 128 [32, 512, 32] FFT window (engine 2 only) | Window length for the FFT Hilbert mode',
   '@requires fftWin when hMode == 2',
   'out mama = mamax(fast, slow, div, aSmooth, hMode, fftWin).mama',
