@@ -2210,20 +2210,27 @@
         .s-section-label.collapsed ~ .s-check-row { display: none; }
         .s-section-div > .s-section-label.collapsed ~ * { display: none !important; }   /* V498: hide ANY section body (desc/editor wrappers included — overrides used to stay visible) */
         .s-sec-badge { margin-left: auto; font-size: 9px; font-weight: 700; color: #58a6ff; background: rgba(88,166,255,0.12); border: 1px solid rgba(88,166,255,0.25); border-radius: 8px; padding: 0 5px; line-height: 14px; }   /* V498 section activity badge */
-        /* V499: per-output style rows (Colors) — eye + label + color top row,
-           indented detail sub-row; tuned for narrow (phone) widths. */
-        .s-out-row { padding: 5px 0 7px; border-bottom: 1px solid rgba(255,255,255,0.04); }
+        /* V500: per-output style rows (Colors) — eye+color+label+chevron top
+           row, full-width details row (no indent void); hex off on phones. */
+        .s-out-row { padding: 6px 0 8px; border-bottom: 1px solid rgba(255,255,255,0.04); }
         .s-out-row:last-of-type { border-bottom: none; }
-        .s-out-top { display: flex; align-items: center; gap: 7px; }
+        .s-out-top { display: flex; align-items: center; gap: 6px; }
         .s-out-label { flex: 1 1 auto; min-width: 0; max-width: none; }
-        .s-out-sub { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; margin: 5px 0 0 72px; }
+        .s-out-det { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
+        .s-out-row.s-out-closed .s-out-det { display: none; }
+        .s-out-chev { flex: none; width: 24px; height: 24px; display: inline-flex; align-items: center; justify-content: center; background: none; border: none; color: #8b949e; font-size: 11px; cursor: pointer; padding: 0; transition: transform .15s; }
+        .s-out-row.s-out-closed .s-out-chev { transform: rotate(-90deg); }
         .s-out-row.s-out-off .s-out-label { opacity: .45; text-decoration: line-through; }
-        .s-out-row.s-out-off .s-color-input, .s-out-row.s-out-off .s-out-sub { opacity: .45; }
+        .s-out-row.s-out-off .s-color-input, .s-out-row.s-out-off .s-out-det { opacity: .45; }
         .s-eye { flex: none; width: 26px; height: 26px; display: inline-flex; align-items: center; justify-content: center; background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.10); border-radius: 6px; cursor: pointer; color: #58a6ff; padding: 0; }
         .s-eye.off { color: #6e7681; }
         .s-eye svg { width: 15px; height: 15px; }
         .s-eye .s-eye-slash { display: none; }
         .s-eye.off .s-eye-slash { display: block; }
+        .s-band-chips { display: flex; gap: 5px; flex-wrap: wrap; flex: 1; min-width: 0; }
+        .s-band-chip { font-size: 10px; font-weight: 600; color: #8b949e; background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.12); border-radius: 10px; padding: 2px 9px; cursor: pointer; }
+        .s-band-chip.on { color: #e6edf3; background: rgba(88,166,255,0.16); border-color: rgba(88,166,255,0.5); }
+        @media (max-width: 520px) { .s-hex-input { display: none; } }
         /* V372: the Custom levels editor lives in a wrapper div (#cl-editor) —
            the generic sibling rules above only hide bare .s-row/.s-check-row
            siblings, so the wrapper needs its own collapse rule. */
@@ -26544,89 +26551,109 @@ class IndicatorBrick extends IndicatorBase {
             if (result) {
                 delete result.band_upper;
                 delete result.band_lower;
+                for (const _k of Object.keys(result)) {
+                    if (_k.startsWith('band_upper__') || _k.startsWith('band_lower__')) delete result[_k];   // V500 extra targets
+                }
             }
             return;
         }
         const bo = this.bandOverlay;
-        // Find the middle curve — first 'line' output from META, or 'line'
-        // key in result.
         const outs = this.constructor.META?.outputs || [];
-        let middle = (bo.target && result[bo.target]) ? result[bo.target] : null;   // V499: band wraps the user-chosen line
-        if (!middle) middle = result.line;
-        if (!middle) {
-            for (const out of outs) {
-                if (out.type === 'line' && result[out.name]) { middle = result[out.name]; break; }
+        // V500: band(s) wrap chosen line(s) — targets[] (multi, V500) or
+        //   legacy target (V499 single) or the first line output (old saves).
+        //   The FIRST target keeps the legacy band_upper/band_lower keys;
+        //   extras land in band_upper__<line>/band_lower__<line>.
+        let _targets500 = null;
+        if (Array.isArray(bo.targets) && bo.targets.length) _targets500 = bo.targets.filter((t) => result[t]);
+        else if (bo.target && result[bo.target]) _targets500 = [bo.target];
+        if (!_targets500 || !_targets500.length) {
+            if (result.line) _targets500 = ['line'];
+            else {
+                for (const out of outs) {
+                    if (out.type === 'line' && result[out.name]) { _targets500 = [out.name]; break; }
+                }
             }
         }
-        if (!middle) return;
+        if (!_targets500 || !_targets500.length) return;
 
         const n = Math.max(1, bo.period || 14);
         const mult = bo.mult ?? 2;
-        const upper = new Float64Array(count).fill(NaN);
-        const lower = new Float64Array(count).fill(NaN);
         const src = sourceData;
-
-        if (bo.type === 'atr') {
-            // ATR × mult around middle
-            const tr = new Float64Array(count).fill(NaN);
-            for (let i = 1; i < count; i++) {
-                const h = ohlc?.high?.[i] ?? src[i];
-                const l = ohlc?.low?.[i] ?? src[i];
-                const pc = src[i - 1] ?? 0;
-                tr[i] = Math.max(h - l, Math.abs(h - pc), Math.abs(l - pc));
-            }
-            const k = 1 / n;
-            const atr = new Float64Array(count).fill(NaN);
-            let e = 0;
-            for (let i = 1; i <= n && i < count; i++) e += tr[i] ?? 0;
-            if (n < count) atr[n] = e / n;
-            for (let i = n + 1; i < count; i++) atr[i] = (tr[i] ?? 0) * k + atr[i-1] * (1 - k);
-            for (let i = 0; i < count; i++) {
-                if (isFinite(atr[i]) && isFinite(middle[i])) {
-                    upper[i] = middle[i] + atr[i] * mult;
-                    lower[i] = middle[i] - atr[i] * mult;
+        const _bandFor500 = (middle) => {
+            const upper = new Float64Array(count).fill(NaN);
+            const lower = new Float64Array(count).fill(NaN);
+            if (bo.type === 'atr') {
+                // ATR × mult around middle
+                const tr = new Float64Array(count).fill(NaN);
+                for (let i = 1; i < count; i++) {
+                    const h = ohlc?.high?.[i] ?? src[i];
+                    const l = ohlc?.low?.[i] ?? src[i];
+                    const pc = src[i - 1] ?? 0;
+                    tr[i] = Math.max(h - l, Math.abs(h - pc), Math.abs(l - pc));
                 }
-            }
-        } else if (bo.type === 'stdev') {
-            for (let i = n - 1; i < count; i++) {
-                if (!isFinite(middle[i])) continue;
-                let sqSum = 0;
-                for (let j = 0; j < n; j++) { const d = (src[i - j] ?? middle[i]) - middle[i]; sqSum += d * d; }
-                const dev = Math.sqrt(sqSum / n);
-                upper[i] = middle[i] + dev * mult;
-                lower[i] = middle[i] - dev * mult;
-            }
-        } else if (bo.type === 'pct') {
-            for (let i = 0; i < count; i++) {
-                if (isFinite(middle[i]) && middle[i] !== 0) {
-                    upper[i] = middle[i] * (1 + mult);
-                    lower[i] = middle[i] * (1 - mult);
-                }
-            }
-        } else if (bo.type === 'donchian') {
-            const hi = ohlc?.high, lo = ohlc?.low;
-            for (let i = n - 1; i < count; i++) {
-                let hh = -Infinity, ll = Infinity;
-                for (let j = 0; j < n; j++) {
-                    const idx = i - j;
-                    if (hi && lo) {
-                        hh = Math.max(hh, hi[idx] ?? -Infinity);
-                        ll = Math.min(ll, lo[idx] ?? Infinity);
-                    } else {
-                        const v = src[idx];
-                        if (isFinite(v)) { hh = Math.max(hh, v); ll = Math.min(ll, v); }
+                const k = 1 / n;
+                const atr = new Float64Array(count).fill(NaN);
+                let e = 0;
+                for (let i = 1; i <= n && i < count; i++) e += tr[i] ?? 0;
+                if (n < count) atr[n] = e / n;
+                for (let i = n + 1; i < count; i++) atr[i] = (tr[i] ?? 0) * k + atr[i-1] * (1 - k);
+                for (let i = 0; i < count; i++) {
+                    if (isFinite(atr[i]) && isFinite(middle[i])) {
+                        upper[i] = middle[i] + atr[i] * mult;
+                        lower[i] = middle[i] - atr[i] * mult;
                     }
                 }
-                if (isFinite(hh) && isFinite(ll)) { upper[i] = hh; lower[i] = ll; }
+            } else if (bo.type === 'stdev') {
+                for (let i = n - 1; i < count; i++) {
+                    if (!isFinite(middle[i])) continue;
+                    let sqSum = 0;
+                    for (let j = 0; j < n; j++) { const d = (src[i - j] ?? middle[i]) - middle[i]; sqSum += d * d; }
+                    const dev = Math.sqrt(sqSum / n);
+                    upper[i] = middle[i] + dev * mult;
+                    lower[i] = middle[i] - dev * mult;
+                }
+            } else if (bo.type === 'pct') {
+                for (let i = 0; i < count; i++) {
+                    if (isFinite(middle[i]) && middle[i] !== 0) {
+                        upper[i] = middle[i] * (1 + mult);
+                        lower[i] = middle[i] * (1 - mult);
+                    }
+                }
+            } else if (bo.type === 'donchian') {
+                const hi = ohlc?.high, lo = ohlc?.low;
+                for (let i = n - 1; i < count; i++) {
+                    let hh = -Infinity, ll = Infinity;
+                    for (let j = 0; j < n; j++) {
+                        const idx = i - j;
+                        if (hi && lo) {
+                            hh = Math.max(hh, hi[idx] ?? -Infinity);
+                            ll = Math.min(ll, lo[idx] ?? Infinity);
+                        } else {
+                            const v = src[idx];
+                            if (isFinite(v)) { hh = Math.max(hh, v); ll = Math.min(ll, v); }
+                        }
+                    }
+                    if (isFinite(hh) && isFinite(ll)) { upper[i] = hh; lower[i] = ll; }
+                }
             }
-        }
-
-        result.band_upper = upper;
-        result.band_lower = lower;
-        // Ensure outputVisible has entries for the band outputs
-        if (!this.outputVisible.band_upper) this.outputVisible.band_upper = true;
-        if (!this.outputVisible.band_lower) this.outputVisible.band_lower = true;
-        if (!this.outputVisible.band_fill) this.outputVisible.band_fill = bo.showFill !== false;
+            return { upper, lower };
+        };
+        _targets500.forEach((t, ti) => {
+            const { upper, lower } = _bandFor500(result[t]);
+            if (ti === 0) {
+                result.band_upper = upper;
+                result.band_lower = lower;
+                // Ensure outputVisible has entries for the band outputs
+                if (!this.outputVisible.band_upper) this.outputVisible.band_upper = true;
+                if (!this.outputVisible.band_lower) this.outputVisible.band_lower = true;
+                if (!this.outputVisible.band_fill) this.outputVisible.band_fill = bo.showFill !== false;
+            } else {
+                result['band_upper__' + t] = upper;
+                result['band_lower__' + t] = lower;
+                this.outputVisible['band_upper__' + t] = true;
+                this.outputVisible['band_lower__' + t] = true;
+            }
+        });
     }
 
     /**
@@ -26728,6 +26755,10 @@ class IndicatorBrick extends IndicatorBase {
             } else if (out.type === 'line') {
                 const data = computed[out.name];
                 if (!data) continue;
+                if (out.aux) {   // V500: diagnostic values autoscale into the plot (visible when the eye is on)
+                    this._drawAuxLine500(ctx, data, style.color || out.color || '#8b949e', xScale, yScale, xData, iMin, iMax, layout);
+                    continue;
+                }
                 // V38: Set up dynamic color scheme if configured.
                 // For 'above' mode, we need the close price at each bar index.
                 // _drawLine calls _condColorFn(curV, prevV) — we build a closure
@@ -26831,6 +26862,27 @@ class IndicatorBrick extends IndicatorBase {
                     xScale, yScale, xData, iMin, iMax);
             }
             this._condColorFn = null;
+        }
+        // V500: additional band-overlay targets (band around EACH chosen
+        //   line) — keys band_upper__<line>; style follows that line.
+        {
+            const bosX = this.bandOverlayStyle || {};
+            for (const _bk500 of Object.keys(computed)) {
+                if (!_bk500.startsWith('band_upper__')) continue;
+                const _t500 = _bk500.slice('band_upper__'.length);
+                const _up500 = computed[_bk500], _lo500 = computed['band_lower__' + _t500];
+                if (!_up500 || !_lo500) continue;
+                const _stX = this.outputStyles[_t500] || {};
+                const _outX = outs.find((oo) => oo.name === _t500);
+                const _colX = _stX.color || (_outX && _outX.color) || bosX.fillColor || '#58a6ff';
+                if (this.bandOverlay?.showFill !== false) {
+                    this._drawBandFill(ctx, _up500, _lo500, _colX, bosX.fillAlpha ?? 0.1, xScale, yScale, xData, iMin, iMax);
+                }
+                this._condColorFn = null; this._condAlphaFn = null;
+                if (this.outputVisible[_bk500] !== false) this._drawLine(ctx, _up500, _colX, bosX.upperWidth ?? 0.5, 0.8, xScale, yScale, xData, iMin, iMax);
+                if (this.outputVisible['band_lower__' + _t500] !== false) this._drawLine(ctx, _lo500, _colX, bosX.lowerWidth ?? 0.5, 0.8, xScale, yScale, xData, iMin, iMax);
+                this._condColorFn = null; this._condAlphaFn = null;
+            }
         }
         // V38: Draw divergence dots on the indicator line.
         // Green = bullish, Red = bearish, Yellow = developing.
@@ -27011,6 +27063,28 @@ class IndicatorBrick extends IndicatorBase {
         ctx.globalAlpha = 1;
     }
 
+
+    // V500: @aux outputs (diagnostic values like MamaX alpha in 0..1) are
+    //   autoscaled into the plot area — on a price axis they'd sit as an
+    //   invisible flat line at the bottom edge («линии альфа нет вообще»).
+    _drawAuxLine500(ctx, data, color, xScale, yScale, xData, iMin, iMax, layout) {
+        let vmin = Infinity, vmax = -Infinity;
+        for (let j = Math.max(0, iMin); j <= iMax && j < data.length; j++) {
+            const v = data[j];
+            if (isFinite(v)) { if (v < vmin) vmin = v; if (v > vmax) vmax = v; }
+        }
+        if (!isFinite(vmin) || !isFinite(vmax)) return;
+        const top = layout && isFinite(layout.plotTop) ? layout.plotTop : null;
+        const bot = layout && isFinite(layout.plotBottom) ? layout.plotBottom : null;
+        if (top == null || bot == null || bot <= top) {
+            this._drawLine(ctx, data, color, 1.25, 0.9, xScale, yScale, xData, iMin, iMax);
+            return;
+        }
+        const pad = (bot - top) * 0.1;
+        const pTop = top + pad, pBot = bot - pad;
+        const shim = { mode: 'linear', inverted: false, min: vmin, max: vmax === vmin ? vmin + 1 : vmax, pixelMin: pBot, pixelMax: pTop };
+        this._drawLine(ctx, data, color, 1.25, 0.9, xScale, shim, xData, iMin, iMax);
+    }
 
     _drawLine(ctx, data, color, lineWidth, alpha, xScale, yScale, xData, iMin, iMax) {
         // V121-offset: shift the line horizontally by `offset` bars.
@@ -96679,6 +96753,7 @@ class ChartFactory {
             if (!meta) { backToMgr(); return; }
             const isExisting = !!existingInd;
             const title = isExisting ? `Configure ${meta.label}` : `Add ${meta.label}`;
+            const _isUind499 = isExisting && String(indType || '').startsWith('uind_');   // V500: custom DSL indicator → Edit button in header
 
             // Build params from existing or defaults
             // V371: edit the BASE (global) param set — the effective params
@@ -96730,6 +96805,7 @@ class ChartFactory {
             let html = `<div class="ind-modal">
                 <div class="ind-modal-header">
                     <h3>${title}</h3>
+                    ${_isUind499 ? '<button class="ind-btn s-edit-uind" style="flex:none;padding:3px 10px;font-size:10px;">✎ Edit indicator</button>' : ''}
                     <button class="ind-modal-close">&times;</button>
                 </div>
                 <div class="s-modal-body">
@@ -97167,19 +97243,20 @@ class ChartFactory {
                 // onChange is not needed — the existing 'change' listener on
                 // [data-bandtype] toggles the period/mult/fill rows.
             });
-            // V499: which line the band wraps (only meaningful with 2+ lines;
-            //   single-line indicators keep the legacy first-line behavior)
+            // V500: which line(s) the band wraps — toggle chips, multi-select
+            //   (band around EACH chosen line; was a single dropdown in V499).
+            //   Shown only with 2+ lines; single-line keeps legacy behavior.
             {
-                const _bandLineOpts499 = (meta.outputs || []).filter((oo) => oo.type !== 'band' && oo.type !== 'cloud' && oo.type !== 'candles');
-                if (_bandLineOpts499.length >= 2) {
-                    const _bandTarget499 = (existingBand && _bandLineOpts499.some((oo) => oo.name === existingBand.target)) ? existingBand.target
-                        : (_bandLineOpts499.find((oo) => oo.name === 'line') || _bandLineOpts499[0]).name;
-                    html += `<div class="s-row" data-bandtargetrow="1" style="${bandTypeVal === 'none' ? 'display:none;' : ''}"><span class="s-row-label">Around line</span><div class="s-dd" data-bandtarget></div></div>`;
-                    ddMounts.push({
-                        sel: '[data-bandtarget]',
-                        groups: [{ label: null, items: _bandLineOpts499.map((oo) => ({ value: oo.name, label: String(oo.label || oo.name) })) }],
-                        current: _bandTarget499,
-                    });
+                const _bandLineOpts500 = (meta.outputs || []).filter((oo) => oo.type !== 'band' && oo.type !== 'cloud' && oo.type !== 'candles');
+                if (_bandLineOpts500.length >= 2) {
+                    const _bt500 = (existingBand && Array.isArray(existingBand.targets) && existingBand.targets.length) ? existingBand.targets
+                        : (existingBand && existingBand.target) ? [existingBand.target]
+                        : [(_bandLineOpts500.find((oo) => oo.name === 'line') || _bandLineOpts500[0]).name];
+                    html += `<div class="s-row" data-bandtargetrow="1" style="${bandTypeVal === 'none' ? 'display:none;' : ''}"><span class="s-row-label">Around lines</span><div class="s-band-chips">`;
+                    for (const oo of _bandLineOpts500) {
+                        html += `<button type="button" class="s-band-chip${_bt500.includes(oo.name) ? ' on' : ''}" data-bandchip="${esc(String(oo.name))}">${esc(String(oo.label || oo.name))}</button>`;
+                    }
+                    html += `</div></div>`;
                 }
             }
             html += `<div class="s-row" data-bandfields="${bandTypeVal !== 'none'}" style="${bandTypeVal === 'none' ? 'display:none;' : ''}">`;
@@ -97330,28 +97407,26 @@ class ChartFactory {
                 // at the right screen edge («слайдер прозрачности там да
                 // пределом экрана справа»). The width and α segments are
                 // grouped into nowrap spans so they wrap as whole units.
-                // V499: compact mobile layout — top row: eye+label+color+width;
-                //   sub row (indented under the label): hex+dash+alpha+fill.
-                //   Aux outputs get a slim eye-only row (diagnostic value).
+                // V500: two clean rows per line — top: eye+color+label+chevron;
+                //   details: hex+dash+W+alpha+fill (full width, no indent void;
+                //   hex hides on phones via CSS). Aux: slim eye-only row.
                 const _eyeOn499 = isExisting ? (existingInd.outputVisible?.[out.name] !== false) : (out.optional ? !!out.defaultVisible : true);
                 html += `<div class="s-out-row${_eyeOn499 ? '' : ' s-out-off'}" data-out-row="${esc(String(out.name))}">`;
                 html += `<div class="s-out-top">`;
                 html += `<button type="button" class="s-eye${_eyeOn499 ? '' : ' off'}" data-style-eye="${esc(String(out.name))}" title="Show/hide this line"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8S1 12 1 12z"/><circle cx="12" cy="12" r="3"/><line class="s-eye-slash" x1="3" y1="21" x2="21" y2="3"/></svg></button>`;
+                html += `<input type="color" class="s-color-input" data-style-color="${out.name}" value="${color}" style="width:26px;height:26px;border:1px solid rgba(255,255,255,0.1);border-radius:6px;background:transparent;cursor:pointer;flex:none;">`;
                 html += `<span class="s-row-label s-out-label" title="${esc(String(out.label))}">${esc(out.label)}</span>`;
                 if (out.aux) {
                     html += `<span style="font-size:9px;color:#6e7681;flex:none;">aux</span>`;
                     html += `</div></div>`;
                     continue;
                 }
-                html += `<input type="color" class="s-color-input" data-style-color="${out.name}" value="${color}" style="width:32px;height:26px;border:1px solid rgba(255,255,255,0.1);border-radius:5px;background:transparent;cursor:pointer;flex:none;">`;
-                if (!isFillOnly) {
-                    html += `<span style="display:inline-flex;align-items:center;gap:4px;flex:none;"><span style="font-size:10px;color:#8b949e;">W</span><input type="number" class="s-mini-input" data-style-width="${out.name}" value="${lineWidth}" min="0.5" max="10" step="0.5" style="width:38px;"></span>`;
-                }
+                html += `<button type="button" class="s-out-chev" data-out-chev="${esc(String(out.name))}" title="Toggle style options">▾</button>`;
                 html += `</div>`;
-                html += `<div class="s-out-sub">`;
-                html += `<input type="text" class="s-hex-input" data-style-hex="${out.name}" value="${color}" style="width:66px;background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.08);border-radius:3px;padding:3px 6px;color:#e6edf3;font-size:11px;font-family:monospace;text-transform:uppercase;">`;
+                html += `<div class="s-out-det">`;
+                html += `<input type="text" class="s-hex-input" data-style-hex="${out.name}" value="${color}" style="width:60px;background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.08);border-radius:3px;padding:3px 6px;color:#e6edf3;font-size:11px;font-family:monospace;text-transform:uppercase;">`;
                 if (!isFillOnly) {
-                    html += `<div class="s-dd" data-style-dash="${out.name}" style="flex:0 0 82px;"></div>`;
+                    html += `<div class="s-dd" data-style-dash="${out.name}" style="flex:0 0 80px;"></div>`;
                     ddMounts.push({
                         sel: `[data-style-dash="${out.name}"]`,
                         groups: [{ label: null, items: [
@@ -97363,10 +97438,11 @@ class ChartFactory {
                         ]}],
                         current: lineStyle || 'solid',
                     });
+                    html += `<span style="display:inline-flex;align-items:center;gap:4px;"><span style="font-size:10px;color:#8b949e;">W</span><input type="number" class="s-mini-input" data-style-width="${out.name}" value="${lineWidth}" min="0.5" max="10" step="0.5" style="width:36px;"></span>`;
                 }
                 html += `<span style="display:inline-flex;align-items:center;gap:4px;">`;
                 html += `<span style="font-size:10px;color:#8b949e;">α</span>`;
-                html += `<input type="range" class="s-alpha-slider" data-style-alpha="${out.name}" value="${alpha}" min="0" max="1" step="0.05" style="width:64px;vertical-align:middle;">`;
+                html += `<input type="range" class="s-alpha-slider" data-style-alpha="${out.name}" value="${alpha}" min="0" max="1" step="0.05" style="width:58px;vertical-align:middle;">`;
                 html += `<span style="font-size:10px;color:#8b949e;width:24px;" data-alpha-val="${out.name}">${alpha.toFixed(2)}</span>`;
                 html += `</span>`;
                 // V498: fill-to-previous-line toggle — a band between this
@@ -97520,11 +97596,23 @@ class ChartFactory {
                     if (bandTargetRow) bandTargetRow.style.display = show ? '' : 'none';
                 });
             }
+            // V500: band target chips toggle
+            backdrop.querySelectorAll('[data-bandchip]').forEach(chip => {
+                chip.addEventListener('click', () => chip.classList.toggle('on'));
+            });
             const errorEl = backdrop.querySelector('.s-error');
             const saveBtn = backdrop.querySelector('.s-btn-save');
             const backBtn = backdrop.querySelector('.s-btn-back');
             backdrop.querySelector('.ind-modal-close').onclick = backToMgr;
             backBtn.onclick = backToMgr;
+            // V500: custom (DSL) indicator — header button jumps to its code editor
+            if (_isUind499) {
+                const _editBtn500 = backdrop.querySelector('.s-edit-uind');
+                if (_editBtn500) _editBtn500.addEventListener('click', () => {
+                    const _nm500 = String(indType).replace(/^uind_/, '');
+                    _renderUindEditor(backdrop, api, engine, () => _renderSettings(backdrop, api, engine, existingInd, type, onDone, backToMgr), _nm500);
+                });
+            }
             // V38: Collapsible sections — clicking a .s-section-label toggles
             // its .collapsed class. The next sibling div hides via CSS.
             backdrop.querySelectorAll('.s-section-label').forEach(lbl => {
@@ -97793,6 +97881,13 @@ class ChartFactory {
                     btn.classList.toggle('off');
                     const row = btn.closest('.s-out-row');
                     if (row) row.classList.toggle('s-out-off', btn.classList.contains('off'));
+                });
+            });
+            // V500: chevron collapses the per-line details row
+            backdrop.querySelectorAll('[data-out-chev]').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    const row = btn.closest('.s-out-row');
+                    if (row) row.classList.toggle('s-out-closed');
                 });
             });
 
@@ -98148,7 +98243,7 @@ class ChartFactory {
                             period: parseInt(bandPeriodEl?.value) || 14,
                             mult: parseFloat(bandMultEl?.value) || 2,
                             showFill: !!bandFillEl?.checked,
-                            target: backdrop.querySelector('[data-bandtarget]')?.value || undefined,   // V499: line the band wraps
+                            targets: (() => { const _tg500 = [...backdrop.querySelectorAll('[data-bandchip].on')].map((c) => c.dataset.bandchip); return _tg500.length ? _tg500 : undefined; })(),   // V500: lines the band wraps (multi)
                         };
                     } else {
                         selectedParams._bandOverlay = null;
