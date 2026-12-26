@@ -94549,12 +94549,16 @@ class ChartFactory {
                 //   picker's header "+" button (see _renderPicker).
                 '<button class="ind-add-fullwidth ind-dsl-open" style="background:rgba(88,166,255,0.08);color:#58a6ff;border:1px solid rgba(88,166,255,0.3);margin-bottom:8px;" title="Strategy Lab — editor, optimizer, walk-forward, Monte Carlo, strategy invention">⚡ Strategy Lab (DSL)</button>' +
                 presetsHtml +
-                '<button class="ind-add-fullwidth">+ Add Indicator</button>' +
+                // V495b: dedicated class — the Lab button above shares
+                //   .ind-add-fullwidth and precedes this one in the DOM, so
+                //   a first-match querySelector('.ind-add-fullwidth') wired
+                //   the WRONG button and "+ Add Indicator" did nothing.
+                '<button class="ind-add-fullwidth ind-add-indicator">+ Add Indicator</button>' +
                 '<div class="ind-list-scroll">' + listHtml + '</div>' +
                 '</div>' +
                 '</div>';
             backdrop.querySelector('.ind-modal-close').onclick = closeModal;
-            backdrop.querySelector('.ind-add-fullwidth').onclick = openPicker;
+            backdrop.querySelector('.ind-add-indicator').onclick = openPicker;   // V495b (was '.ind-add-fullwidth' — first match = Lab button)
             backdrop.querySelector('.ind-dsl-open').onclick = () => {
                 // V384: the Lab opened from the indicators — its marks are
                 // 'indicators'-owned (persistent).
@@ -96016,9 +96020,12 @@ class ChartFactory {
                 if (gutterNumsEl) { gutterNumsEl.innerHTML = h; gutterNumsEl.scrollTop = codeEl.scrollTop; }
             }
             function renderHighlight() {
+                try { renderHighlightInner(); } catch (_) { try { hlEl.textContent = codeEl.value; } catch (_2) {} syncScroll(); }   // V495b: the textarea text is transparent — the underlay must never end up blank
+            }
+            function renderHighlightInner() {
                 let html = '';
                 try { html = (ENG && ENG.highlight) ? ENG.highlight(codeEl.value) : ''; } catch (_) { html = ''; }
-                if (!html) html = _escH(codeEl.value);
+                if (!html) html = miniHighlight(codeEl.value);   // V495b: engine lexer rejected → regex colors instead of plain gray
                 else if (html.indexOf('<span') === -1 && codeEl.value.trim()) html = miniHighlight(codeEl.value);
                 hlEl.innerHTML = html + '\n';
                 let guard = 4;
