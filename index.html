@@ -1008,6 +1008,22 @@
         .ind-dsl-runrow { display: flex; gap: 8px; margin-top: 9px; }   /* V509 — Run/Pause/Stop live OUTSIDE the collapsible settings */
         .ind-dsl-btn.pause { color: #d29922; border-color: rgba(210,153,34,.4); background: rgba(210,153,34,.08); }
         .ind-dsl-btn.pause:hover { background: rgba(210,153,34,.18); }
+        /* V510 — INVENT settings: one uniform grid (equal columns, equal
+           28px controls, hairline section rules) instead of the ragged
+           flex-wrap of fixed-width fields. Scoped to #tab-lab so the
+           Optimize/WF/MC rows keep their compact inline look. */
+        #tab-lab .ind-dsl-setsec { margin-top: 14px; padding: 0 10px; }
+        #tab-lab .ind-dsl-setsec-t { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+        #tab-lab .ind-dsl-setsec-t::after { content: ''; flex: 1; height: 1px; background: rgba(255,255,255,.07); }
+        #tab-lab .ind-dsl-setsec .ind-dsl-cfgrow { display: grid; grid-template-columns: repeat(auto-fit, minmax(102px, 1fr)); gap: 9px 10px; align-items: start; }
+        #tab-lab .ind-dsl-f { min-width: 0; gap: 3px; }
+        #tab-lab .ind-dsl-f input, #tab-lab .ind-dsl-f select { width: 100%; min-width: 0; box-sizing: border-box; height: 28px; padding: 4px 7px; border-radius: 5px; }
+        #tab-lab .ind-dsl-f .ind-dsl-seedrow { display: flex; gap: 4px; min-width: 0; }
+        #tab-lab .ind-dsl-seedrow input { flex: 1; min-width: 0; }
+        #tab-lab .ind-dsl-seedrow .ind-dsl-btn { flex: none; width: 30px; height: 28px; padding: 0; }
+        #tab-lab .ind-dsl-setsec:last-child .ind-dsl-cfgrow > .ind-dsl-f:first-child { grid-column: 1 / -1; }   /* V510 — Use fns spans the full row */
+        #tab-lab .ind-dsl-chip { height: 28px; box-sizing: border-box; }   /* V510 — toggle tiles share the grid columns */
+        .ind-dsl-runrow .ind-dsl-btn { flex: 1 1 0; min-width: 0; height: 32px; border-radius: 6px; font-size: 12px; }   /* V510 — visible run buttons share the row evenly (Start stretches full-width when idle) */
         .ind-dsl-f { display: inline-flex; flex-direction: column; gap: 2px; font-size: 8.5px; color: #8b949e; text-transform: uppercase; letter-spacing: .5px; font-weight: 700; }
         .ind-dsl-f input, .ind-dsl-f select { width: 96px; background: #0d1117; border: 1px solid #30363d; border-radius: 4px; color: #e6edf3; padding: 4px 6px; font-size: 11px; outline: none; font-family: inherit; }
         .ind-dsl-f input:focus, .ind-dsl-f select:focus { border-color: #58a6ff; }
@@ -175296,7 +175312,7 @@ window.__dslTabsV376 = (function () {
             '<div class="ind-dsl-setsec"><div class="ind-dsl-setsec-t">Data &amp; scoring</div><div class="ind-dsl-cfgrow">' +
                 field('Search bars', num('dsl-lab-bars', cfg.bars || 4000, 500, 20000, 500), 'V488 — the search runs on the LAST N bars of the loaded history (the final leaderboard is still re-scored on the FULL history). This is the main speed lever: 4000 bars is the classic default, 2000 roughly doubles evals/sec at the cost of less history per candidate, 8000+ covers more regimes but slows the search proportionally.') +
                 field('PnL shape', sel('dsl-lab-smooth', [['0', 'Off'], ['1', 'Mild'], ['2', 'Normal'], ['3', 'Strong']], String(cfg.smooth === undefined ? 2 : cfg.smooth)), 'V436 — prefer strategies whose equity rides close to a straight/exponential line with no deep troughs: log-equity R² + slope steadiness (K-ratio) + thirds consistency + an extra deep-DD charge. Strong = search aggressively for smooth compounding curves; Off = classic PnL ranking') +
-                field('Seed', '<input type="text" id="dsl-lab-seed" style="width:86px" value="' + escH(cfg.seed) + '" placeholder="random" /><button class="ind-dsl-btn tiny" id="dsl-lab-dice" type="button" title="Clear the fixed seed — every Start then explores fresh random territory (a fixed seed + the same data reproduces the SAME search, whose finds are already cached and never re-publish)">🎲</button>', 'reproducible runs: any number or word. Empty (🎲) = a fresh random search every Start. A fixed seed + the same data + the same settings re-tests the SAME strategies — already-cached results never re-publish board rows') +
+                field('Seed', '<span class="ind-dsl-seedrow"><input type="text" id="dsl-lab-seed" value="' + escH(cfg.seed) + '" placeholder="random" /><button class="ind-dsl-btn tiny" id="dsl-lab-dice" type="button" title="Clear the fixed seed — every Start then explores fresh random territory (a fixed seed + the same data reproduces the SAME search, whose finds are already cached and never re-publish)">🎲</button></span>', 'reproducible runs: any number or word. Empty (🎲) = a fresh random search every Start. A fixed seed + the same data + the same settings re-tests the SAME strategies — already-cached results never re-publish board rows') +
                 '</div></div>' +
             '<div class="ind-dsl-setsec"><div class="ind-dsl-setsec-t">Pool &amp; experiments</div><div class="ind-dsl-cfgrow">' +
                 field('Use fns', '<input type="text" id="dsl-lab-fns" value="' + escH(cfg.onlyFns) + '" placeholder="e.g. rsi, !bb" />', 'comma separated; prefix ! to EXCLUDE a function (e.g. !rsi — built strategies will never call it); plain names force-include (>=1 per strategy)') +
@@ -175308,7 +175324,7 @@ window.__dslTabsV376 = (function () {
                 '<label class="ind-dsl-chip' + (cfg.warmSeen ? ' on' : '') + '" title="V438 — Warm start: continue the PREVIOUS search instead of starting fresh — genomes the earlier runs already tested on the same data+settings are skipped budget-free. OFF (default) = every Start is a genuinely NEW search"><input type="checkbox" id="dsl-lab-warm"' + (cfg.warmSeen ? ' checked' : '') + ' /><span>Warm start</span></label>' +
                 // V457 — experimental indicators gate: off (default) keeps the
                 // research-grade templates (AlbaMA) out of the invention pool.
-                '<label class="ind-dsl-chip' + (cfg.expInd ? ' on' : '') + '" title="Allow EXPERIMENTAL indicators (AlbaMA — bagged-tree adaptive MA) in the invention pool. Heavier to compute, research-grade; off by default"><input type="checkbox" id="dsl-lab-expind"' + (cfg.expInd ? ' checked' : '') + ' /><span>Experimental ind</span></label>' +
+                '<label class="ind-dsl-chip' + (cfg.expInd ? ' on' : '') + '" title="Allow EXPERIMENTAL indicators (AlbaMA — bagged-tree adaptive MA) in the invention pool. Heavier to compute, research-grade; off by default"><input type="checkbox" id="dsl-lab-expind"' + (cfg.expInd ? ' checked' : '') + ' /><span>Experimental</span></label>' +
                 '<label class="ind-dsl-chip' + (cfg.custInd ? ' on' : '') + '" title="V508 — allow your CUSTOM composite indicators (Custom tab) in the invention pool: definitions are shipped to the lab workers and every output becomes price-cross / zero-cross signal templates. Heavier to compute — off by default"><input type="checkbox" id="dsl-lab-custind"' + (cfg.custInd ? ' checked' : '') + ' /><span>Custom ind</span></label>' +
             '</div></div>' +
             '</details>' +
@@ -177490,6 +177506,53 @@ window.__dslTabsV376 = (function () {
 // backdrop construction as the band-popup ⚡ path. Ownership is NOT touched
 // here: whoever runs next decides the marks source (band-owned via ⚡ or
 // persistent via indicators/Show).
+// ═══ V510: TOUCH-SCROLL FOCUS GUARD — a finger scroll that merely
+// STARTS on a text field inside a modal (indicator settings, Lab,
+// editors) must not focus the field — the keyboard popped up mid-scroll
+// («если попадешь случайно в текстбокс, то сразу фокусируется»).
+// A real tap (no movement) still focuses normally; once the gesture
+// moves past a small threshold the field is blurred and the
+// synthesized click suppressed. Range/checkbox-style controls excluded.
+(function () {
+    if (window.__touchScrollGuardV510) return;
+    window.__touchScrollGuardV510 = true;
+    const _fieldOf = (el) => {
+        if (!el || typeof el !== 'object') return null;
+        const tag = el.tagName;
+        if (tag !== 'INPUT' && tag !== 'TEXTAREA' && tag !== 'SELECT') return null;
+        if (tag === 'INPUT') {
+            const ty = String(el.type || 'text').toLowerCase();
+            if (ty === 'range' || ty === 'checkbox' || ty === 'radio' || ty === 'color' || ty === 'file' || ty === 'button' || ty === 'submit' || ty === 'hidden') return null;
+        }
+        return (el.closest && el.closest('.ind-modal')) ? el : null;
+    };
+    let _sx = 0, _sy = 0, _tracking = false, _scrolled = false;
+    const _blurField = () => {
+        try {
+            const ae = document.activeElement;
+            if (ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.tagName === 'SELECT')) ae.blur();
+        } catch (_) {}
+    };
+    document.addEventListener('touchstart', (e) => {
+        _tracking = false; _scrolled = false;
+        if (!_fieldOf(e.target)) return;
+        const t = e.changedTouches && e.changedTouches[0];
+        if (!t) return;
+        _sx = t.clientX; _sy = t.clientY; _tracking = true;
+    }, { capture: true, passive: true });
+    document.addEventListener('touchmove', (e) => {
+        if (!_tracking || _scrolled) return;
+        const t = e.changedTouches && e.changedTouches[0];
+        if (!t) return;
+        if (Math.abs(t.clientY - _sy) + Math.abs(t.clientX - _sx) > 14) { _scrolled = true; _blurField(); }
+    }, { capture: true, passive: true });
+    document.addEventListener('touchend', (e) => {
+        if (!_tracking) return;
+        _tracking = false;
+        if (_scrolled) { _scrolled = false; _blurField(); try { e.preventDefault(); } catch (_) {} }
+    }, { capture: true, passive: false });
+})();
+
 window.__dslLabOpenFromMiniV391 = function (initialTab) {   // V447 — optional opening tab ('active' default)
     try {
         const old = document.querySelector('.ind-modal-backdrop');
