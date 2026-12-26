@@ -1002,6 +1002,12 @@
 
         /* config rows (Optimize / WF / MC / Lab) */
         .ind-dsl-cfgrow { display: flex; flex-wrap: wrap; gap: 7px; align-items: flex-end; row-gap: 5px; }
+        .ind-dsl-setsec { margin-top: 11px; }   /* V509 — INVENT settings subsections */
+        .ind-dsl-setsec:first-child { margin-top: 3px; }
+        .ind-dsl-setsec-t { font-size: 10px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; color: #6e7681; margin-bottom: 5px; }
+        .ind-dsl-runrow { display: flex; gap: 8px; margin-top: 9px; }   /* V509 — Run/Pause/Stop live OUTSIDE the collapsible settings */
+        .ind-dsl-btn.pause { color: #d29922; border-color: rgba(210,153,34,.4); background: rgba(210,153,34,.08); }
+        .ind-dsl-btn.pause:hover { background: rgba(210,153,34,.18); }
         .ind-dsl-f { display: inline-flex; flex-direction: column; gap: 2px; font-size: 8.5px; color: #8b949e; text-transform: uppercase; letter-spacing: .5px; font-weight: 700; }
         .ind-dsl-f input, .ind-dsl-f select { width: 96px; background: #0d1117; border: 1px solid #30363d; border-radius: 4px; color: #e6edf3; padding: 4px 6px; font-size: 11px; outline: none; font-family: inherit; }
         .ind-dsl-f input:focus, .ind-dsl-f select:focus { border-color: #58a6ff; }
@@ -2248,6 +2254,7 @@
         .ind-pick-act:hover { border-color: #58a6ff; background: rgba(88,166,255,.14); }
         .ind-pick-act.danger { color: #f85149; }
         .ind-pick-act.danger:hover { border-color: #f85149; background: rgba(248,81,73,.14); }
+        .ind-pick-act.on { color: #f778ba; border-color: rgba(247,120,186,.55); background: rgba(247,120,186,.12); }   /* V508: custom pinned to the Experimental tab */
         /* V495: DSL indicator editor (Lab-style highlight overlay + gutter) */
         .ind-uind-ed { display: flex; border: 1px solid #30363d; border-radius: 6px; background: #0d1117; overflow: hidden; margin-top: 8px; flex: 0 0 auto; }   /* V502: fixed height — syntax expand must not shrink the textarea */
         .ind-uind-ed:focus-within { border-color: #58a6ff; }
@@ -27692,6 +27699,7 @@ class BrickRegistry {
             ['trend', 'trend'], ['moving average', 'trend'],
             ['momentum', 'momentum'], ['oscillator', 'momentum'],
         ];
+        let _expPins508 = {}; try { _expPins508 = JSON.parse(localStorage.getItem('ce_dsl_uind_exp_pins_v1') || '{}') || {}; } catch (_) {}   // V508 sugar — customs pinned to the Experimental tab (one click on the card)
         for (const item of this.list()) {
             if (item.hideFromPicker) continue;   // V379: internal bricks
             put(item.category, item);
@@ -27700,6 +27708,7 @@ class BrickRegistry {
             //   their @category-defined primary section (the All view still
             //   shows each brick once, under its primary category).
             if (item.type && item.type.indexOf('uind_') === 0) put('custom', item);
+            if (item.type && item.type.indexOf('uind_') === 0 && _expPins508[item.type.slice(5)]) put('experimental', item);   // V508 sugar
             if (item.panelMode === 'overlay') put('overlay', item);
             const tags = item.tags || [];
             for (const [tag, cat] of TAG2CAT) {
@@ -96267,6 +96276,7 @@ class ChartFactory {
             let query = '';     // live search text
             // V365: how many instances of each type are already on the chart
             // → green «✓N» badge on the card (eye-catch: known vs new).
+            const _expPinned508 = (nm) => { try { const _p508 = JSON.parse(localStorage.getItem('ce_dsl_uind_exp_pins_v1') || '{}') || {}; return !!_p508[nm]; } catch (_) { return false; } };   // V508 sugar
             const usedCount = {};
             try {
                 for (const ind of (api.getIndicator() || [])) {
@@ -96305,6 +96315,7 @@ class ChartFactory {
                     ? '<span class="ind-pick-acts">' +
                       '<span class="ind-pick-act" data-uact="edit" title="Edit DSL code">✎</span>' +
                       '<span class="ind-pick-act danger" data-uact="del" title="Delete indicator">🗑</span>' +
+                      '<span class="ind-pick-act' + (_expPinned508(b.type.slice(5)) ? ' on' : '') + '" data-uact="exp" title="Toggle in the Experimental tab">⚗</span>' +
                       '</span>'
                     : '';
                 return '<button class="ind-brick-item" data-type="' + b.type + '" title="' + outs + '"' +
@@ -96384,6 +96395,14 @@ class ChartFactory {
                             const nm = item.dataset.type.replace(/^uind_/, '');
                             if (a.dataset.uact === 'edit') {
                                 _renderUindEditor(backdrop, api, engine, () => _renderPicker(backdrop, api, engine, onPick, backToMgr, { tab: 'custom' }), nm);
+                            } else if (a.dataset.uact === 'exp') {
+                                try {
+                                    const k3_508 = 'ce_dsl_uind_exp_pins_v1';
+                                    const pins508 = JSON.parse(localStorage.getItem(k3_508) || '{}') || {};
+                                    if (pins508[nm]) delete pins508[nm]; else pins508[nm] = 1;
+                                    localStorage.setItem(k3_508, JSON.stringify(pins508));
+                                } catch (_) {}
+                                _renderPicker(backdrop, api, engine, onPick, backToMgr, { tab: 'custom' });
                             } else if (a.dataset.uact === 'del') {
                                 const ENG2 = window.__DSLEngineV376 || window.__DSLEngineV375;
                                 try { if (ENG2 && ENG2.unregisterUserIndicator) ENG2.unregisterUserIndicator(nm); } catch (_) {}
@@ -96758,7 +96777,183 @@ class ChartFactory {
             return req.op === '!=' ? !eq : eq;
         }
 
+        // ── V507: built-in settings polish (help texts, groups, text types) ──
+        // Audit (199 bricks / 675 params): toggles already bools, modes already
+        // selects — the gaps were helps (0%), grouping on 11 bricks, and two
+        // string params rendered as number inputs. Applied ONCE, lazily, to the
+        // live BrickParam instances in each brick's META (list() passes
+        // type/group/help through to the settings renderer unchanged).
+        let _polished507 = false;
+        const _TEXT507 = { 'tokenunlocks:symbolOverride': 'text', 'twap:anchor': 'text' };
+        const _HELP507_NAME = {
+            period: 'Lookback period in bars.', length: 'Length in bars.', len: 'Length in bars.',
+            window: 'Window length in bars.', lookback: 'Lookback in bars.',
+            fast: 'Fast component period.', slow: 'Slow component period.',
+            signal: 'Signal-line smoothing period.', signalPeriod: 'Signal smoothing period in bars.',
+            smooth: 'Smoothing length in bars — higher is smoother but laggier.',
+            mode: 'Calculation mode.', method: 'Calculation method.',
+            mult: 'Multiplier applied to the base value.',
+            threshold: 'Trigger level — the signal fires when the value crosses it.',
+            kPeriod: '%K lookback period.', dPeriod: '%D (signal) period.',
+            atrPeriod: 'ATR lookback period.', atrMult: 'ATR multiplier.',
+            maPeriod: 'Moving-average period.', maType: 'Moving-average type (SMA, EMA, WMA…).',
+            bandPeriod: 'Period of the band basis.', bandType: 'Band basis type.',
+            bandMult: 'Band width multiplier (0 = off).', bandWidth: 'Band width.',
+            multInner: 'Inner band multiplier.', multOuter: 'Outer band multiplier.',
+            logMode: 'Geometric (log-price) mode instead of arithmetic.',
+            logScale: 'Logarithmic scale mode for the panel.',
+            lambda: 'Exponent λ applied to the base series.',
+            windowBars: 'Window length in bars.', stepBars: 'Step between successive windows, bars.',
+            nodeCount: 'Price bins per window.', clusterMult: 'Cluster merge threshold (× node height).',
+            maxZones: 'Maximum zones to draw.', extendPx: 'Zones extend right by this many pixels.',
+            offsetPx: 'Gap between candles and zones, pixels.',
+            probHorizon: 'Simulation horizon in bars.', probPaths: 'Number of simulated paths.',
+            probVolLookback: 'Volatility lookback for the simulation.', probDriftMode: 'Drift assumption of the simulation.',
+            probJumps: 'Include jump (pump) events in the simulation.',
+            probJumpLambda: 'Expected jumps per bar (λ).', probJumpMean: 'Mean jump size, %.',
+            probJumpVol: 'Jump size volatility, %.', probMagnetK: 'Magnet pull strength (κ) toward the level.',
+            probFontSize: 'Probability label font size, px.', showProb: 'Show probability zones.',
+            currency: 'Underlying currency (BTC/ETH).', daysAhead: 'Horizon in days.',
+            priceRangePct: 'Range around spot, %.', refreshSeconds: 'Auto-refresh interval, seconds.',
+            labelFontPx: 'Label font size in pixels.', labelFont: 'Label font size in pixels.',
+            markerShape: 'Marker shape for signals.', markerSize: 'Marker size in pixels.',
+            markerAlpha: 'Marker opacity 0..1.', markerOffsetPct: 'Marker offset from the bar, % of range.',
+            showLabels: 'Show text labels.',
+            lineWidth: 'Line thickness in pixels.', lineStyle: 'Line dash style.',
+            showFill: 'Fill under/between the lines.', fillAlpha: 'Fill opacity 0..1.',
+            histAlpha: 'Histogram opacity 0..1.', lineAlpha: 'Line opacity 0..1.',
+            alpha: 'Weighting factor 0..1.', ewmaAlpha: 'EWMA weight α (0..1).',
+            minAlpha: 'Lower bound of α.', maxAlpha: 'Upper bound of α.',
+            percent: 'Percent value.', phase: 'Phase parameter.', power: 'Exponent/power.',
+            sigma: 'σ scale factor.', deviation: 'Deviation threshold.',
+            sensitivity: 'Detection sensitivity (higher = more levels).', tolerance: 'Clustering tolerance, %.',
+            minTouches: 'Minimum touches to accept a level.', maxLevels: 'Maximum levels drawn.',
+            minMove: 'Minimum displacement to qualify, %.', maxBlocks: 'Maximum blocks kept on screen.',
+            showMitigated: 'Keep mitigated blocks visible.',
+            flashThreshold: 'Minimum gap size, %.', maxGaps: 'Maximum gaps tracked.', showFilled: 'Keep filled gaps drawn.',
+            volPeriod: 'Volume lookback period.', volMultiplier: 'Volume multiple of its moving average.',
+            forwardBars: 'Bars projected forward.', rectHeightPct: 'Rectangle height, % of range.',
+            minSpacing: 'Minimum bars between fractals.',
+            consensusMin: 'Minimum agreeing members to draw the signal.',
+            savgolOrder: 'Savitzky-Golay polynomial order.', dim: 'Embedding dimension m.',
+            garchP: 'GARCH ARCH terms (p).', garchQ: 'GARCH GARCH terms (q).',
+            hpLambda: 'Hodrick-Prescott smoothing λ.', detrendMode: 'Detrending mode.',
+            evtQuantile: 'Extreme-value quantile.', evtTailFrac: 'Tail fraction (peaks over threshold).',
+            anchor: 'Anchor point.', cycle: 'Cycle length.',
+            dotSize: 'Dot size in pixels.', dotRadius: 'Dot radius in pixels.', maxDots: 'Maximum dots drawn (0 = all).',
+            fibLength: 'Fibonacci projection length, px.', fibOffset: 'Fibonacci offset from the pivot, px.',
+            factor: 'Scaling constant.', afStart: 'Initial acceleration factor.',
+            afStep: 'Acceleration increment per new extreme.', afMax: 'Maximum acceleration factor.',
+            vfactor: 'Volume factor (0 = DEMA-like, 1 = full T3).',
+            processNoise: 'Kalman Q — state drift allowance (higher = faster, noisier).',
+            measurementNoise: 'Kalman R — measurement noise weight (higher = smoother, more lag).',
+            labelSide: 'Label side: above or below the row.',
+            buckets: 'Number of volume buckets in the window.',
+            endpointHorizon: 'Endpoint handling horizon, bars.',
+            forecastLen: 'Forecast augmentation length, bars.',
+            robustIters: 'Robust reweighting iterations.'
+        };
+        const _HELP507 = {
+            alma: { offset: 'Distribution offset (0.85 = classic ALMA weights).' },
+            zigzag: { mode: 'Pivot mode: ATR threshold or % deviation.', deviation: 'Minimum % reversal from the last pivot.', points: 'Minimum pivot spacing, in price points.', backstep: 'Bars a pivot may be revised back.', structureLookback: 'Bars used to confirm swing structure.', showLines: 'Connect pivots with lines.', showFibs: 'Draw Fibonacci retracements between the last pivots.', fibShowLabels: 'Show fib level labels (%).', fibShowPrice: 'Show price labels on fib levels.', fibShowPricePct: 'Show % labels on fib levels.', fibHitExtend: 'Extension of hit markers beyond the fib, px.', fibShowHit: 'Mark fib levels that price has hit.' },
+            hpoc: { lookback: 'History used for profiles (0 = all).', showBorder: 'Draw zone borders.', showZones: 'Fill zones with the profile color.', showVolBar: 'Draw the volume profile bar at the right edge.', volBarWidth: 'Profile bar width, px.', showMaxVolLine: 'Highlight the max-volume node with a line.', showVolume: 'Show volume labels.', volFontSize: 'Label font size, px.', minVolume: 'Minimum total volume per window (0 = no filter).', useLogBins: 'Price bin sizing: automatic, linear or log.', zoneColor: 'Zone fill color.' },
+            cvd: { metric: 'Measured quantity: cumulative volume delta, open interest, or both.', market: 'Spot or perpetual-futures data.', sourceMode: 'Auto picks exchange/symbol from the chart coin.', exchange: 'Exchange to fetch CVD/OI from.', aggList: 'Aggregate a basket of top symbols.', mode: 'Cumulative series vs per-bar values.', style: 'How the line is drawn.', reset: 'When the cumulative line resets (session/day/week).', ratioOn: 'Overlay the metric-to-volume ratio line, %.', ratioBoth: 'Draw both CVD/Vol and OI/Vol ratio lines.', ratioWin: 'Ratio window, bars.', ratioAlpha: 'Ratio line opacity, %.', ratioBandH: 'Height band the ratio is scaled into, % of panel.', ratioLabels: 'Label the ratio extremes.', ratioLabelSize: 'Label font size, px.', ratioLabelDec: 'Decimals shown in ratio labels.' },
+            ichimoku: { conv: 'Tenkan-sen period (9).', base: 'Kijun-sen period (26).', spanB: 'Senkou Span B period (52).', showCloud: 'Fill the cloud between Senkou A and B.' },
+            cci: { factor: 'Lambert constant scaling the deviation (0.015 classic).' },
+            stochastic: { smooth: 'Apply smoothing to the %K line.' },
+            rsi: { smooth: 'Smooth the RSI line.' },
+            supertrend: { period: 'ATR period driving the bands.', mult: 'ATR multiplier — band width factor.' },
+            vwap: { period: 'Rolling VWAP window, bars.' },
+            kama: { period: 'Efficiency-ratio window (the AMA lookback).', fast: 'Fast EMA weight for efficient trends, % (2 = classic).', slow: 'Slow EMA weight for flat markets, % (30 = classic).' },
+            ao: { logMode: 'Percent mode — AO expressed as % of price.' },
+            bollinger: { bandType: 'Band basis: ATR-based or σ (standard deviation).', bandPeriod: 'Period of the band basis.', mult: 'Band width multiplier.', maPeriod: 'Middle-line MA period.', maType: 'Middle-line MA type.' },
+            bands: { bandType: 'Band basis: ATR-based or σ (standard deviation).', bandPeriod: 'Period of the band basis.', mult: 'Band width multiplier.', maPeriod: 'Middle-line MA period.', maType: 'Middle-line MA type.' },
+            ob: { mode: 'Block detection mode.', minMove: 'Minimum impulse displacement to qualify as a block.' },
+            gap: { mode: 'Gap detection mode.', flashThreshold: 'Minimum gap size, % of price.' },
+            knnanomaly: { k: 'Number of nearest neighbors.' },
+            volnormcandles: { period: 'Normalization lookback, bars.', mult: 'Normalization multiplier.', scale: 'Candle body-height scale factor.', lambda: 'Volume power λ (0.5 = sqrt, 1 = linear, 2 = squared).', normSrc: 'Series driving the normalization.', flowWin: 'Flow aggregation window, bars.', volUnit: 'Volume unit used by the flow calculation.', heikinAshi: 'Build candles from Heikin-Ashi values.' },
+            econevents: { showPast: 'Show already-released events.', showHigh: 'Show high-impact events.', showMed: 'Show medium-impact events.', showLow: 'Show low-impact events.', cUS: 'Show US events.', cEU: 'Show EU events.', cGB: 'Show UK events.', cJP: 'Show Japan events.', cCN: 'Show China events.', cCA: 'Show Canada events.', cAU: 'Show Australia events.', cOther: 'Show other-region events.', toastOnFire: 'Popup toast when an event is released.', labelPos: 'Label position relative to the event line.' },
+            stochrsi: { rsiPeriod: 'RSI period feeding the stochastic.', stochPeriod: 'Stochastic period applied to RSI.', kSmooth: '%K smoothing, bars.', dSmooth: '%D smoothing, bars.' },
+            twap: { anchor: 'Anchor datetime (YYYY-MM-DD hh:mm) TWAP counting starts from.' },
+            tokenunlocks: { symbolOverride: 'Force this symbol instead of the chart coin (empty = chart coin).', futureOnly: 'Only show future (not yet occurred) unlocks.', minPct: 'Minimum unlock size worth showing, % of circulating supply.' },
+            uo: { p1: 'Shortest period (7 classic).', p2: 'Middle period (14 classic).', p3: 'Longest period (28 classic).' },
+            coppock: { roc1: 'First ROC period (14 classic).', roc2: 'Second ROC period (11 classic).', wmaLen: 'WMA smoothing length (10 classic).' },
+            ou_zscore: { useLog: 'Use log prices.', maxHL: 'Maximum half-life allowed, bars.', zRange: 'Z-score range used for signals.' },
+            vpin: { buckets: 'Volume buckets in the window.' },
+            bidask_imbalance: { band: 'Imbalance band threshold.' },
+            fundingrate: { oiWeighted: 'Weight symbols by open interest.' },
+            relperf: { refSymbol: 'Reference symbol to measure relative performance against.' },
+            zscore_ensemble: { colorScheme: 'Color scheme for the ensemble zones.' },
+            hpresidual: { robustHP: 'Robust iteratively-reweighted HP filter.', adaptiveLambda: 'Adaptive λ selection.', endpointCorrection: 'Endpoint correction.', forecastAugment: 'Augment with a forecast tail.', zscoreNorm: 'Z-score normalize the residual.', decayWeight: 'Exponential decay weighting.' }
+        };
+        const _GROUP507 = {
+            bollinger: { bandType: 'Band', bandPeriod: 'Band', mult: 'Band', maPeriod: 'Middle line (MA)', maType: 'Middle line (MA)' },
+            bands: { bandType: 'Band', bandPeriod: 'Band', mult: 'Band', maPeriod: 'Middle line (MA)', maType: 'Middle line (MA)' },
+            stochastic: { kPeriod: 'Oscillator', dPeriod: 'Oscillator', smooth: 'Smoothing' },
+            stochrsi: { rsiPeriod: 'RSI', stochPeriod: 'Stochastic', kSmooth: 'Smoothing', dSmooth: 'Smoothing' },
+            ob: { mode: 'Detection', lookback: 'Detection', minMove: 'Detection', maxBlocks: 'Detection', showMitigated: 'Display' },
+            gap: { mode: 'Detection', lookback: 'Detection', flashThreshold: 'Detection', maxGaps: 'Detection', showFilled: 'Display' },
+            volrevfractals: { volPeriod: 'Volume', volMultiplier: 'Volume', forwardBars: 'Fractals', rectHeightPct: 'Fractals', minSpacing: 'Fractals' },
+            knnanomaly: { k: 'Neighbors', window: 'Neighbors', volPeriod: 'Volume', threshold: 'Detection' },
+            volnormcandles: { period: 'Normalization', mult: 'Normalization', scale: 'Normalization', lambda: 'Normalization', normSrc: 'Normalization', flowWin: 'Flow', volUnit: 'Flow', heikinAshi: 'Candle style' },
+            gammaexposure: { currency: 'Exposure', daysAhead: 'Exposure', priceRangePct: 'Exposure', refreshSeconds: 'Refresh' },
+            econevents: { showPast: 'Events', showHigh: 'Events', showMed: 'Events', showLow: 'Events', cUS: 'Countries', cEU: 'Countries', cGB: 'Countries', cJP: 'Countries', cCN: 'Countries', cCA: 'Countries', cAU: 'Countries', cOther: 'Countries', toastOnFire: 'Alerts', lineStyle: 'Style', lineWidth: 'Style', labelPos: 'Style' }
+        };
+        function _helpPat507(name, bp) {
+            if (/^slot\d+Enabled$/.test(name)) return 'Enable this ensemble slot.';
+            if (/^slot\d+Mode$/.test(name)) return 'Model used by this slot.';
+            if (/^slot\d+Period$/.test(name)) return 'Lookback period of this slot.';
+            if (/^slot\d+Threshold$/.test(name)) return 'Trigger threshold of this slot.';
+            if (/Period$/.test(name)) return 'Length in bars (lookback).';
+            if (/Length$/.test(name)) return 'Length in bars.';
+            if (/Window$/.test(name)) return 'Window length in bars.';
+            if (/Lookback$/.test(name)) return 'Lookback in bars.';
+            if (/Threshold$/.test(name)) return 'Trigger level — the value must cross it to fire.';
+            if (/Alpha$/.test(name) || /Opacity$/.test(name)) return 'Opacity 0..1 — lower is more transparent.';
+            if (bp && bp.type === 'bool' && /^show[A-Z]/.test(name)) return 'Show or hide the related element.';
+            if (/FontSize$/.test(name)) return 'Font size in pixels.';
+            if (/Width$/.test(name) && bp && bp.type === 'number') return 'Width in pixels.';
+            if (/Style$/.test(name)) return 'Dash / line style.';
+            if (/Mode$/.test(name)) return 'Calculation mode.';
+            return '';
+        }
+        function _polish507() {
+            if (_polished507) return;
+            _polished507 = true;
+            try {
+                const bricks = brickRegistry && brickRegistry._bricks;
+                if (!bricks) return;
+                const seen = new Set();
+                for (const [type, cls] of bricks) {
+                    const meta = cls && cls.META;
+                    if (!meta || !meta.params) continue;
+                    const grpMap = _GROUP507[type];
+                    const snap = grpMap ? meta.params.map(p => p.group) : null;
+                    for (const bp of meta.params) {
+                        if (seen.has(bp)) continue;
+                        seen.add(bp);
+                        const nm = bp.name;
+                        const tk = _TEXT507[type + ':' + nm];
+                        if (tk) bp.type = tk;
+                        if (grpMap && grpMap[nm]) bp.group = grpMap[nm];
+                        if (!bp.help && bp.type !== 'color') {
+                            const cur = _HELP507[type] && _HELP507[type][nm];
+                            let h = cur || _HELP507_NAME[nm] || '';
+                            if (nm === 'smooth' && bp.type === 'bool' && !cur) h = 'Apply smoothing to the line.';
+                            if (!h) h = _helpPat507(nm, bp);
+                            if (h) bp.help = h;
+                        }
+                    }
+                    if (snap) {   // contiguity guard: too many group runs -> revert groups
+                        let runs = 0, prev = '\u0001';
+                        for (const bp of meta.params) { const g = bp.group || '__none__'; if (g !== prev) { runs++; prev = g; } }
+                        if (runs > 4) meta.params.forEach((p, i) => { p.group = snap[i]; });
+                    }
+                }
+            } catch (_) {}
+        }
         function _renderSettings(backdrop, api, engine, existingInd, type, onDone, backToMgr) {
+            _polish507();   // V507: built-in help/group/text polish runs once, at first settings open
             // V37: safely resolve the indicator type — legacy indicators (EMA Cloud)
             // don't have constructor.META, so we need to handle that.
             let indType = type;
@@ -96904,6 +97099,9 @@ class ChartFactory {
                     //   what a '#rrggbb' param needs; presets, persistence and
                     //   the save handler need nothing new.
                     html += `<div class="s-row"><span class="s-row-label" title="${esc(String(p.label))}">${esc(String(p.label))}</span>${_hb(p)}<input type="color" class="s-input s-color-input" data-param="${esc(String(p.name))}" value="${esc(String(val))}" style="width:42px;height:26px;padding:1px 2px;cursor:pointer;flex:none;"></div>`;
+                } else if (p.type === 'text') {
+                    // V507: free-text params (tokenunlocks symbolOverride, twap anchor) — a number input cannot hold them
+                    html += `<div class="s-row"><span class="s-row-label" title="${esc(String(p.label))}">${esc(String(p.label))}</span>${_hb(p)}<input type="text" class="s-input" data-param="${esc(String(p.name))}" value="${esc(String(val))}"></div>`;
                 } else {
                     // V122-fix(XSS): `val` can come from an imported preset — escape
                     //   it (a crafted value could break out of the attribute).
@@ -96940,7 +97138,7 @@ class ChartFactory {
             const _ovrParam = _ceCoreParamOfMeta(meta);
             // V498: overridable = every numeric param (bool/select/color excluded);
             //   the ROW picks which param it overrides (was: core param only).
-            const _ovrParams = (meta.params || []).filter(p => p && p.type !== 'bool' && p.type !== 'select' && p.type !== 'color');
+            const _ovrParams = (meta.params || []).filter(p => p && p.type !== 'bool' && p.type !== 'select' && p.type !== 'color' && p.type !== 'text');   // V507: text params aren't numeric overrides
             let ovrRows = [];
             if (_ovrParams.length && isExisting && existingInd.symbolOverrides) {
                 try {
@@ -136522,6 +136720,18 @@ function __uindParseDef494(text) {
   return { def, errors };
 }
 
+function __uindFp508(def) {   // V508 — definition fingerprint: composites are edited-by-reregistration (new def object), so a content hash makes every cache layer (instance + cross-session XS + pack) permanently safe
+  try { if (def && def._fp508) return def._fp508; } catch (_) {}
+  let s = '';
+  try { s = String((def && def.text) || ''); } catch (_) {}
+  if (!s && def) { try { s = String(def.name || '') + '|' + JSON.stringify(def.params || []) + '|' + JSON.stringify((def.outputs || []).map((o) => o.ast)); } catch (_) { s = String(def.name || ''); } }
+  let h = 5381;
+  for (let i = 0; i < s.length; i++) h = (((h << 5) + h) + s.charCodeAt(i)) >>> 0;
+  const fp = h.toString(36);
+  try { if (def) def._fp508 = fp; } catch (_) {}
+  return fp;
+}
+
 function __uindClone494(node) {
   if (!node || typeof node !== 'object') return node;
   if (Array.isArray(node)) return node.map((x) => __uindClone494(x));
@@ -136598,6 +136808,79 @@ function unregisterUserIndicatorV494(name) {
     } catch (_) {}
   }
   return had;
+}
+
+// V508 — INVENT custom composites: (re)build lab signal adapters for
+// every registered user composite. Each non-@aux output becomes two
+// generic signal templates (price-cross and zero-cross); the pool
+// gate in StrategyLab._applyForceFns (options.custInd) keeps them OUT
+// unless the run opted in — the expInd pattern. Idempotent: previous
+// uindlab_* adapters are dropped first, so edits/deletes of defs are
+// reflected on the next lab start. Bool @params are baked at their
+// default (lab param specs have no bool mutator); numeric selects
+// travel as strings and are converted back in the call string.
+function __uindSyncLab508() {
+  try {
+    for (let i = LAB_SIGNALS.length - 1; i >= 0; i--) {
+      if (LAB_SIGNALS[i].customInd) LAB_SIGNALS.splice(i, 1);
+    }
+    const FAMS508 = { trend: 1, momentum: 1, meanrev: 1, volume: 1, volatility: 1, composite: 1, structure: 1 };
+    for (const def508 of USER_IND_DEFS.values()) {
+      const nm508 = def508.name;
+      if (!nm508) continue;
+      const params508 = {};
+      for (const p508 of (def508.params || [])) {
+        if (p508.type === 'bool') continue;
+        if (p508.type === 'select' && Array.isArray(p508.options) && p508.options.length) {
+          params508[p508.name] = p508.options.map((o508) => typeof o508.value === 'number' ? String(o508.value) : o508.value);
+          continue;
+        }
+        let lo508 = p508.min, hi508 = p508.max, st508 = p508.step;
+        const d508 = Number(p508.default);
+        if (!isFinite(lo508) || !isFinite(hi508) || !(hi508 > lo508)) {
+          if (isFinite(d508) && d508 !== 0) { lo508 = d508 > 0 ? d508 * 0.4 : d508 * 2.5; hi508 = d508 > 0 ? d508 * 2.5 : d508 * 0.4; }
+          else { lo508 = 1; hi508 = 20; }
+        }
+        if (!isFinite(st508) || st508 <= 0) st508 = Math.max(0.01, (hi508 - lo508) / 50);
+        params508[p508.name] = [lo508, hi508, st508];
+      }
+      const argStr508 = (p508, v508) => {
+        if (v508 === undefined || v508 === null) v508 = p508.default;
+        if (p508.type === 'bool') return v508 ? 'true' : 'false';
+        if (p508.type === 'select') {
+          const numeric508 = (p508.options || []).every((o508) => typeof o508.value === 'number');
+          if (numeric508) { const nv508 = Number(v508); return String(isFinite(nv508) ? nv508 : p508.default); }
+          return typeof v508 === 'string' ? JSON.stringify(v508) : String(v508);
+        }
+        const nv508 = Number(v508);
+        return String(isFinite(nv508) ? nv508 : p508.default);
+      };
+      const fam508 = FAMS508[def508.category] ? def508.category : 'composite';
+      const aux508 = new Set(def508.aux || []);
+      for (const o508 of (def508.outputs || [])) {
+        if (aux508.has(o508.name)) continue;
+        const call508 = (pp508) => nm508 + '(' + (def508.params || []).map((q508) => argStr508(q508, pp508[q508.name])).join(', ') + ')';
+        LAB_SIGNALS.push({
+          id: 'uindlab_' + nm508 + '_' + o508.name + '_px', label: nm508 + '.' + o508.name + ' × price', family: fam508, fn: nm508, generic: true, customInd: true,
+          params: params508,
+          gen(pp508, side508) {
+            const c508 = call508(pp508) + '.' + o508.name;
+            const up508 = 'cross_up(c, ' + c508 + ')', dn508 = 'cross_down(c, ' + c508 + ')';
+            return side508 === 'long' ? { entry: up508, exit: dn508 } : { entry: dn508, exit: up508 };
+          },
+        });
+        LAB_SIGNALS.push({
+          id: 'uindlab_' + nm508 + '_' + o508.name + '_zero', label: nm508 + '.' + o508.name + ' × 0', family: fam508, fn: nm508, generic: true, customInd: true,
+          params: params508,
+          gen(pp508, side508) {
+            const c508 = call508(pp508) + '.' + o508.name;
+            const up508 = 'cross_up(' + c508 + ', 0)', dn508 = 'cross_down(' + c508 + ', 0)';
+            return side508 === 'long' ? { entry: up508, exit: dn508 } : { entry: dn508, exit: up508 };
+          },
+        });
+      }
+    }
+  } catch (_e508) { /* lab sync is best-effort — a broken def must never kill the lab */ }
 }
 
 const USER_IND_PRESET_MAMAX_V494 = [
@@ -139980,7 +140263,7 @@ class StrategyRunner {
     if (!def) return null;
     const n = this.data.length;
     const pv = def.params.map((p, i) => { const v = vals[i]; if (v === undefined || v === null || v === '') return p.default; if (p.type === 'bool') return (v === true || v === 'true' || v === 1 || v === '1'); const nv = Number(v); return isFinite(nv) ? nv : v; });   // V497: bool/string choices pass through typed
-    const key = 'uind_' + name + '_' + pv.join('_');
+    const key = 'uind_' + name + '_' + __uindFp508(def) + '_' + pv.join('_');   // V508 — def fingerprint: an edited def can never serve a stale cached series
     if (this._u28Series[key]) return this._u28Series[key];
     { const _xc = this._xsTake('uind', key); if (_xc) { this._u28Series[key] = _xc; return _xc; } }
     const pack = {};
@@ -139993,17 +140276,305 @@ class StrategyRunner {
         const ast = __uindSubst494(o.ast, paramMap, outAsts);
         outAsts.set(o.name, ast);
         const arr = new Float64Array(n).fill(NaN);
-        for (let i = 0; i < n; i++) {
-          this.currentBar = i;
-          let v;
-          try { v = this.evaluateNode(ast); } catch (_e) { v = NaN; }
-          arr[i] = (typeof v === 'number' && isFinite(v)) ? v : (v === true ? 1 : (v === false ? 0 : NaN));
+        // V508 — VECTOR COMPILE first: the substituted output AST is
+        // compiled to bulk Float64Array ops (exact evaluateNode
+        // semantics; whitelist + engine _buildSeriesVec delegation).
+        // Anything outside the whitelist falls back to the classic
+        // per-bar loop below, bit-identical. A composite's definition
+        // never changes over time, so this first cost is paid once per
+        // (def-fingerprint, params, data) and then served from cache.
+        let _vecDone508 = false;
+        if (this._uindVec508Off !== true) {
+          try {
+            this.currentBar = 0;
+            const _vec508 = this._uindVec508(ast, true);   // V508b: root flag (PropertyAccess parity rules)
+            if (_vec508 && _vec508.length === n) {
+              for (let i = 0; i < n; i++) { const _v508 = _vec508[i]; arr[i] = (typeof _v508 === 'number' && isFinite(_v508)) ? _v508 : NaN; }
+              _vecDone508 = true;
+            }
+          } catch (_e508) { _vecDone508 = false; }
+        }
+        if (!_vecDone508) {
+          for (let i = 0; i < n; i++) {
+            this.currentBar = i;
+            let v;
+            try { v = this.evaluateNode(ast); } catch (_e) { v = NaN; }
+            arr[i] = (typeof v === 'number' && isFinite(v)) ? v : (v === true ? 1 : (v === false ? 0 : NaN));
+          }
         }
         pack[o.name] = arr;
       }
     } finally { this.currentBar = savedBar; }
     this._xsPut('uind', key, pack);
     return pack;
+  }
+
+  // V508 — composite vector compiler: substituted output AST ->
+  // Float64Array, or null (the caller falls back to the per-bar loop).
+  // Semantics mirror evaluateNode/_evalBinaryOpSlow EXACTLY:
+  // extractNumber coercion (NaN->0) inside numeric ops, raw JS
+  // truthiness in &&/||/!/?:, division and modulo by zero -> 0,
+  // fuzzy == (|a-b|<1e-9), resolveSeriesValue guards (bar<0 -> NaN)
+  // in cross/rising/falling/change. Only pure whitelist nodes
+  // compile; pack property access delegates to buildPackSeries and
+  // other calls to the engine's own _buildSeriesVec — everything
+  // else returns null and the output keeps per-bar semantics.
+  _uindCol508(field) {
+    const d = this.data, n = d.length;
+    const a = new Float64Array(n);
+    // mirrors getRawField exactly (unknown field -> close)
+    switch (field) {
+      case 'o':     for (let i = 0; i < n; i++) a[i] = d[i].open; break;
+      case 'h':     for (let i = 0; i < n; i++) a[i] = d[i].high; break;
+      case 'l':     for (let i = 0; i < n; i++) a[i] = d[i].low; break;
+      case 'v':     for (let i = 0; i < n; i++) a[i] = d[i].volume; break;
+      case 'hl2':   for (let i = 0; i < n; i++) a[i] = (d[i].high + d[i].low) / 2; break;
+      case 'hlc3':  for (let i = 0; i < n; i++) a[i] = (d[i].high + d[i].low + d[i].close) / 3; break;
+      case 'ohlc4': for (let i = 0; i < n; i++) a[i] = (d[i].open + d[i].high + d[i].low + d[i].close) / 4; break;
+      default:      for (let i = 0; i < n; i++) a[i] = d[i].close; break;
+    }
+    return a;
+  }
+
+  _uindPeriod508(node, defVal) {
+    // resolvePeriodArg parity for BAR-INDEPENDENT forms only
+    // (missing / Number / Boolean literal); anything else could
+    // resolve to a different value per bar -> bail (null).
+    if (node === undefined || node === null) return defVal;
+    if (node.type === 'Number') { const v = Math.round(node.value); return v >= 1 ? v : defVal; }
+    if (node.type === 'Boolean') return node.value ? 1 : defVal;   // extractNumber(true)=1 -> round 1; false -> 0 -> default
+    return null;
+  }
+
+  _uindRaw508(node) {
+    // V508c — resolveSeriesValue mirror for cross/rising/change
+    // operands: per-bar RAW values (getter series with NaN warmup,
+    // no dispatch fallbacks). resolveSeriesValue caches pure getter
+    // series on the node, so this loop is array reads after bar 0.
+    const n508 = this.data.length;
+    const a508 = new Float64Array(n508);
+    const saved508 = this.currentBar;
+    try {
+      for (let i = 0; i < n508; i++) {
+        this.currentBar = i;
+        const v508 = this.resolveSeriesValue(node, i);
+        a508[i] = typeof v508 === 'number' ? v508 : NaN;
+      }
+    } finally { this.currentBar = saved508; }
+    return a508;
+  }
+
+  _uindVec508(node, _root508) {   // V508b: _root508=true only for the output root
+    const n = this.data.length;
+    if (!node || typeof node !== 'object') return null;
+    const _num508 = (x) => x === x ? x : 0;   // extractNumber for numeric leaves (NaN->0)
+    switch (node.type) {
+      case 'Number': return new Float64Array(n).fill(node.value);
+      case 'Boolean': return new Float64Array(n).fill(node.value ? 1 : 0);
+      case 'Identifier': {
+        const nm = node.name;
+        if (typeof nm !== 'string') return null;
+        // resolveIdentifier checks runner state first — any shadowing
+        // means the identifier is NOT the candle column -> bail.
+        if (this.variables && Object.prototype.hasOwnProperty.call(this.variables, nm)) return null;
+        if (this.state && Object.prototype.hasOwnProperty.call(this.state, nm)) return null;
+        if (this.counters && Object.prototype.hasOwnProperty.call(this.counters, nm)) return null;
+        switch (nm) {
+          case 'o': case 'open': return this._uindCol508('o');
+          case 'h': case 'high': return this._uindCol508('h');
+          case 'l': case 'low': return this._uindCol508('l');
+          case 'c': case 'close': return this._uindCol508('c');
+          case 'v': case 'volume': return this._uindCol508('v');
+          case 'hl2': return this._uindCol508('hl2');
+          case 'hlc3': return this._uindCol508('hlc3');
+          case 'ohlc4': return this._uindCol508('ohlc4');
+          case 'is_green': case 'is_red': {
+            const oo508 = this._uindCol508('o'), cc508 = this._uindCol508('c');
+            const a508 = new Float64Array(n);
+            for (let i = 0; i < n; i++) a508[i] = (nm === 'is_green' ? (cc508[i] > oo508[i]) : (cc508[i] < oo508[i])) ? 1 : 0;
+            return a508;
+          }
+          case 'vwap': { const s508 = this.getVWAPSeries(); return (s508 && s508.length === n) ? Float64Array.from(s508) : null; }
+          case 'obv': { const s508 = this.getOBVSeries(); return (s508 && s508.length === n) ? Float64Array.from(s508) : null; }
+          default: return null;
+        }
+      }
+      case 'OHLCV': {
+        let off508 = 0;
+        if (node.index) {
+          if (!nsIsConstIndex(node.index)) return null;
+          // mirrors getOHLCV: offset = min(0, extractNumber(index)), OOB -> getRawField (0 at the edges via shifted reads below)
+          off508 = Math.min(0, this.extractNumber(this.evaluateNode(node.index)));
+          if (typeof off508 !== 'number' || off508 !== off508 || off508 % 1 !== 0) return null;   // fractional index would throw per-bar -> keep per-bar
+        }
+        const base508 = this._uindCol508(node.field);
+        if (!off508) return base508;
+        const a508 = new Float64Array(n);
+        for (let i = 0; i < n; i++) { const j508 = i + off508; a508[i] = (j508 >= 0 && j508 < n) ? base508[j508] : 0; }
+        return a508;
+      }
+      case 'BinaryOp': {
+        const op508 = node.operator;
+        const L508 = this._uindVec508(node.left); if (!L508) return null;
+        const R508 = this._uindVec508(node.right); if (!R508) return null;
+        const a508 = new Float64Array(n);
+        if (op508 === '&&') { for (let i = 0; i < n; i++) a508[i] = L508[i] ? (R508[i] ? 1 : 0) : 0; return a508; }
+        if (op508 === '||') { for (let i = 0; i < n; i++) a508[i] = (L508[i] || R508[i]) ? 1 : 0; return a508; }
+        // V508b parity: the expr-gate builder combines dense operand
+        // series RAW (NaN propagates through arithmetic), while
+        // _evalBinaryOpSlow coerces via extractNumber (NaN->0). When
+        // either operand actually contains NaN the two paths can
+        // disagree — bail to the per-bar loop (bit-identical). &&/||
+        // above use raw truthiness on both paths, hence no scan there.
+        { let _bad508 = false; for (let i = 0; i < n; i++) { if (L508[i] !== L508[i] || R508[i] !== R508[i]) { _bad508 = true; break; } } if (_bad508) return null; }
+        switch (op508) {
+          case '+':  for (let i = 0; i < n; i++) a508[i] = _num508(L508[i]) + _num508(R508[i]); break;
+          case '-':  for (let i = 0; i < n; i++) a508[i] = _num508(L508[i]) - _num508(R508[i]); break;
+          case '*':  for (let i = 0; i < n; i++) a508[i] = _num508(L508[i]) * _num508(R508[i]); break;
+          case '/':  for (let i = 0; i < n; i++) { const y508 = _num508(R508[i]); a508[i] = y508 !== 0 ? _num508(L508[i]) / y508 : 0; } break;
+          case '%':  for (let i = 0; i < n; i++) { const y508 = _num508(R508[i]); a508[i] = y508 !== 0 ? _num508(L508[i]) % y508 : 0; } break;
+          case '^':  for (let i = 0; i < n; i++) a508[i] = Math.pow(_num508(L508[i]), _num508(R508[i])); break;
+          case '==': for (let i = 0; i < n; i++) a508[i] = Math.abs(_num508(L508[i]) - _num508(R508[i])) < 1e-9 ? 1 : 0; break;
+          case '!=': for (let i = 0; i < n; i++) a508[i] = Math.abs(_num508(L508[i]) - _num508(R508[i])) >= 1e-9 ? 1 : 0; break;
+          case '<':  for (let i = 0; i < n; i++) a508[i] = _num508(L508[i]) < _num508(R508[i]) ? 1 : 0; break;
+          case '<=': for (let i = 0; i < n; i++) a508[i] = _num508(L508[i]) <= _num508(R508[i]) ? 1 : 0; break;
+          case '>':  for (let i = 0; i < n; i++) a508[i] = _num508(L508[i]) > _num508(R508[i]) ? 1 : 0; break;
+          case '>=': for (let i = 0; i < n; i++) a508[i] = _num508(L508[i]) >= _num508(R508[i]) ? 1 : 0; break;
+          default: return null;
+        }
+        return a508;
+      }
+      case 'UnaryOp': {
+        const L508 = this._uindVec508(node.operand); if (!L508) return null;
+        const a508 = new Float64Array(n);
+        if (node.operator === '!') { for (let i = 0; i < n; i++) a508[i] = L508[i] ? 0 : 1; return a508; }
+        if (node.operator === '-') { let _badU508 = false; for (let i = 0; i < n; i++) { if (L508[i] !== L508[i]) { _badU508 = true; break; } } if (_badU508) return null;   // V508b: gate raw-combines (-NaN=NaN) vs slow extractNumber (-0)
+          for (let i = 0; i < n; i++) a508[i] = -_num508(L508[i]); return a508; }
+        return L508;   // engine default: identity
+      }
+      case 'Ternary': case 'TernaryOp': {
+        const C508 = this._uindVec508(node.condition); if (!C508) return null;
+        const A508 = this._uindVec508(node.consequent); if (!A508) return null;
+        const B508 = this._uindVec508(node.alternate); if (!B508) return null;
+        const a508 = new Float64Array(n);
+        for (let i = 0; i < n; i++) a508[i] = C508[i] ? A508[i] : B508[i];
+        return a508;
+      }
+      case 'PropertyAccess': {
+        const obj508 = node.object;
+        if (!obj508 || obj508.type !== 'Call') return null;
+        const callee508 = typeof obj508.callee === 'string' ? obj508.callee : (obj508.callee && obj508.callee.name);
+        if (!callee508 || !StrategyRunner.PACK_CALLS.has(callee508)) return null;
+        if (!this.staticCallArgs(obj508.args || [])) return null;
+        // V508b parity: nested pack access runs through the gate /
+        // resolveSeriesValue machinery (lazy streak memo, raw dense
+        // combine) and non-literal args make _packPropFast resolve
+        // periods against currentBar — both diverge from a direct
+        // build. Root + literal args are deterministic (parityB-proven).
+        if (!_root508) return null;
+        if (!(obj508.args || []).every((a508) => a508 && (a508.type === 'Number' || a508.type === 'Boolean' || a508.type === 'String'))) return null;
+        const s508 = this.buildPackSeries(node, callee508, obj508.args || [], node.property);
+        if (!s508 || s508.length !== n) return null;
+        return Float64Array.from(s508);
+      }
+      case 'Call': {
+        const callee508 = typeof node.callee === 'string' ? node.callee : (node.callee && node.callee.name);
+        if (!callee508) return null;
+        if (typeof USER_IND_DEFS !== 'undefined' && USER_IND_DEFS.has(callee508)) return null;   // user composite: per-bar semantics only
+        const args508 = node.args || [];
+        const one508 = (idx508) => idx508 < args508.length ? this._uindVec508(args508[idx508]) : null;
+        const _op508 = (nd508) => !nd508 ? null : ((nd508.type === 'Call' || nd508.type === 'PropertyAccess') ? this._uindRaw508(nd508) : this._uindVec508(nd508));   // V508c raw operands for cross/rising/change family
+        switch (callee508) {
+          case 'abs': { const A508 = one508(0); if (!A508) return null; const a508 = new Float64Array(n); for (let i = 0; i < n; i++) a508[i] = Math.abs(_num508(A508[i])); return a508; }
+          case 'sqrt': { const A508 = one508(0); if (!A508) return null; const a508 = new Float64Array(n); for (let i = 0; i < n; i++) a508[i] = Math.sqrt(Math.max(0, _num508(A508[i]))); return a508; }
+          case 'exp': { const A508 = one508(0); if (!A508) return null; const a508 = new Float64Array(n); for (let i = 0; i < n; i++) a508[i] = Math.exp(_num508(A508[i])); return a508; }
+          case 'floor': { const A508 = one508(0); if (!A508) return null; const a508 = new Float64Array(n); for (let i = 0; i < n; i++) a508[i] = Math.floor(_num508(A508[i])); return a508; }
+          case 'ceil': { const A508 = one508(0); if (!A508) return null; const a508 = new Float64Array(n); for (let i = 0; i < n; i++) a508[i] = Math.ceil(_num508(A508[i])); return a508; }
+          case 'sign': { const A508 = one508(0); if (!A508) return null; const a508 = new Float64Array(n); for (let i = 0; i < n; i++) a508[i] = Math.sign(_num508(A508[i])); return a508; }
+          case 'log': { const A508 = one508(0); if (!A508) return null; const a508 = new Float64Array(n); for (let i = 0; i < n; i++) { const v508 = _num508(A508[i]); a508[i] = v508 > 0 ? Math.log(v508) : 0; } return a508; }
+          case 'pow': { const A508 = one508(0); if (!A508) return null; const B508 = args508[1] ? this._uindVec508(args508[1]) : null; if (args508[1] && !B508) return null; const a508 = new Float64Array(n); for (let i = 0; i < n; i++) a508[i] = Math.pow(_num508(A508[i]), B508 ? _num508(B508[i]) : 1); return a508; }
+          case 'round': { const A508 = one508(0); if (!A508) return null; const B508 = args508[1] ? this._uindVec508(args508[1]) : null; if (args508[1] && !B508) return null; const a508 = new Float64Array(n); for (let i = 0; i < n; i++) { const f508 = Math.pow(10, B508 ? _num508(B508[i]) : 0); a508[i] = Math.round(_num508(A508[i]) * f508) / f508; } return a508; }
+          case 'min': case 'max': {
+            if (!args508.length) return new Float64Array(n);
+            const parts508 = [];
+            for (let k508 = 0; k508 < args508.length; k508++) { const P508 = this._uindVec508(args508[k508]); if (!P508) return null; parts508.push(P508); }
+            const a508 = new Float64Array(n);
+            const isMin508 = callee508 === 'min';
+            for (let i = 0; i < n; i++) { let v508 = _num508(parts508[0][i]); for (let k508 = 1; k508 < parts508.length; k508++) { const w508 = _num508(parts508[k508][i]); v508 = isMin508 ? Math.min(v508, w508) : Math.max(v508, w508); } a508[i] = v508; }
+            return a508;
+          }
+          case 'clamp': case 'clip': {
+            const V508 = one508(0), LO508 = one508(1), HI508 = one508(2); if (!V508 || !LO508 || !HI508) return null;
+            const a508 = new Float64Array(n);
+            for (let i = 0; i < n; i++) a508[i] = Math.max(_num508(LO508[i]), Math.min(_num508(HI508[i]), _num508(V508[i])));
+            return a508;
+          }
+          case 'between': {
+            const V508 = one508(0), LO508 = one508(1), HI508 = one508(2); if (!V508 || !LO508 || !HI508) return null;
+            const a508 = new Float64Array(n);
+            for (let i = 0; i < n; i++) a508[i] = (_num508(V508[i]) >= _num508(LO508[i]) && _num508(V508[i]) <= _num508(HI508[i])) ? 1 : 0;
+            return a508;
+          }
+          case 'cross_up': case 'cross_down': case 'cross': case 'crossed': {
+            const A508 = _op508(args508[0]), B508 = _op508(args508[1]); if (!A508 || !B508) return null;   // V508c raw operands
+            const a508 = new Float64Array(n);
+            for (let i = 0; i < n; i++) {
+              if (i < 1) { a508[i] = 0; continue; }
+              const cA508 = A508[i], cB508 = B508[i], pA508 = A508[i - 1], pB508 = B508[i - 1];
+              if (cA508 !== cA508 || cB508 !== cB508 || pA508 !== pA508 || pB508 !== pB508) { a508[i] = 0; continue; }
+              const up508 = pA508 <= pB508 && cA508 > cB508, dn508 = pA508 >= pB508 && cA508 < cB508;
+              a508[i] = (callee508 === 'cross_up' ? up508 : callee508 === 'cross_down' ? dn508 : (up508 || dn508)) ? 1 : 0;
+            }
+            return a508;
+          }
+          case 'rising': case 'falling': {
+            const A508 = _op508(args508[0]); if (!A508) return null;   // V508c raw operand
+            const k508 = this._uindPeriod508(args508[1], 3); if (k508 === null) return null;
+            const a508 = new Float64Array(n);
+            if (k508 < 1) return a508;
+            const up508 = callee508 === 'rising';
+            for (let i = 0; i < n; i++) {
+              let ok508 = true;
+              for (let j508 = 0; j508 < k508; j508++) {
+                const ci508 = i - j508, pi508 = i - j508 - 1;
+                // resolveSeriesValue: bar<0 -> NaN (risingAt/fallingAt then fail)
+                const cur508 = ci508 >= 0 ? A508[ci508] : NaN;
+                const prv508 = pi508 >= 0 ? A508[pi508] : NaN;
+                if (cur508 !== cur508 || prv508 !== prv508 || (up508 ? cur508 <= prv508 : cur508 >= prv508)) { ok508 = false; break; }
+              }
+              a508[i] = ok508 ? 1 : 0;
+            }
+            return a508;
+          }
+          case 'change': case 'pct_change': {
+            const A508 = _op508(args508[0]); if (!A508) return null;   // V508c raw operand
+            const k508 = this._uindPeriod508(args508[1], 1); if (k508 === null) return null;
+            const a508 = new Float64Array(n);
+            const pct508 = callee508 === 'pct_change';
+            for (let i = 0; i < n; i++) {
+              const past508 = A508[Math.max(0, i - k508)];
+              const cur508 = A508[i];
+              if (cur508 !== cur508 || past508 !== past508 || (pct508 && past508 === 0)) { a508[i] = 0; continue; }
+              a508[i] = pct508 ? ((cur508 - past508) / past508) * 100 : cur508 - past508;
+            }
+            return a508;
+          }
+        }
+        // Delegate to the engine's own parity-tested vector builder
+        // (series-backed calls: rsi/atr/stoch/...). Bare pack calls
+        // keep per-bar semantics (their value is the pack object).
+        if (StrategyRunner.PACK_CALLS.has(callee508)) return null;
+        // V508b parity: _buildSeriesVec resolves period positions via
+        // resolvePeriodArg — bar-DEPENDENT for expression args, while
+        // the per-bar dispatch resolves them at the actual bar. Only
+        // literal / column-shaped args are bar-independent.
+        if ((args508 || []).some((a508) => !a508 || ['Number', 'Boolean', 'String', 'Identifier', 'OHLCV', 'CandleProperty'].indexOf(a508.type) < 0)) return null;
+        const tmp508 = new Float64Array(n);
+        try { if (this._buildSeriesVec(callee508, args508, tmp508)) return tmp508; } catch (_e508) { return null; }
+        return null;
+      }
+      default: return null;
+    }
   }
 
   // Ehlers Instantaneous Trendline — Rocket Science for Traders (2001).
@@ -148672,7 +149243,7 @@ class StrategyRunner {
         const _def494 = USER_IND_DEFS.get(name);
         if (!_def494.outputs.some((o) => o.name === prop)) return null;
         const _vals494 = (args || []).map((a) => this.extractNumber(this.evaluateNode(a)));
-        const _pk494 = 'uind|' + name + '|' + prop + '|' + _vals494.join(',');
+        const _pk494 = 'uind|' + name + '|' + __uindFp508(_def494) + '|' + prop + '|' + _vals494.join(',');   // V508 def fingerprint — an edited def never serves a stale prop series
         { const _xc = this._xsTake('pack', _pk494); if (_xc) return _xc; }
         const _pack494 = this.getUserIndSeries(name, ..._vals494);
         if (!_pack494 || !_pack494[prop]) return null;
@@ -163986,6 +164557,7 @@ class StrategyLab {
       chains:       Math.max(1, Math.min(16, options.chains || 4)),
       maxEvals:     Math.max(10, options.maxEvals || 300),
       expInd:       options.expInd === true,   // V457 — experimental indicators gate
+      custInd:      options.custInd === true,   // V508 — custom composite indicators gate (INVENT experiment)
       // Time cap. 0 / null / undefined = NO time limit — the eval
       // budget is the only stop. A huge budget ("300 000 evals") used
       // to be cut off by a fixed 5-minute cap after a few thousand
@@ -164165,6 +164737,7 @@ class StrategyLab {
     this._polishMode = false;
     this._polishFrom = 0;
     this._stopRequested = false;
+    this._paused = false;   // V509 — cooperative pause (main-loop park)
     this._exhausted = false;
     this._timeCapped = false;   // stopped by the wall-clock safety valve, NOT by the budget
     this._uiHidden = !!this.options.uiHidden;
@@ -164210,6 +164783,7 @@ class StrategyLab {
     // MTF constraint (its disabled state is the baseline this resets
     // to) and BEFORE anything can seed from the pools.
     this._forceInfo = null;
+    try { __uindSyncLab508(); } catch (_) {}   // V508 — refresh custom-composite adapters before the pool gate
     this._applyForceFns();
     // V441 — the forced names as a Set + the kill counter for the hard
     // gate below (screenGenome / evalGenome): template disabling alone
@@ -164784,8 +165358,9 @@ class StrategyLab {
     // options.expInd). Saved strategies that use them still backtest fine —
     // the gate only affects what the search may INVENT.
     const allowExp = this.options.expInd === true;
+    const allowCust508 = this.options.custInd === true;   // V508 — user composites (customInd adapters) join only on opt-in
     for (const item of [...LAB_SIGNALS, ...LAB_FILTERS]) {
-      item.disabled = resetDisabled(item) || (item.experimental === true && !allowExp);
+      item.disabled = resetDisabled(item) || (item.experimental === true && !allowExp) || (item.customInd === true && !allowCust508);   // V508
     }
 
     const names = this.options.onlyFns || [];
@@ -164862,6 +165437,7 @@ class StrategyLab {
     const uncoveredSet = new Set([...want].filter((n) => !sigCovered.has(n)));
     for (const item of [...LAB_SIGNALS, ...LAB_FILTERS]) {
       if (!item.generic || !item.fn || !uncoveredSet.has(item.fn)) continue;
+      if (item.customInd && this.options.custInd !== true) continue;   // V508 — Use-fns forcing must not bypass the custom-ind experiment gate
       item.disabled = false;
     }
     // Reporting coverage: every surviving item (signals + freely restored
@@ -164879,6 +165455,9 @@ class StrategyLab {
     if (!labSignalPool().length) {
       for (const item of [...LAB_SIGNALS, ...LAB_FILTERS]) {
         item.disabled = resetDisabled(item);
+        // V508 — the safety valve must not smuggle gated pools back in
+        if (item.customInd === true && !allowCust508) item.disabled = true;
+        if (item.experimental === true && !allowExp) item.disabled = true;
       }
       this._forceInfo = { ...preview, exclude: [...exclude], rejected: true };
       this.noteEvent('force',
@@ -164907,6 +165486,15 @@ class StrategyLab {
   // selection + plateau pass run as usual). Unlike cancel(), the
   // result is real and loadable.
   requestStop() { this._stopRequested = true; }
+
+  // V509 — PAUSE/RESUME (cooperative): the main search loop parks at
+  // the top of its next iteration while _paused — the stall watchdog
+  // clock resets there and progress keeps posting with the paused
+  // flag; a stop request or cancel always breaks straight out.
+  pause() { this._paused = true; }
+  resume() { this._paused = false; }
+  setPaused(paused) { this._paused = !!paused; }
+  isPaused() { return this._paused === true; }
 
   // See labYield() above — message-task yields survive background-tab
   // timer throttling, so the search keeps its speed in a hidden tab.
@@ -167306,6 +167894,7 @@ class StrategyLab {
       resumed: this._restoredCount || 0,
       boardRev: this._boardRev,
       elapsed: now - this.t0,
+      paused: this._paused === true,   // V509 — UI paused marker
       shard:   this.options.shardIndex,
       // U11c — live search-window context (searchBars can be much
       // shorter than the loaded history on intraday timeframes).
@@ -167655,6 +168244,18 @@ class StrategyLab {
       !this._stopRequested &&
       !this._exhausted
     ) {
+      // V509 — PAUSE park: freeze the search at the iteration
+      // boundary. The stall watchdog must not fire while paused
+      // (its clock resets here); progress keeps posting (with the
+      // paused flag) so the UI stays live; stop/cancel exit via the
+      // while condition on the next check.
+      if (this._paused) {
+        _stallAt = Date.now();
+        _stallUseful = this.evals + this.screenEvals;
+        this.progress();
+        await this.yield();
+        continue;
+      }
       if (!this._polishMode && !this._breadthMode && this.profile.polishFrac > 0 && this.effEvals() >= polishAt) {
         this._polishMode = true;
         this.noteEvent('polish', `polish phase — fine parameter refinement of current bests`);
@@ -170308,6 +170909,7 @@ __ENGINE_V376.parseDSLExpression = function (text) {
 };
 __ENGINE_V376.registerUserIndicator = registerUserIndicatorV494;
 __ENGINE_V376.unregisterUserIndicator = unregisterUserIndicatorV494;
+__ENGINE_V376.userIndTexts = function () { try { return Array.from(USER_IND_DEFS.values()).map((d) => d.text); } catch (_) { return []; } };   // V508 — def texts for lab workers
 __ENGINE_V376.USER_IND_DEFS = USER_IND_DEFS;
 __ENGINE_V376.USER_IND_PRESET_MAMAX = USER_IND_PRESET_MAMAX_V494;
 
@@ -174656,6 +175258,7 @@ window.__dslTabsV376 = (function () {
             smooth: 2,   // V436 — PnL shape preference: 0 off / 1 mild / 2 normal / 3 strong
             warmSeen: false,   // V438 — continue the previous search instead of a fresh one
             expInd: false,   // V457 — allow EXPERIMENTAL indicators (AlbaMA) in the invention pool
+            custInd: false,   // V508 — allow CUSTOM composite indicators in the invention pool (experiment)
             retMode: 'inherit',   // V439 — lev retarget mode for the search
         });
         const page = root.querySelector('#tab-lab');
@@ -174675,21 +175278,27 @@ window.__dslTabsV376 = (function () {
                 ' · DD ' + (cfg.maxDD | 0) + '% · ' + (cfg.bars | 0) + ' bars' +
                 (String(cfg.onlyFns || '').trim() ? ' · fns: ' + escH(String(cfg.onlyFns).trim().slice(0, 24)) : '') +
             '</summary>' +
-            '<div class="ind-dsl-cfgrow">' +
+            '<div class="ind-dsl-setsec"><div class="ind-dsl-setsec-t">Search</div><div class="ind-dsl-cfgrow">' +
                 field('Budget', num('dsl-lab-evals', cfg.maxEvals, 10, 200000, 10), 'evaluations (strategy backtests); cached hits are free') +
                 field('Chains', num('dsl-lab-chains', cfg.chains, 1, 16, 1), 'parallel island searches — about as many as CPU cores') +
                 field('Sides', sel('dsl-lab-sides', [['both', 'Both'], ['long', 'Long'], ['short', 'Short'], ['dual', 'Dual']], cfg.sides), 'dual = long+short in one strategy') +
                 field('Score', sel('dsl-lab-score', [['pnl', 'PnL'], ['winrate', 'Win rate']], cfg.scoreMode)) +
                 field('Exits', sel('dsl-lab-exits', [['any', 'Any'], ['no_tp', 'No TP'], ['no_sl', 'No SL'], ['signal', 'Signal only']], cfg.exitMode), 'which stop/target orders the generator may use') +
+                '</div></div>' +
+            '<div class="ind-dsl-setsec"><div class="ind-dsl-setsec-t">Risk &amp; size</div><div class="ind-dsl-cfgrow">' +
                 field('Leverage', sel('dsl-lab-lev', [['fixed', 'Fixed'], ['vol', 'Vol-target'], ['none', 'None']], cfg.levMode)) +
                 field('Lev retarget', sel('dsl-lab-ret', [['inherit', 'As set'], ['rebuy', 'Rebuy'], ['silent', 'Silent'], ['both', 'Both']], cfg.retMode || 'inherit'), 'V439 — the dynamic-leverage retarget mode for INVENTED strategies: As set = whatever the backtest settings switches say; Rebuy = real top-up orders (fee + slippage, ▲ ADD, «докупка/перезаход»); Silent = leverage grows with NO re-pricing (no order, no fee — the size is rescaled, ▲ LEV); Both = half the shards run Rebuy, half run Silent — the final board compares both on the same candidate pool (rows are tagged with their mode)') +
                 field('Min trades', num('dsl-lab-mintr', cfg.minTrades, 2, 200, 1)) +
                 field('Max complexity', num('dsl-lab-maxcpx', cfg.maxCpx, 0, 99, 1), 'V428/V436 — hard cap on strategy complexity in DEGREES OF FREEDOM: rule lines + && / || / clamp + tunable numbers + n_of vote members (a k-of-m consensus). Invented strategies above the cap are discarded. 0 = unlimited') +
                 field('Max DD %', num('dsl-lab-maxdd', cfg.maxDD, 0, 100, 1), 'V435/V485 — hard cap on the maximum drawdown a candidate may show, in percent (the same DD the board cards and the editor stats display). Candidates whose train/test windows exceed the cap are discarded before their test backtest is paid; board rows whose full-history DD still exceeds it are dropped at the final rescore — and the LIVE board hides liquidated rows and over-cap rows immediately while the search runs. 0 = unlimited (liquidated rows still hidden)') +
+                field('Size %', num('dsl-lab-size', cfg.sizeLock || 0, 0, 100, 5), 'V442 — FIX the position size of every invented strategy: 0 (default) = the search freely tries sizes 10–100% as before; 1–100 = EVERY strategy opens with exactly THIS size % — the search never mutates it (size ops disabled, seeds/imports clamped; board cards and the exported code show buy(N%)/short(N%))') +
+                '</div></div>' +
+            '<div class="ind-dsl-setsec"><div class="ind-dsl-setsec-t">Data &amp; scoring</div><div class="ind-dsl-cfgrow">' +
                 field('Search bars', num('dsl-lab-bars', cfg.bars || 4000, 500, 20000, 500), 'V488 — the search runs on the LAST N bars of the loaded history (the final leaderboard is still re-scored on the FULL history). This is the main speed lever: 4000 bars is the classic default, 2000 roughly doubles evals/sec at the cost of less history per candidate, 8000+ covers more regimes but slows the search proportionally.') +
                 field('PnL shape', sel('dsl-lab-smooth', [['0', 'Off'], ['1', 'Mild'], ['2', 'Normal'], ['3', 'Strong']], String(cfg.smooth === undefined ? 2 : cfg.smooth)), 'V436 — prefer strategies whose equity rides close to a straight/exponential line with no deep troughs: log-equity R² + slope steadiness (K-ratio) + thirds consistency + an extra deep-DD charge. Strong = search aggressively for smooth compounding curves; Off = classic PnL ranking') +
-                field('Size %', num('dsl-lab-size', cfg.sizeLock || 0, 0, 100, 5), 'V442 — FIX the position size of every invented strategy: 0 (default) = the search freely tries sizes 10–100% as before; 1–100 = EVERY strategy opens with exactly THIS size % — the search never mutates it (size ops disabled, seeds/imports clamped; board cards and the exported code show buy(N%)/short(N%))') +
                 field('Seed', '<input type="text" id="dsl-lab-seed" style="width:86px" value="' + escH(cfg.seed) + '" placeholder="random" /><button class="ind-dsl-btn tiny" id="dsl-lab-dice" type="button" title="Clear the fixed seed — every Start then explores fresh random territory (a fixed seed + the same data reproduces the SAME search, whose finds are already cached and never re-publish)">🎲</button>', 'reproducible runs: any number or word. Empty (🎲) = a fresh random search every Start. A fixed seed + the same data + the same settings re-tests the SAME strategies — already-cached results never re-publish board rows') +
+                '</div></div>' +
+            '<div class="ind-dsl-setsec"><div class="ind-dsl-setsec-t">Pool &amp; experiments</div><div class="ind-dsl-cfgrow">' +
                 field('Use fns', '<input type="text" id="dsl-lab-fns" value="' + escH(cfg.onlyFns) + '" placeholder="e.g. rsi, !bb" />', 'comma separated; prefix ! to EXCLUDE a function (e.g. !rsi — built strategies will never call it); plain names force-include (>=1 per strategy)') +
                 '<label class="ind-dsl-chip' + (cfg.exploreSeed ? ' on' : '') + '" title="Explore around the CURRENT editor draft instead of random starts"><input type="checkbox" id="dsl-lab-explore"' + (cfg.exploreSeed ? ' checked' : '') + ' /><span>Seed: editor</span></label>' +
                 '<label class="ind-dsl-chip' + (cfg.flip ? ' on' : '') + '" title="Every strategy flips its position on the exit signal (stop-and-reverse) instead of going flat"><input type="checkbox" id="dsl-lab-flip"' + (cfg.flip ? ' checked' : '') + ' /><span>Flip</span></label>' +
@@ -174700,10 +175309,14 @@ window.__dslTabsV376 = (function () {
                 // V457 — experimental indicators gate: off (default) keeps the
                 // research-grade templates (AlbaMA) out of the invention pool.
                 '<label class="ind-dsl-chip' + (cfg.expInd ? ' on' : '') + '" title="Allow EXPERIMENTAL indicators (AlbaMA — bagged-tree adaptive MA) in the invention pool. Heavier to compute, research-grade; off by default"><input type="checkbox" id="dsl-lab-expind"' + (cfg.expInd ? ' checked' : '') + ' /><span>Experimental ind</span></label>' +
+                '<label class="ind-dsl-chip' + (cfg.custInd ? ' on' : '') + '" title="V508 — allow your CUSTOM composite indicators (Custom tab) in the invention pool: definitions are shipped to the lab workers and every output becomes price-cross / zero-cross signal templates. Heavier to compute — off by default"><input type="checkbox" id="dsl-lab-custind"' + (cfg.custInd ? ' checked' : '') + ' /><span>Custom ind</span></label>' +
+            '</div></div>' +
+            '</details>' +
+            '<div class="ind-dsl-runrow">' +
                 '<button class="ind-dsl-btn run" id="dsl-lab-run">▶ Start Lab</button>' +
+                '<button class="ind-dsl-btn pause" id="dsl-lab-pause" style="display:none">❚❚ Pause</button>' +
                 '<button class="ind-dsl-btn stop" id="dsl-lab-stop" style="display:none">■ Stop</button>' +
             '</div>' +
-            '</details>' +
             '<div class="ind-dsl-progwrap" id="dsl-lab-progwrap" style="display:none">' +
                 '<div class="ind-dsl-progbar"><span id="dsl-lab-progfill"></span></div>' +
                 '<div class="ind-dsl-progtext" id="dsl-lab-progtext"></div>' +
@@ -174963,10 +175576,11 @@ window.__dslTabsV376 = (function () {
             cfg.flip = q('#dsl-lab-flip').checked;
             cfg.warmSeen = q('#dsl-lab-warm') ? q('#dsl-lab-warm').checked : false;   // V438
             cfg.expInd = q('#dsl-lab-expind') ? q('#dsl-lab-expind').checked : false;   // V457
+            cfg.custInd = q('#dsl-lab-custind') ? q('#dsl-lab-custind').checked : false;   // V508 — custom composites experiment toggle
             cfg.retMode = q('#dsl-lab-ret') ? q('#dsl-lab-ret').value : 'inherit';   // V439
             cfg.sizeLock = Math.max(0, Math.min(100, Math.round(Number(q('#dsl-lab-size') ? q('#dsl-lab-size').value : 0) || 0)));   // V442
             _lsSave(LS.lab, cfg);
-            for (const [id, chipSel] of [['dsl-lab-explore', '#dsl-lab-explore'], ['dsl-lab-flip', '#dsl-lab-flip'], ['dsl-lab-warm', '#dsl-lab-warm'], ['dsl-lab-expind', '#dsl-lab-expind']]) {
+            for (const [id, chipSel] of [['dsl-lab-explore', '#dsl-lab-explore'], ['dsl-lab-flip', '#dsl-lab-flip'], ['dsl-lab-warm', '#dsl-lab-warm'], ['dsl-lab-expind', '#dsl-lab-expind'], ['dsl-lab-custind', '#dsl-lab-custind']]) {
                 const inp = q(chipSel);
                 if (inp && inp.parentElement) inp.parentElement.classList.toggle('on', inp.checked);
             }
@@ -175368,6 +175982,13 @@ window.__dslTabsV376 = (function () {
             const workers = Math.max(1, hw - 1);
             return Math.max(1, Math.min(16, workers, byBudget, Math.max(1, chains | 0)));   // V401 — 8 → 16
         }
+        function _uindTexts508() {   // V508 — registered composite def texts for lab workers (ships only when custInd is on)
+            try {
+                const E = window.__DSLEngineV376 || window.__DSLEngineV375;
+                if (E && typeof E.userIndTexts === 'function') return E.userIndTexts() || [];
+            } catch (_) {}
+            return [];
+        }
         const _labPoolState = (window.__dslLabPoolV390 = window.__dslLabPoolV390 || { pool: null, size: 0 });
         function _labEngineText() {
             try {
@@ -175390,6 +176011,7 @@ window.__dslTabsV376 = (function () {
                 'function __post(t, p) { try { self.postMessage(Object.assign({ type: t }, p || {})); } catch (_) {} }',
                 'self.onmessage = function (ev) {',
                 '  var msg = ev.data || {}, type = msg.type, id = msg.id, payload = msg.payload || {};',
+                '  if (type === "lab_pause") { if (__lab && __lab.setPaused) { try { __lab.setPaused(!!(payload && payload.paused)); } catch (_) {} } return; }',   // V509 — pause/resume broadcast
                 '  if (type === "lab_stop") { if (__lab) { try { __lab.requestStop(); } catch (_) {} } return; }',
                 '  if (type === "ui_hidden") { __uiHidden = !!(payload && payload.hidden); if (__lab && __lab.setUiHidden) { try { __lab.setUiHidden(__uiHidden); } catch (_) {} } return; }',
                 '  if (type === "lab_migrant") { if (__lab && __lab.injectMigrant) { try { __lab.injectMigrant(payload); } catch (_) {} } return; }',
@@ -175399,6 +176021,7 @@ window.__dslTabsV376 = (function () {
                 '  try {',
                 '    var data = payload.data, options = payload.options || {};',
                 '    if (__lab && __lab.requestStop) { try { __lab.requestStop(); } catch (_) {} }',
+                '    if (options.custInd && options.userIndTexts && ENG.registerUserIndicator) { for (var _ui508 = 0; _ui508 < options.userIndTexts.length; _ui508++) { try { ENG.registerUserIndicator(options.userIndTexts[_ui508]); } catch (_) {} } }',   // V508 — custom composite defs into the worker before the lab starts
                 '    var __L = new ENG.StrategyLab(data, Object.assign({}, options, {',
                 '      uiHidden: __uiHidden,',
                 '      onProgress: function (p) { __post("invent_progress", Object.assign({ id: id, ep: options.__ep }, p || {})); },',
@@ -175465,6 +176088,12 @@ window.__dslTabsV376 = (function () {
                 q('#dsl-lab-run').style.display = running ? 'none' : '';
                 q('#dsl-lab-stop').style.display = running ? '' : 'none';
                 q('#dsl-lab-stop').disabled = false;
+                const _pz509 = q('#dsl-lab-pause');   // V509 — pause lives beside Run/Stop
+                if (_pz509) {
+                    _pz509.style.display = running ? '' : 'none';
+                    _pz509.textContent = (RT.paused ? '▶ Resume' : '❚❚ Pause');
+                    _pz509.disabled = false;
+                }
             } catch (_) {}
         }
         // V391: _labProgressUI only PUBLISHES into RT — the subscriber does
@@ -175476,6 +176105,7 @@ window.__dslTabsV376 = (function () {
                 evals: p.evals | 0, total: p.total | 0, found: p.found | 0,
                 best: p.best || null, phase: p.phase || null,
                 elapsed: p.elapsed || 0, lastEvent: p.lastEvent || null,
+                paused: !!p.paused,   // V509
                 percent: p.percent || 0,
             };
             if (threads) RT.threads = threads;
@@ -175491,7 +176121,7 @@ window.__dslTabsV376 = (function () {
                 q('#dsl-lab-progtext').textContent =
                     (p.evals | 0) + ' / ' + (p.total | 0) + ' evals · found ' + (p.found | 0) +
                     ' · best ' + (p.best && isFinite(p.best.fitness) ? fmtN2(p.best.fitness) : '—') +
-                    ph + ' · ' + ((p.elapsed || 0) / 1000).toFixed(0) + 's' +
+                    ph + ' · ' + ((p.elapsed || 0) / 1000).toFixed(0) + 's' + (p.paused ? ' · ❚❚ paused' : '') +
                     (RT.threads ? ' · ' + RT.threads + ' threads' : '') +
                     (p.lastEvent && p.lastEvent.text ? ' · ' + String(p.lastEvent.text).slice(0, 60) : '');
             } catch (_) {}
@@ -175553,6 +176183,8 @@ window.__dslTabsV376 = (function () {
                 onlyFns: cfg.onlyFns ? cfg.onlyFns.split(/[,,\s]+/).filter(Boolean) : [],
                 warmSeen: !!cfg.warmSeen,   // V438 — opt-in continuation
                 expInd: !!cfg.expInd,   // V457 — experimental indicators gate
+                custInd: !!cfg.custInd,   // V508 — custom composites gate + defs for workers
+                userIndTexts: cfg.custInd ? _uindTexts508() : [],
                 // V439 — retarget mode for the whole single-thread run
                 // (the parallel path splits «Both» across shards; a single
                 // run cannot split, so Both degrades honestly to Rebuy)
@@ -175568,6 +176200,7 @@ window.__dslTabsV376 = (function () {
                         found: offFound + Math.max(0, (p.found | 0) - (p.resumed | 0)),
                         best: p.best || null, phase: p.phase || null,
                         elapsed: p.elapsed || 0, lastEvent: p.lastEvent || null,
+                        paused: !!p.paused,   // V509 (single-mode mapper)
                     }, 0);
                     if (Array.isArray(p.board) && p.board.length) renderBoard(p.board, true);
                     // V399-resume: dedup hashes for the checkpoint + throttled save
@@ -175691,7 +176324,7 @@ window.__dslTabsV376 = (function () {
                 _retModes,
                 results: new Array(threads).fill(null),
                 done: new Array(threads).fill(false),
-                shards: Array.from({ length: threads }, () => ({ evals: 0, total: 0, found: 0, best: null, lastEvent: null, elapsed: 0, phase: null, lastBoard: null })),
+                shards: Array.from({ length: threads }, () => ({ evals: 0, total: 0, found: 0, best: null, lastEvent: null, elapsed: 0, phase: null, lastBoard: null, paused: false })),   // V509b
                 finished: false, booted: false, stopReq: false,
                 _lastMigrateAt: 0, _lastUiAt: 0,
                 _seenOut: [], _doneBefore: doneBefore, _resume: RS,
@@ -175745,6 +176378,8 @@ window.__dslTabsV376 = (function () {
                         __ep: RT.epoch,             // V438 — echoed by every worker post
                         warmSeen: !!cfg.warmSeen,   // V438 — opt-in continuation
                 expInd: !!cfg.expInd,   // V457 — experimental indicators gate
+                custInd: !!cfg.custInd,   // V508 — custom composites gate + defs for workers
+                userIndTexts: cfg.custInd ? _uindTexts508() : [],
                         chains: chainCounts[i] || 0,
                         maxEvals: evalsPer,
                         minTrades: cfg.minTrades,
@@ -175857,6 +176492,7 @@ window.__dslTabsV376 = (function () {
                 s.lastEvent = d.lastEvent || null;
                 s.elapsed = Number(d.elapsed) || 0;
                 s.phase = d.phase || null;
+                s.paused = !!d.paused;   // V509b — shard pause state for the aggregate marker
                 if (Array.isArray(d.board) && d.board.length) s.lastBoard = d.board;
                 // V399-perf: collect the per-post dedup hashes for the crash
                 //   checkpoint (see ce_dsl_run_ckpt_v1) — capped, cheap.
@@ -175909,13 +176545,14 @@ window.__dslTabsV376 = (function () {
             //   (evals + found) are added back here on every tick.
             const _off = pjob._doneBefore | 0;
             const _offFound = pjob._resume ? (pjob._resume.found | 0) : 0;
-            let evals = 0, total = 0, found = 0, elapsed = 0, best = null, anyBreadth = false, lastEvent = null;
+            let evals = 0, total = 0, found = 0, elapsed = 0, best = null, anyBreadth = false, anyPaused = false, lastEvent = null;   // V509b — anyPaused
             const live = [];
             for (const s of pjob.shards) {
                 evals += s.evals; total += s.total;
                 found += Math.max(0, s.found - (s.resumed | 0));   // V403 — restored rows are not NEW finds
                 elapsed = Math.max(elapsed, s.elapsed);
                 if (s.phase === 'breadth') anyBreadth = true;
+                if (s.paused) anyPaused = true;   // V509b
                 if (s.best && (!best || (s.best.fitness || -Infinity) > (best.fitness || -Infinity))) best = s.best;
                 if (s.lastEvent) lastEvent = s.lastEvent;
                 for (const e of (s.lastBoard || [])) {
@@ -175939,7 +176576,7 @@ window.__dslTabsV376 = (function () {
             // V399-perf: change-detection — a notify with identical numbers
             //   (common when shards post at their own 150 ms cadence) wasted
             //   a DOM progress write + a possible board re-render per tick.
-            const sig = evals + '|' + total + '|' + found + '|' + (best ? best.code.length : 0) + '|' + (lastEvent ? (lastEvent.text || '').length : 0) + '|' + live.length;
+            const sig = evals + '|' + total + '|' + found + '|' + (best ? best.code.length : 0) + '|' + (lastEvent ? (lastEvent.text || '').length : 0) + '|' + live.length + '|' + (anyPaused ? 1 : 0);   // V509b — pause toggles republish immediately
             if (sig === pjob._lastAggSig && pjob._lastAggAt && (nowM - pjob._lastAggAt) < 1200) return;
             pjob._lastAggSig = sig; pjob._lastAggAt = nowM;
             const now = Date.now();
@@ -175952,6 +176589,7 @@ window.__dslTabsV376 = (function () {
                 percent: Math.min(100, (_ev / Math.max(1, _tt)) * 100),
                 found: _fd, elapsed, best,
                 phase: anyBreadth ? 'breadth' : 'depth',
+                paused: anyPaused,   // V509b — ❚❚ paused marker in parallel mode
                 lastEvent,
             }, pjob.threads);
             if (live.length) renderBoard(live, true);
@@ -176107,6 +176745,7 @@ window.__dslTabsV376 = (function () {
             // V391: a run is global now — never start a second one while the
             // background run is alive
             if (RT.status === 'running') { _syncFromRT(); return; }
+            try { RT.paused = false; } catch (_) {}   // V509 — a fresh run starts unpaused
             saveCfg();
             // V401 — AUTO-RESUME uses the checkpoint's OWN dataset snapshot:
             // the freshly re-loaded chart may carry a different bar count
@@ -176190,6 +176829,7 @@ window.__dslTabsV376 = (function () {
             // that window used to see 'running' and auto-resume a run the
             // user explicitly stopped).
             try { RT.stopReq = true; } catch (_) {}
+            try { RT.paused = false; } catch (_) {}   // V509 — stopping clears the paused state
             try { _ckptSave('stopped', null, true); } catch (_) {}
             // V410 — a manually stopped run is NOT resumable (status 'stopped'
             // never auto-resumes), so its dataset snapshot is dead weight:
@@ -176198,6 +176838,20 @@ window.__dslTabsV376 = (function () {
             try { window.__dslRunCkptV399.clearData(); } catch (_) {}
             if (RT.job) { stopParallelLab(); return; }
             if (RT.jobSingle) { try { RT.jobSingle.requestStop(); } catch (_) {} }
+        };
+
+        // V509 — PAUSE/RESUME: broadcast to the shards (or set on the
+        // single main-thread lab). RT.paused mirrors the state in the
+        // window registry, so reopening the modal re-labels correctly.
+        q('#dsl-lab-pause').onclick = () => {
+            try {
+                RT.paused = !RT.paused;
+                const _job509 = RT.job || pjob;
+                if (_job509 && _job509.pool) _job509.pool.broadcast({ type: 'lab_pause', payload: { paused: RT.paused } });
+                else if (RT.jobSingle && RT.jobSingle.setPaused) RT.jobSingle.setPaused(RT.paused);
+                _labSetButtons(RT.status === 'running');
+                RT.notify();
+            } catch (_) {}
         };
 
         // board row actions (delegation — the board re-renders)
