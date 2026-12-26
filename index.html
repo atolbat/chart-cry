@@ -2210,6 +2210,20 @@
         .s-section-label.collapsed ~ .s-check-row { display: none; }
         .s-section-div > .s-section-label.collapsed ~ * { display: none !important; }   /* V498: hide ANY section body (desc/editor wrappers included — overrides used to stay visible) */
         .s-sec-badge { margin-left: auto; font-size: 9px; font-weight: 700; color: #58a6ff; background: rgba(88,166,255,0.12); border: 1px solid rgba(88,166,255,0.25); border-radius: 8px; padding: 0 5px; line-height: 14px; }   /* V498 section activity badge */
+        /* V499: per-output style rows (Colors) — eye + label + color top row,
+           indented detail sub-row; tuned for narrow (phone) widths. */
+        .s-out-row { padding: 5px 0 7px; border-bottom: 1px solid rgba(255,255,255,0.04); }
+        .s-out-row:last-of-type { border-bottom: none; }
+        .s-out-top { display: flex; align-items: center; gap: 7px; }
+        .s-out-label { flex: 1 1 auto; min-width: 0; max-width: none; }
+        .s-out-sub { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; margin: 5px 0 0 72px; }
+        .s-out-row.s-out-off .s-out-label { opacity: .45; text-decoration: line-through; }
+        .s-out-row.s-out-off .s-color-input, .s-out-row.s-out-off .s-out-sub { opacity: .45; }
+        .s-eye { flex: none; width: 26px; height: 26px; display: inline-flex; align-items: center; justify-content: center; background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.10); border-radius: 6px; cursor: pointer; color: #58a6ff; padding: 0; }
+        .s-eye.off { color: #6e7681; }
+        .s-eye svg { width: 15px; height: 15px; }
+        .s-eye .s-eye-slash { display: none; }
+        .s-eye.off .s-eye-slash { display: block; }
         /* V372: the Custom levels editor lives in a wrapper div (#cl-editor) —
            the generic sibling rules above only hide bare .s-row/.s-check-row
            siblings, so the wrapper needs its own collapse rule. */
@@ -24975,7 +24989,7 @@ class IndicatorBrick extends IndicatorBase {
                         ? !!cfg[cfgKey]
                         : !!out.defaultVisible;
                 } else {
-                    this.outputVisible[out.name] = true;
+                    this.outputVisible[out.name] = cfg[`${out.name}_show`] !== undefined ? !!cfg[`${out.name}_show`] : true;   // V499: Colors eye toggle persists via _show
                 }
             }
         }
@@ -26537,7 +26551,8 @@ class IndicatorBrick extends IndicatorBase {
         // Find the middle curve — first 'line' output from META, or 'line'
         // key in result.
         const outs = this.constructor.META?.outputs || [];
-        let middle = result.line;
+        let middle = (bo.target && result[bo.target]) ? result[bo.target] : null;   // V499: band wraps the user-chosen line
+        if (!middle) middle = result.line;
         if (!middle) {
             for (const out of outs) {
                 if (out.type === 'line' && result[out.name]) { middle = result[out.name]; break; }
@@ -97137,7 +97152,7 @@ class ChartFactory {
             const bandMultVal = existingBand?.mult ?? 2;
             const bandShowFill = existingBand?.showFill !== false;
             html += `<div class="s-section-div">`;
-            html += `<div class="s-section-label collapsed">Band overlay (around this line)<span class="s-sec-badge" id="band-badge" style="display:${bandTypeVal !== 'none' ? '' : 'none'}">${bandTypeVal !== 'none' ? esc(String(bandTypeVal)) : ''}</span></div>`;
+            html += `<div class="s-section-label collapsed">Band overlay<span class="s-sec-badge" id="band-badge" style="display:${bandTypeVal !== 'none' ? '' : 'none'}">${bandTypeVal !== 'none' ? esc(String(bandTypeVal)) : ''}</span></div>`;
             html += `<div class="s-row"><span class="s-row-label">Band type</span><div class="s-dd" data-bandtype></div></div>`;
             ddMounts.push({
                 sel: '[data-bandtype]',
@@ -97152,6 +97167,21 @@ class ChartFactory {
                 // onChange is not needed — the existing 'change' listener on
                 // [data-bandtype] toggles the period/mult/fill rows.
             });
+            // V499: which line the band wraps (only meaningful with 2+ lines;
+            //   single-line indicators keep the legacy first-line behavior)
+            {
+                const _bandLineOpts499 = (meta.outputs || []).filter((oo) => oo.type !== 'band' && oo.type !== 'cloud' && oo.type !== 'candles');
+                if (_bandLineOpts499.length >= 2) {
+                    const _bandTarget499 = (existingBand && _bandLineOpts499.some((oo) => oo.name === existingBand.target)) ? existingBand.target
+                        : (_bandLineOpts499.find((oo) => oo.name === 'line') || _bandLineOpts499[0]).name;
+                    html += `<div class="s-row" data-bandtargetrow="1" style="${bandTypeVal === 'none' ? 'display:none;' : ''}"><span class="s-row-label">Around line</span><div class="s-dd" data-bandtarget></div></div>`;
+                    ddMounts.push({
+                        sel: '[data-bandtarget]',
+                        groups: [{ label: null, items: _bandLineOpts499.map((oo) => ({ value: oo.name, label: String(oo.label || oo.name) })) }],
+                        current: _bandTarget499,
+                    });
+                }
+            }
             html += `<div class="s-row" data-bandfields="${bandTypeVal !== 'none'}" style="${bandTypeVal === 'none' ? 'display:none;' : ''}">`;
             html += `<span class="s-row-label">Period</span><input type="number" class="s-input" data-bandperiod value="${bandPeriodVal}" min="1" max="500" step="1">`;
             html += `<span class="s-row-label" style="margin-left:8px;">Mult</span><input type="number" class="s-input" data-bandmult value="${bandMultVal}" min="0.01" max="100" step="0.1">`;
@@ -97286,7 +97316,6 @@ class ChartFactory {
                 //   row would be misleading. They're still selectable as a
                 //   source and listed in the Outputs tags below.
                 if (out.type === 'candles') continue;
-                if (out.aux) continue;   // V498: diagnostic outputs (@aux) get no line-style row
                 const _outIdx498 = meta.outputs.indexOf(out);   // V498: index for fill-to-prev
                 const exStyle = isExisting ? (existingInd.outputStyles?.[out.name] || {}) : {};
                 const color = exStyle.color || out.color || '#58a6ff';
@@ -97301,19 +97330,28 @@ class ChartFactory {
                 // at the right screen edge («слайдер прозрачности там да
                 // пределом экрана справа»). The width and α segments are
                 // grouped into nowrap spans so they wrap as whole units.
-                html += `<div class="s-row" style="align-items:center;gap:6px;flex-wrap:wrap;row-gap:4px;">`;
-                html += `<span class="s-row-label" style="min-width:60px;">${esc(out.label)}</span>`;
-                // Color picker (bigger, more visible)
-                html += `<input type="color" class="s-color-input" data-style-color="${out.name}" value="${color}" style="width:36px;height:28px;border:1px solid rgba(255,255,255,0.1);border-radius:4px;background:transparent;cursor:pointer;flex-shrink:0;">`;
-                // Hex input — type a color code directly
-                html += `<input type="text" class="s-hex-input" data-style-hex="${out.name}" value="${color}" style="width:70px;background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.08);border-radius:3px;padding:3px 6px;color:#e6edf3;font-size:11px;font-family:monospace;text-transform:uppercase;">`;
+                // V499: compact mobile layout — top row: eye+label+color+width;
+                //   sub row (indented under the label): hex+dash+alpha+fill.
+                //   Aux outputs get a slim eye-only row (diagnostic value).
+                const _eyeOn499 = isExisting ? (existingInd.outputVisible?.[out.name] !== false) : (out.optional ? !!out.defaultVisible : true);
+                html += `<div class="s-out-row${_eyeOn499 ? '' : ' s-out-off'}" data-out-row="${esc(String(out.name))}">`;
+                html += `<div class="s-out-top">`;
+                html += `<button type="button" class="s-eye${_eyeOn499 ? '' : ' off'}" data-style-eye="${esc(String(out.name))}" title="Show/hide this line"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8S1 12 1 12z"/><circle cx="12" cy="12" r="3"/><line class="s-eye-slash" x1="3" y1="21" x2="21" y2="3"/></svg></button>`;
+                html += `<span class="s-row-label s-out-label" title="${esc(String(out.label))}">${esc(out.label)}</span>`;
+                if (out.aux) {
+                    html += `<span style="font-size:9px;color:#6e7681;flex:none;">aux</span>`;
+                    html += `</div></div>`;
+                    continue;
+                }
+                html += `<input type="color" class="s-color-input" data-style-color="${out.name}" value="${color}" style="width:32px;height:26px;border:1px solid rgba(255,255,255,0.1);border-radius:5px;background:transparent;cursor:pointer;flex:none;">`;
                 if (!isFillOnly) {
-                    html += `<span style="display:inline-flex;align-items:center;gap:6px;">`;
-                    html += `<span style="font-size:10px;color:#8b949e;">W</span>`;
-                    html += `<input type="number" class="s-mini-input" data-style-width="${out.name}" value="${lineWidth}" min="0.5" max="10" step="0.5" style="width:36px;">`;
-                    // V51-line-styles / V126-dd: dash style dropdown (custom
-                    //   DOM, compact trigger — the row is dense).
-                    html += `<div class="s-dd" data-style-dash="${out.name}" style="flex:0 0 84px;"></div>`;
+                    html += `<span style="display:inline-flex;align-items:center;gap:4px;flex:none;"><span style="font-size:10px;color:#8b949e;">W</span><input type="number" class="s-mini-input" data-style-width="${out.name}" value="${lineWidth}" min="0.5" max="10" step="0.5" style="width:38px;"></span>`;
+                }
+                html += `</div>`;
+                html += `<div class="s-out-sub">`;
+                html += `<input type="text" class="s-hex-input" data-style-hex="${out.name}" value="${color}" style="width:66px;background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.08);border-radius:3px;padding:3px 6px;color:#e6edf3;font-size:11px;font-family:monospace;text-transform:uppercase;">`;
+                if (!isFillOnly) {
+                    html += `<div class="s-dd" data-style-dash="${out.name}" style="flex:0 0 82px;"></div>`;
                     ddMounts.push({
                         sel: `[data-style-dash="${out.name}"]`,
                         groups: [{ label: null, items: [
@@ -97325,11 +97363,10 @@ class ChartFactory {
                         ]}],
                         current: lineStyle || 'solid',
                     });
-                    html += `</span>`;
                 }
                 html += `<span style="display:inline-flex;align-items:center;gap:4px;">`;
                 html += `<span style="font-size:10px;color:#8b949e;">α</span>`;
-                html += `<input type="range" class="s-alpha-slider" data-style-alpha="${out.name}" value="${alpha}" min="0" max="1" step="0.05" style="width:50px;vertical-align:middle;">`;
+                html += `<input type="range" class="s-alpha-slider" data-style-alpha="${out.name}" value="${alpha}" min="0" max="1" step="0.05" style="width:64px;vertical-align:middle;">`;
                 html += `<span style="font-size:10px;color:#8b949e;width:24px;" data-alpha-val="${out.name}">${alpha.toFixed(2)}</span>`;
                 html += `</span>`;
                 // V498: fill-to-previous-line toggle — a band between this
@@ -97341,6 +97378,7 @@ class ChartFactory {
                         html += `<label style="font-size:10px;color:#8b949e;display:inline-flex;align-items:center;gap:4px;cursor:pointer;" title="Fill between this line and «${esc(String(_prevOut498.label))}»"><input type="checkbox" data-style-fill="${esc(String(out.name))}" data-style-fill-prev="${esc(String(_prevOut498.name))}" ${_lfOn498 ? 'checked' : ''}>Fill</label>`;
                     }
                 }
+                html += `</div>`;
                 html += `</div>`;
             }
             html += `</div>`;
@@ -97478,6 +97516,8 @@ class ChartFactory {
                     if (bandFillRow) bandFillRow.style.display = show ? '' : 'none';
                     const bandStyleRow = backdrop.querySelector('[data-bandstylerow]');
                     if (bandStyleRow) bandStyleRow.style.display = show ? '' : 'none';
+                    const bandTargetRow = backdrop.querySelector('[data-bandtargetrow]');   // V499
+                    if (bandTargetRow) bandTargetRow.style.display = show ? '' : 'none';
                 });
             }
             const errorEl = backdrop.querySelector('.s-error');
@@ -97744,6 +97784,15 @@ class ChartFactory {
                     const valEl = backdrop.querySelector(
                         slider.dataset.obAlpha !== undefined ? '[data-ob-alpha-val]' : '[data-ob-fvg-alpha-val]');
                     if (valEl) valEl.textContent = parseFloat(slider.value).toFixed(2);
+                });
+            });
+
+            // V499: eye toggles — per-line visibility (applied on save)
+            backdrop.querySelectorAll('[data-style-eye]').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    btn.classList.toggle('off');
+                    const row = btn.closest('.s-out-row');
+                    if (row) row.classList.toggle('s-out-off', btn.classList.contains('off'));
                 });
             });
 
@@ -98043,6 +98092,9 @@ class ChartFactory {
                     backdrop.querySelectorAll('[data-style-fill]').forEach(chk => {
                         if (chk.checked) lineFillConfig.push({ a: chk.dataset.styleFillPrev, b: chk.dataset.styleFill });
                     });
+                    // V499: per-line visibility from the Colors eye toggles
+                    const eyeConfig = {};
+                    backdrop.querySelectorAll('[data-style-eye]').forEach(btn => { eyeConfig[btn.dataset.styleEye] = !btn.classList.contains('off'); });
 
                     // V38: Capture dynamic color scheme config from the UI
                     const colorSchemeConfig = {};
@@ -98096,6 +98148,7 @@ class ChartFactory {
                             period: parseInt(bandPeriodEl?.value) || 14,
                             mult: parseFloat(bandMultEl?.value) || 2,
                             showFill: !!bandFillEl?.checked,
+                            target: backdrop.querySelector('[data-bandtarget]')?.value || undefined,   // V499: line the band wraps
                         };
                     } else {
                         selectedParams._bandOverlay = null;
@@ -98240,6 +98293,7 @@ class ChartFactory {
                             Object.assign(existingInd.outputStyles[outName], styleConfig[outName]);
                         }
                         existingInd.lineFills = lineFillConfig;   // V498
+                        for (const _en499 in eyeConfig) { if (!existingInd.outputVisible) existingInd.outputVisible = {}; existingInd.outputVisible[_en499] = eyeConfig[_en499]; }   // V499
                         // V38: Apply band overlay config
                         existingInd.bandOverlay = selectedParams._bandOverlay || null;
                         existingInd.bandOverlayStyle = bandOverlayStyle;
@@ -98655,6 +98709,7 @@ class ChartFactory {
                             createdInd.bandOverlay = selectedParams._bandOverlay;
                         }
                         if (createdInd) createdInd.lineFills = lineFillConfig;   // V498
+                        if (createdInd) { for (const _en499 in eyeConfig) { if (!createdInd.outputVisible) createdInd.outputVisible = {}; createdInd.outputVisible[_en499] = eyeConfig[_en499]; } }   // V499
                         if (createdInd) {
                             createdInd.bandOverlayStyle = bandOverlayStyle;
                             // V257: apply Order Blocks zone styles to the new one
@@ -107920,8 +107975,9 @@ const ChartStatePersistence = (() => {
                 }
                 try {
                     for (const _o of (ind.constructor?.META?.outputs || [])) {
-                        if (_o.optional && ind.outputVisible && typeof ind.outputVisible[_o.name] === 'boolean') {
-                            cfg[_o.name + '_show'] = ind.outputVisible[_o.name];
+                        if (ind.outputVisible && typeof ind.outputVisible[_o.name] === 'boolean') {
+                            const _defVis499 = _o.optional ? !!_o.defaultVisible : true;   // V499: persist only non-default visibility (eye toggles)
+                            if (ind.outputVisible[_o.name] !== _defVis499) cfg[_o.name + '_show'] = ind.outputVisible[_o.name];
                         }
                     }
                 } catch (_) {}
