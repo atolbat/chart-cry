@@ -2208,6 +2208,8 @@
         .s-section-label.collapsed::before { transform: rotate(-90deg); }
         .s-section-label.collapsed ~ .s-row,
         .s-section-label.collapsed ~ .s-check-row { display: none; }
+        .s-section-div > .s-section-label.collapsed ~ * { display: none !important; }   /* V498: hide ANY section body (desc/editor wrappers included — overrides used to stay visible) */
+        .s-sec-badge { margin-left: auto; font-size: 9px; font-weight: 700; color: #58a6ff; background: rgba(88,166,255,0.12); border: 1px solid rgba(88,166,255,0.25); border-radius: 8px; padding: 0 5px; line-height: 14px; }   /* V498 section activity badge */
         /* V372: the Custom levels editor lives in a wrapper div (#cl-editor) —
            the generic sibling rules above only hide bare .s-row/.s-check-row
            siblings, so the wrapper needs its own collapse rule. */
@@ -2246,6 +2248,8 @@
         .ind-uind-example:focus { border-color: #58a6ff; }
         .ind-pick-metarow { display: flex; align-items: center; gap: 4px; }   /* V496: badge + used + acts share one row */
         .ind-mgr-sep { height: 10px; flex-shrink: 0; }   /* V496: gap under the presets border */
+        .s-row.req-off, .s-check-row.req-off { opacity: .42; }   /* V497: @requires unmet — greyed + inert */
+        .s-row.req-off > *, .s-check-row.req-off > * { pointer-events: none; }
         .s-select { background: #0d1117; border: 1px solid #30363d; color: #e6edf3; border-radius: 3px; padding: 3px 5px; font-size: 11px; font-family: monospace; flex: 1; min-width: 0; }
 
         /* ══ V125/V126: custom dropdowns (replaces native <select>) ══ */
@@ -25046,6 +25050,13 @@ class IndicatorBrick extends IndicatorBase {
         } else {
             this.symbolOverrides = null;
         }
+        // V498: expose config + user line-fills ride along in cfg like
+        //   symbolOverrides (state restore / presets re-adopt them).
+        this._exposedParams = (cfg.exposedParams && typeof cfg.exposedParams === 'object' && Object.keys(cfg.exposedParams).length)
+            ? JSON.parse(JSON.stringify(cfg.exposedParams)) : null;
+        this.lineFills = Array.isArray(cfg.lineFills)
+            ? cfg.lineFills.filter((f) => f && typeof f.a === 'string' && typeof f.b === 'string' && f.a !== f.b).map((f) => ({ a: f.a, b: f.b }))
+            : [];
     }
 
     /**
@@ -26671,6 +26682,19 @@ class IndicatorBrick extends IndicatorBase {
                 }
             }
         }
+        // V498: user line-to-line fills (Colors → "Fill to prev") — drawn
+        //   UNDER the lines like META bands; the style follows the target line.
+        if (Array.isArray(this.lineFills)) {
+            for (const lf of this.lineFills) {
+                const ua = computed[lf.a], ub = computed[lf.b];
+                if (!ua || !ub) continue;
+                if (this.outputVisible[lf.a] === false || this.outputVisible[lf.b] === false) continue;
+                const stB = this.outputStyles[lf.b] || {};
+                const outB = outs.find((oo) => oo.name === lf.b);
+                const fAlpha = (stB.alpha != null ? stB.alpha * 0.25 : 0.12);
+                this._drawBandFill(ctx, ua, ub, stB.color || (outB && outB.color) || '#58a6ff', Math.max(0.03, Math.min(0.35, fAlpha)), xScale, yScale, xData, iMin, iMax);
+            }
+        }
 
         // Pass 2: draw lines, histograms, dots ON TOP of fills.
         for (const out of outs) {
@@ -27477,6 +27501,7 @@ class BrickRegistry {
                     name: p.name, label: p.label, type: p.type, default: p.default,
                     min: p.min, max: p.max, step: p.step, options: p.options,
                     group: p.group,  // V51-param-group: pass through group field
+                    requires: p.requires,  // V497: @requires dependency (settings/expose UI gate)
                 })),
                 // V38: include ALL output fields (color, lineWidth, alpha,
                 // fillBetween, optional, defaultVisible) for the style editor.
@@ -27486,6 +27511,7 @@ class BrickRegistry {
                     lineWidth: o.lineWidth, alpha: o.alpha, lineStyle: o.lineStyle,
                     fillBetween: o.fillBetween, optional: o.optional,
                     defaultVisible: o.defaultVisible,
+                    aux: o.aux,   // V498: diagnostic output (@aux) — no line-style rows
                 })),
                 // V37: surface optional levels/bands so the settings modal
                 // can render toggle checkboxes for them.
@@ -95936,9 +95962,11 @@ class ChartFactory {
                    '@param aSmooth = 0 [0, 40, 1] Alpha SuperSmoother length (0 = off)',
                    '@param hMode = 0 [0, 2, 1] Alpha engine: 0 homodyne delta-phase, 1 homodyne period-law, 2 FFT Hilbert window',
                    '@param fftWin = 128 [32, 512, 32] FFT window (engine 2 only)',
+                   '@requires fftWin when hMode == 2',
                    'out mama = mamax(fast, slow, div, aSmooth, hMode, fftWin).mama',
                    'out fama = mamax(fast, slow, div, aSmooth, hMode, fftWin).fama',
-                   'out alpha = mamax(fast, slow, div, aSmooth, hMode, fftWin).alpha'].join('\n');
+                   'out alpha = mamax(fast, slow, div, aSmooth, hMode, fftWin).alpha',
+                   '@aux alpha'].join('\n');   // V498: alpha is a diagnostic value, not a line
             let initial = '';
             if (initialName) {
                 const st0 = loadStore();
@@ -95973,7 +96001,10 @@ class ChartFactory {
                             '<div class="ind-uind-cheat-line">@indicator MamaX</div>' +
                             '<div class="ind-uind-cheat-line">@category trend   ·   optional picker section (default: composite; always also in Custom)</div>' +
                             '<div class="ind-uind-cheat-line">@param fast = 0.5 [0.05, 1, 0.05] Fast limit</div>' +
+                            '<div class="ind-uind-cheat-line">@param flag = true Show FAMA · @param mode = delta|period|fft Engine (checkbox / dropdown)</div>' +
+                            '<div class="ind-uind-cheat-line">@requires fftWin when hMode == 2   ·   dependent setting inactive until the condition holds</div>' +
                             '<div class="ind-uind-cheat-line">out mama = mamax(fast, slow, div, aSmooth, hMode, fftWin).mama</div>' +
+                            '<div class="ind-uind-cheat-line">@aux alpha — mark an out as a diagnostic value (no line-style settings, hidden by default)</div>' +
                             '<div class="ind-uind-cheat-line">ordinary strategy-DSL expressions; earlier outs are visible to later ones; in strategies: MamaX(...).fama</div>' +
                         '</div>' +
                     '</div>' +
@@ -96584,6 +96615,21 @@ class ChartFactory {
             _initCDropdown(root, groups, currentValue, { searchable: true, minWidth: 230, placeholder: 'Filter sources…' });
         }
 
+        // V497: @requires evaluation — a param with `requires` stays
+        //   inactive (greyed/disabled) until the condition on another
+        //   param holds. req = { param, name, op: '=='|'!='|null, value };
+        //   bare name (op null) means truthy. UI gate only — values save.
+        function _uindReqMet(req, vals) {
+            if (!req) return true;
+            const v = vals ? vals[req.name] : undefined;
+            const truthy = (x) => x === true || x === 1 || x === '1' || x === 'true' || (typeof x === 'number' && x !== 0) || (typeof x === 'string' && x !== '' && x !== 'false' && x !== '0');
+            if (!req.op) return truthy(v);
+            const eq = (typeof v === 'number' && typeof req.value === 'number') ? v === req.value
+                : (typeof req.value === 'boolean') ? truthy(v) === req.value
+                : String(v) === String(req.value);
+            return req.op === '!=' ? !eq : eq;
+        }
+
         function _renderSettings(backdrop, api, engine, existingInd, type, onDone, backToMgr) {
             // V37: safely resolve the indicator type — legacy indicators (EMA Cloud)
             // don't have constructor.META, so we need to handle that.
@@ -96757,24 +96803,29 @@ class ChartFactory {
             // только самую основу»). Rows are created/deleted by the editor
             // wired after innerHTML (renderOvrRows / wireOvrEvents).
             const _ovrParam = _ceCoreParamOfMeta(meta);
+            // V498: overridable = every numeric param (bool/select/color excluded);
+            //   the ROW picks which param it overrides (was: core param only).
+            const _ovrParams = (meta.params || []).filter(p => p && p.type !== 'bool' && p.type !== 'select' && p.type !== 'color');
             let ovrRows = [];
-            if (_ovrParam && isExisting && existingInd.symbolOverrides) {
+            if (_ovrParams.length && isExisting && existingInd.symbolOverrides) {
                 try {
                     for (const _k of Object.keys(existingInd.symbolOverrides)) {
                         const _ov = existingInd.symbolOverrides[_k];
-                        const _v = (_ov && typeof _ov === 'object') ? _ov[_ovrParam.name] : undefined;
-                        if (_v === undefined) continue;   // foreign/legacy key
-                        ovrRows.push({ coin: _k, value: _v });
+                        if (!_ov || typeof _ov !== 'object') continue;
+                        for (const _pn of Object.keys(_ov)) {
+                            if (!_ovrParams.some(pp => pp.name === _pn)) continue;   // foreign/legacy key
+                            ovrRows.push({ coin: _k, param: _pn, value: _ov[_pn] });
+                        }
                     }
                 } catch (_) { ovrRows = []; }
             }
             // Current chart coin — prefill for the «Add override» button.
             let _ovrCurCoin = '';
             try { _ovrCurCoin = _ceCoinKeyFromSymbol(window._chart?.api?.getSourceInfo?.().symbol) || ''; } catch (_) {}
-            if (_ovrParam) {
+            if (_ovrParams.length) {
                 html += `<div class="s-section-div">`;
-                html += `<div class="s-section-label collapsed">Per-coin overrides</div>`;
-                html += `<div class="s-desc">Overrides <b>${esc(String(_ovrParam.label))}</b> when the chart shows a coin below — all other coins keep the parameters above. The panel badge marks the active coin (e.g. <b>${esc(String(meta.label))}(9·BTC)</b>).</div>`;
+                html += `<div class="s-section-label collapsed">Per-coin overrides<span class="s-sec-badge" id="ovr-badge" style="display:none"></span></div>`;
+                html += `<div class="s-desc">Per-coin parameter values — when the chart shows a coin below, the chosen parameters replace the defaults above; all other coins keep them. Pick a parameter per row. The panel badge marks the active coin (e.g. <b>${esc(String(meta.label))}(9·BTC)</b>).</div>`;
                 html += `<div id="ovr-editor" style="display:flex;flex-direction:column;gap:6px;padding:4px 0;"></div>`;
                 html += `</div>`;
             }
@@ -96988,8 +97039,11 @@ class ChartFactory {
             html += `</div>`;
             // Levels/bands
             if ((meta.levels && meta.levels.length > 0) || (meta.bands && meta.bands.length > 0)) {
+                let _refShown498 = 0;   // V498 header badge: visible levels+bands
+                for (const lv of (meta.levels || [])) { if (isExisting ? (existingInd.levelVisible?.[lv.name] !== false) : !!lv.defaultVisible) _refShown498++; }
+                for (const bd of (meta.bands || [])) { if (isExisting ? (existingInd.bandVisible?.[bd.name] !== false) : !!bd.defaultVisible) _refShown498++; }
                 html += `<div class="s-section-div">`;
-                html += `<div class="s-section-label collapsed">Reference overlays</div>`;
+                html += `<div class="s-section-label collapsed">Reference overlays<span class="s-sec-badge" id="refovl-badge" style="display:${_refShown498 ? '' : 'none'}">${_refShown498 || ''}</span></div>`;
                 for (const lv of (meta.levels || [])) {
                     // V193: show the level's EFFECTIVE value in the label — for
                     // dynamic levels (valueParam, e.g. Z-Score ±threshold) the
@@ -97036,8 +97090,9 @@ class ChartFactory {
             // Expose to canvas
             const exposeableParams = meta.params.filter(p => p.type !== 'select' && p.type !== 'bool');
             if (exposeableParams.length > 0) {
+                const _expShown498 = isExisting ? Object.keys(existingInd._exposedParams || {}).filter((k) => exposeableParams.some((pp) => pp.name === k)).length : 0;   // V498 badge
                 html += `<div class="s-section-div">`;
-                html += `<div class="s-section-label collapsed">Expose to canvas (live slider)</div>`;
+                html += `<div class="s-section-label collapsed">Expose to canvas (live slider)<span class="s-sec-badge" id="exp-badge" style="display:${_expShown498 ? '' : 'none'}">${_expShown498 || ''}</span></div>`;
                 for (const p of exposeableParams) {
                     const checked = isExisting && existingInd._exposedParams?.[p.name];
                     html += `<div class="s-check-row">`;
@@ -97082,7 +97137,7 @@ class ChartFactory {
             const bandMultVal = existingBand?.mult ?? 2;
             const bandShowFill = existingBand?.showFill !== false;
             html += `<div class="s-section-div">`;
-            html += `<div class="s-section-label collapsed">Band overlay (around this line)</div>`;
+            html += `<div class="s-section-label collapsed">Band overlay (around this line)<span class="s-sec-badge" id="band-badge" style="display:${bandTypeVal !== 'none' ? '' : 'none'}">${bandTypeVal !== 'none' ? esc(String(bandTypeVal)) : ''}</span></div>`;
             html += `<div class="s-row"><span class="s-row-label">Band type</span><div class="s-dd" data-bandtype></div></div>`;
             ddMounts.push({
                 sel: '[data-bandtype]',
@@ -97231,6 +97286,8 @@ class ChartFactory {
                 //   row would be misleading. They're still selectable as a
                 //   source and listed in the Outputs tags below.
                 if (out.type === 'candles') continue;
+                if (out.aux) continue;   // V498: diagnostic outputs (@aux) get no line-style row
+                const _outIdx498 = meta.outputs.indexOf(out);   // V498: index for fill-to-prev
                 const exStyle = isExisting ? (existingInd.outputStyles?.[out.name] || {}) : {};
                 const color = exStyle.color || out.color || '#58a6ff';
                 const lineWidth = exStyle.lineWidth ?? out.lineWidth ?? 1.5;
@@ -97275,6 +97332,15 @@ class ChartFactory {
                 html += `<input type="range" class="s-alpha-slider" data-style-alpha="${out.name}" value="${alpha}" min="0" max="1" step="0.05" style="width:50px;vertical-align:middle;">`;
                 html += `<span style="font-size:10px;color:#8b949e;width:24px;" data-alpha-val="${out.name}">${alpha.toFixed(2)}</span>`;
                 html += `</span>`;
+                // V498: fill-to-previous-line toggle — a band between this
+                //   line and the previous line output (any 2+-line indicator).
+                {
+                    const _prevOut498 = [...meta.outputs.slice(0, _outIdx498)].reverse().find((oo) => oo.type !== 'band' && oo.type !== 'cloud' && oo.type !== 'candles' && !oo.aux);
+                    if (_prevOut498 && !isFillOnly) {
+                        const _lfOn498 = isExisting && Array.isArray(existingInd.lineFills) && existingInd.lineFills.some((f) => f.b === out.name && f.a === _prevOut498.name);
+                        html += `<label style="font-size:10px;color:#8b949e;display:inline-flex;align-items:center;gap:4px;cursor:pointer;" title="Fill between this line and «${esc(String(_prevOut498.label))}»"><input type="checkbox" data-style-fill="${esc(String(out.name))}" data-style-fill-prev="${esc(String(_prevOut498.name))}" ${_lfOn498 ? 'checked' : ''}>Fill</label>`;
+                    }
+                }
                 html += `</div>`;
             }
             html += `</div>`;
@@ -97293,6 +97359,7 @@ class ChartFactory {
                 // Candle outputs are painted with up/down colors — a mark dot
                 //   would be misleading; skip them (same policy as Colors).
                 if (out.type === 'candles') continue;
+                if (out.aux) continue;   // V498: diagnostic output — no crosshair marks row
                 // V141: a NEW indicator starts from the constructor defaults —
                 //   chCross is now opt-in (unchecked); an existing one shows
                 //   its saved flags.
@@ -97311,7 +97378,7 @@ class ChartFactory {
             html += `<div class="s-section-div">`;
             html += `<div class="s-section-label collapsed">Dynamic colors</div>`;
             for (const out of meta.outputs) {
-                if (out.type === 'band' || out.type === 'cloud' || out.type === 'candles') continue;
+                if (out.type === 'band' || out.type === 'cloud' || out.type === 'candles' || out.aux) continue;   // V498: + aux
                 const exScheme = isExisting ? (existingInd.colorSchemes?.[out.name] || {}) : {};
                 const enabled = exScheme.enabled || false;
                 const mode = exScheme.mode || 'direction';
@@ -97423,6 +97490,27 @@ class ChartFactory {
             backdrop.querySelectorAll('.s-section-label').forEach(lbl => {
                 lbl.addEventListener('click', () => lbl.classList.toggle('collapsed'));
             });
+            // V498: live section badges — counts follow the checkboxes/dropdown
+            {
+                const _syncBadge498 = (sel, badgeSel) => {
+                    const b = backdrop.querySelector(badgeSel);
+                    if (!b) return;
+                    let n = 0;
+                    backdrop.querySelectorAll(sel).forEach(c => { if (c.checked) n++; });
+                    b.textContent = n ? String(n) : '';
+                    b.style.display = n ? '' : 'none';
+                };
+                backdrop.querySelectorAll('[data-levelshow], [data-bandshow]').forEach(c => c.addEventListener('input', () => _syncBadge498('[data-levelshow], [data-bandshow]', '#refovl-badge')));
+                backdrop.querySelectorAll('[data-expose]').forEach(c => c.addEventListener('input', () => _syncBadge498('[data-expose]', '#exp-badge')));
+                const _bandTypeEl498 = backdrop.querySelector('[data-bandtype]');
+                if (_bandTypeEl498) _bandTypeEl498.addEventListener('input', () => {
+                    const b = backdrop.querySelector('#band-badge');
+                    if (!b) return;
+                    const v = _bandTypeEl498.value;
+                    b.textContent = (v && v !== 'none') ? String(v) : '';
+                    b.style.display = (v && v !== 'none') ? '' : 'none';
+                });
+            }
 
             // Wire param inputs
             // V339-market-follow: live «Resolves to» updater for the CVD
@@ -97472,6 +97560,26 @@ class ChartFactory {
                 // V339: any param edit may change the resolved source
                 inp.addEventListener('input', updateCvdSrc);
             });
+            // V497: @requires — dependent params switch active/inactive
+            //   live as the controlling param changes (inputs fire 'input'
+            //   on themselves; s-dd dropdowns dispatch 'input' on select).
+            {
+                const _reqEls497 = [...configArea.querySelectorAll('[data-param]')];
+                const _refreshReqs497 = () => {
+                    for (const p of (meta.params || [])) {
+                        if (!p.requires) continue;
+                        const el = _reqEls497.find((e2) => e2.dataset.param === p.name);
+                        if (!el) continue;
+                        const row = el.closest('.s-row, .s-check-row') || el;
+                        const met = _uindReqMet(p.requires, selectedParams);
+                        row.classList.toggle('req-off', !met);
+                        if ('disabled' in el) el.disabled = !met;
+                        row.title = met ? '' : ('Needs ' + p.requires.name + (p.requires.op ? ' ' + p.requires.op + ' ' + p.requires.value : ''));
+                    }
+                };
+                configArea.querySelectorAll('[data-param]').forEach(inp => inp.addEventListener('input', _refreshReqs497));
+                _refreshReqs497();
+            }
             updateCvdSrc();
             // V339-excl-mirror: did the user touch the autofit checkbox in this
             // modal session? (An untouched checkbox loses to the placement
@@ -97680,31 +97788,35 @@ class ChartFactory {
             // handler folds ovrRows → symbolOverrides ({ BTC: { period: 9 } }).
             const _buildOvrCfg = () => {
                 const cfg = {};
-                if (!_ovrParam) return cfg;
                 for (const r of ovrRows) {
                     if (!r || typeof r !== 'object') continue;
                     const k = _ceCoinKeyFromSymbol(r.coin);
                     const v = parseFloat(r.value);
                     if (!k || !isFinite(v)) continue;
-                    cfg[k] = { [_ovrParam.name]: v };
+                    if (!_ovrParams.some(pp => pp.name === r.param)) continue;   // V498: param chosen per row
+                    if (!cfg[k]) cfg[k] = {};
+                    cfg[k][r.param] = v;
                 }
                 return cfg;
             };
-            if (_ovrParam) {
+            if (_ovrParams.length) {
                 const renderOvrRows = () => {
                     const edEl = configArea.querySelector('#ovr-editor');
                     if (!edEl) return;
                     const addBtnRow = edEl.querySelector('[data-ovr-add]')?.closest('.s-row');
                     let oh = '';
                     if (ovrRows.length === 0) {
-                        oh += `<div style="font-size:10px;color:#8b949e;padding:1px 0;">No overrides — every coin uses the default ${esc(String(_ovrParam.label))} above.</div>`;
+                        oh += `<div style="font-size:10px;color:#8b949e;padding:1px 0;">No overrides — every coin uses the defaults above${_ovrParam ? ' (' + esc(String(_ovrParam.label)) + ' is the usual one)' : ''}.</div>`;
                     }
                     ovrRows.forEach((r, i) => {
-                        oh += `<div class="s-row" data-ovr-row="${i}" style="align-items:center;gap:6px;">`;
+                        const _op498 = _ovrParams.find(pp => pp.name === r.param) || _ovrParams[0];
+                        oh += `<div class="s-row" data-ovr-row="${i}" style="align-items:center;gap:6px;flex-wrap:wrap;">`;
                         oh += `<span style="font-size:9px;font-weight:700;letter-spacing:0.5px;color:#f0883e;text-transform:uppercase;min-width:34px;">coin</span>`;
-                        oh += `<input type="text" class="s-input" data-ovr-coin="${i}" value="${esc(String(r.coin || ''))}" placeholder="${esc(_ovrCurCoin || 'COIN')}" style="width:96px;text-transform:uppercase;font-weight:600;" autocomplete="off" spellcheck="false">`;
-                        oh += `<span class="s-row-label" style="min-width:52px;margin-left:4px;text-align:right;">${esc(String(_ovrParam.label))}</span>`;
-                        oh += `<input type="number" class="s-input" data-ovr-val="${i}" value="${esc(String(r.value))}" min="${esc(String(_ovrParam.min ?? ''))}" max="${esc(String(_ovrParam.max ?? ''))}" step="${esc(String(_ovrParam.step ?? 1))}" style="width:76px;">`;
+                        oh += `<input type="text" class="s-input" data-ovr-coin="${i}" value="${esc(String(r.coin || ''))}" placeholder="${esc(_ovrCurCoin || 'COIN')}" style="width:84px;text-transform:uppercase;font-weight:600;" autocomplete="off" spellcheck="false">`;
+                        oh += `<select class="s-input" data-ovr-param="${i}" style="width:118px;">`;
+                        for (const _pp498 of _ovrParams) oh += `<option value="${esc(String(_pp498.name))}" ${_pp498.name === _op498.name ? 'selected' : ''}>${esc(String(_pp498.label))}</option>`;
+                        oh += `</select>`;
+                        oh += `<input type="number" class="s-input" data-ovr-val="${i}" value="${esc(String(r.value))}" min="${esc(String(_op498.min ?? ''))}" max="${esc(String(_op498.max ?? ''))}" step="${esc(String(_op498.step ?? 1))}" style="width:76px;">`;
                         oh += `<button class="ind-btn" data-ovr-del="${i}" title="Delete this override" style="padding:4px 9px;font-size:11px;color:#f85149;">✕</button>`;
                         oh += `</div>`;
                     });
@@ -97714,6 +97826,14 @@ class ChartFactory {
                         `<button class="ind-btn ind-btn-add" data-ovr-add style="flex:1;padding:6px;">` +
                         `+ Add override${_ovrCurCoin ? ' for ' + esc(_ovrCurCoin) : ''}</button></div>`;
                     edEl.innerHTML = oh + btnHtml;
+                    {   // V498: header badge = distinct override coins
+                        const _bdg498 = configArea.querySelector('#ovr-badge');
+                        if (_bdg498) {
+                            const _coins498 = new Set(ovrRows.map((r) => String(r.coin || '').trim().toUpperCase()).filter(Boolean));
+                            _bdg498.textContent = _coins498.size ? String(_coins498.size) : '';
+                            _bdg498.style.display = _coins498.size ? '' : 'none';
+                        }
+                    }
                     wireOvrEvents();
                 };
                 const wireOvrEvents = () => {
@@ -97732,6 +97852,19 @@ class ChartFactory {
                             }
                         });
                     });
+                    configArea.querySelectorAll('[data-ovr-param]').forEach(sel => {
+                        sel.addEventListener('change', () => {
+                            const i = +sel.dataset.ovrParam;
+                            if (!ovrRows[i]) return;
+                            ovrRows[i].param = sel.value;
+                            const _op498 = _ovrParams.find(pp => pp.name === sel.value);
+                            if (_op498) {
+                                const bv498 = selectedParams[sel.value];
+                                ovrRows[i].value = isFinite(+bv498) ? +bv498 : (_op498.default ?? 0);
+                            }
+                            renderOvrRows();
+                        });
+                    });
                     configArea.querySelectorAll('[data-ovr-del]').forEach(btn => {
                         btn.addEventListener('click', () => {
                             const i = +btn.dataset.ovrDel;
@@ -97742,8 +97875,10 @@ class ChartFactory {
                     const addBtn = configArea.querySelector('[data-ovr-add]');
                     if (addBtn) {
                         addBtn.addEventListener('click', () => {
-                            const baseV = selectedParams[_ovrParam.name];
-                            ovrRows.push({ coin: _ovrCurCoin || '', value: isFinite(+baseV) ? +baseV : (_ovrParam.default ?? 0) });
+                            const _initP498 = (_ovrParam && _ovrParams.some(pp => pp.name === _ovrParam.name)) ? _ovrParam.name : (_ovrParams[0] && _ovrParams[0].name);
+                            const baseV = selectedParams[_initP498];
+                            const _idp498 = _ovrParams.find(pp => pp.name === _initP498);
+                            ovrRows.push({ coin: _ovrCurCoin || '', param: _initP498, value: isFinite(+baseV) ? +baseV : ((_idp498 && _idp498.default) ?? 0) });
                             renderOvrRows();
                         });
                     }
@@ -97902,6 +98037,11 @@ class ChartFactory {
                         const name = chk.dataset.chCross;
                         if (!styleConfig[name]) styleConfig[name] = {};
                         styleConfig[name].chCross = chk.checked;
+                    });
+                    // V498: line-to-line fills from Colors ("Fill to prev")
+                    const lineFillConfig = [];
+                    backdrop.querySelectorAll('[data-style-fill]').forEach(chk => {
+                        if (chk.checked) lineFillConfig.push({ a: chk.dataset.styleFillPrev, b: chk.dataset.styleFill });
                     });
 
                     // V38: Capture dynamic color scheme config from the UI
@@ -98099,6 +98239,7 @@ class ChartFactory {
                             if (!existingInd.outputStyles[outName]) existingInd.outputStyles[outName] = {};
                             Object.assign(existingInd.outputStyles[outName], styleConfig[outName]);
                         }
+                        existingInd.lineFills = lineFillConfig;   // V498
                         // V38: Apply band overlay config
                         existingInd.bandOverlay = selectedParams._bandOverlay || null;
                         existingInd.bandOverlayStyle = bandOverlayStyle;
@@ -98513,6 +98654,7 @@ class ChartFactory {
                         if (createdInd && selectedParams._bandOverlay) {
                             createdInd.bandOverlay = selectedParams._bandOverlay;
                         }
+                        if (createdInd) createdInd.lineFills = lineFillConfig;   // V498
                         if (createdInd) {
                             createdInd.bandOverlayStyle = bandOverlayStyle;
                             // V257: apply Order Blocks zone styles to the new one
@@ -98586,6 +98728,23 @@ class ChartFactory {
         }
 
         // V37: Expose-to-canvas helper functions
+        // V498: restore hook — expose buttons are runtime registrations;
+        //   StatePersistence.restore() calls this after re-adding indicators
+        //   whose cfg carried exposedParams (constructor adopts them).
+        engine._reregisterExposes498 = () => {
+            try {
+                for (const _ind498 of engine.indicatorManager.getAll()) {
+                    const _ep498 = _ind498 && _ind498._exposedParams;
+                    if (!_ep498 || !Object.keys(_ep498).length) continue;
+                    if (!engine._exposedIndicators) engine._exposedIndicators = new Map();
+                    if (!engine._exposedIndicators.has(_ind498.id)) {
+                        engine._exposedIndicators.set(_ind498.id, { indicator: _ind498, exposedParams: _ep498, activeParam: Object.keys(_ep498)[0] });
+                    }
+                    _addExposeToggleButton(container, _ind498, engine);
+                }
+            } catch (_) {}
+        };
+
         function _addExposeToggleButton(container, indicator, engine) {
             const meta = indicator.constructor?.META || {};
             const indicatorLabel = (meta.label || meta.type || indicator.id).slice(0, 8);
@@ -98666,10 +98825,19 @@ class ChartFactory {
             const valDisplay = overlay.querySelector('#eso-value');
             const paramSelect = overlay.querySelector('.eso-param-select');
             const closeBtn = overlay.querySelector('.eso-close');
+            // V497: dependent param stays inactive while its @requires is unmet
+            {
+                const _pm497 = (meta.params || []).find(pp => pp.name === activeParam);
+                if (_pm497 && _pm497.requires && !_uindReqMet(_pm497.requires, indicator.params)) {
+                    slider.disabled = true;
+                    slider.title = 'Needs ' + _pm497.requires.name + (_pm497.requires.op ? ' ' + _pm497.requires.op + ' ' + _pm497.requires.value : '');
+                }
+            }
 
             const updateParam = (val) => {
                 indicator.params[activeParam] = val;
                 if (indicator._baseParams) indicator._baseParams[activeParam] = val;   // V496: edit the base set too (settings-save parity; survives override rebuilds)
+                try { if (window.ChartStatePersistence) window.ChartStatePersistence.save(); } catch (_) {}   // V498: slider edits persist across reload (debounced inside save)
                 valDisplay.textContent = val.toFixed(2);
                 // V495 expose-fix: brick compute()'s fast-path keys on
                 //   count/version/mutation ONLY — params are not in the
@@ -107742,6 +107910,21 @@ const ChartStatePersistence = (() => {
                 if (ind.symbolOverrides && Object.keys(ind.symbolOverrides).length > 0) {
                     cfg.symbolOverrides = JSON.parse(JSON.stringify(ind.symbolOverrides));
                 }
+                // V498: expose config + line fills survive reload; optional
+                //   output visibility too (aux lines start hidden).
+                if (ind._exposedParams && Object.keys(ind._exposedParams).length > 0) {
+                    cfg.exposedParams = JSON.parse(JSON.stringify(ind._exposedParams));
+                }
+                if (Array.isArray(ind.lineFills) && ind.lineFills.length > 0) {
+                    cfg.lineFills = ind.lineFills.map((f) => ({ a: f.a, b: f.b }));
+                }
+                try {
+                    for (const _o of (ind.constructor?.META?.outputs || [])) {
+                        if (_o.optional && ind.outputVisible && typeof ind.outputVisible[_o.name] === 'boolean') {
+                            cfg[_o.name + '_show'] = ind.outputVisible[_o.name];
+                        }
+                    }
+                } catch (_) {}
                 // V379: Range PnL panels survive reload (range + code + opts).
                 if (ind.pnlRange && isFinite(ind.pnlRange.x1) && isFinite(ind.pnlRange.x2)) {
                     cfg.pnlRange = { x1: ind.pnlRange.x1, x2: ind.pnlRange.x2 };
@@ -108335,6 +108518,13 @@ const ChartStatePersistence = (() => {
                         console.warn('[StatePersistence] failed to restore indicator:', indCfg.type, e?.message || e);
                     }
                 }
+                // V498: re-register canvas exposes restored from cfg
+                //   (constructor adopted cfg.exposedParams; the engine map +
+                //   canvas button are runtime-only — rebuilt by the modal
+                //   wiring's bound helper stashed on the engine).
+                try {
+                    if (typeof engine._reregisterExposes498 === 'function') engine._reregisterExposes498();
+                } catch (_) {}
                 // V49n-fix: after ALL indicators are restored, force a layout
                 //   recalculate + save. Each addIndicator calls recalculate
                 //   individually, but the final call ensures all panels are
@@ -117861,15 +118051,18 @@ CE.registerModule('chart-engine-app', ['ce-engine', 'chart-engine-adapters', 'ce
                         panelMode: desc.panelMode || 'overlay', color: desc.color || '#888888',
                         tags: desc.tags || ['user', 'dsl'],
                         params: (desc.params || []).map((p) => {
-                            const o = { name: p.name, label: p.label, default: p.default };
+                            const o = { name: p.name, label: p.label, default: p.default, type: p.type || 'number' };   // V497 bool/select
                             if (p.min != null) o.min = p.min;
                             if (p.max != null) o.max = p.max;
                             if (p.step != null) o.step = p.step;
+                            if (p.options) o.options = p.options;
                             o.group = p.group || 'Calculation';
-                            return new _BP(o);
+                            const _bp497 = new _BP(o);
+                            if (p.requires) _bp497.requires = p.requires;   // V497 conditional activation
+                            return _bp497;
                         }),
                         inputs: [],
-                        outputs: (desc.outputs || []).map((o) => new _BO({ name: o.name, label: o.label || o.name, type: 'line', color: o.color || desc.color || '#888888' })),
+                        outputs: (desc.outputs || []).map((o) => { const _b = new _BO({ name: o.name, label: o.label || o.name, type: 'line', color: o.color || desc.color || '#888888', optional: !!o.optional, defaultVisible: o.defaultVisible !== false }); if (o.aux) _b.aux = true; return _b; }),   // V498 @aux
                         compute(params, inputs, count, ohlc) {
                             const vals = (desc.params || []).map((p) => params[p.name]);
                             const pk = DSLB.getter(ohlc, count, 'getUserIndSeries', [desc.indName, ...vals]);
@@ -117928,7 +118121,8 @@ CE.registerModule('chart-engine-app', ['ce-engine', 'chart-engine-adapters', 'ce
         if (_B494 && typeof _B494.addSpec === 'function') {
             const _pal494 = ['#ff9800', '#58a6ff', '#bc8cff', '#3fb950', '#f778ba', '#79c0ff', '#d29922', '#56d4dd'];
             const _mini494 = (txt) => {
-                let nm = null, cat494 = null; const params = [], outputs = [];   // V495: cat494 from @category
+                let nm = null, cat494 = null; const params = [], outputs = [], reqs494 = [], auxs498 = [];   // V495 cat494 / V497 reqs494 / V498 auxs498
+                const _rv494 = (tok) => tok === 'true' ? true : tok === 'false' ? false : (String(tok).trim() !== '' && isFinite(Number(tok)) ? Number(tok) : String(tok).replace(/^['"]|['"]$/g, ''));   // V497 (local copy — engine block not parsed yet)
                 const num = '-?(?:\\d+\\.?\\d*|\\.\\d+)(?:[eE][+-]?\\d+)?';
                 const pRe = new RegExp('^@param\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*=\\s*(' + num + ')\\s*(?:\\[\\s*(?:(' + num + ')\\s*\\.\\.\\s*(' + num + ')(?:\\s+step\\s+(' + num + '))?|(' + num + ')\\s*,\\s*(' + num + ')(?:\\s*,\\s*(' + num + '))?)\\s*\\])?\\s*(.*)$');
                 for (const raw of String(txt || '').split(/\r?\n/)) {
@@ -117936,17 +118130,37 @@ CE.registerModule('chart-engine-app', ['ce-engine', 'chart-engine-adapters', 'ce
                     let m;
                     if (!nm && (m = /^@indicator\s+([A-Za-z_][A-Za-z0-9_]*)$/.exec(line))) nm = m[1];
                     else if ((m = /^@category\s+(.+)$/.exec(line))) cat494 = String(m[1]).toLowerCase().replace(/[^a-z0-9 _-]/g, '').replace(/\s+/g, ' ').trim().slice(0, 24) || cat494;   // V495
-                    else if ((m = pRe.exec(line))) {
-                        const p = { name: m[1], label: (m[9] || '').trim() || m[1], default: parseFloat(m[2]), group: 'Calculation' };
-                        const mn = m[3] !== undefined ? m[3] : m[6], mx = m[4] !== undefined ? m[4] : m[7], st = m[5] !== undefined ? m[5] : m[8];
-                        if (mn !== undefined) p.min = parseFloat(mn);
-                        if (mx !== undefined) p.max = parseFloat(mx);
-                        if (st !== undefined) p.step = parseFloat(st);
-                        params.push(p);
+                    else if ((m = /^@requires\s+([A-Za-z_][A-Za-z0-9_]*)\s+when\s+([A-Za-z_][A-Za-z0-9_]*)(?:\s*(==|!=)\s*(\S+))?\s*$/.exec(line))) {
+                        reqs494.push({ param: m[1], name: m[2], op: m[3] || null, value: m[4] !== undefined ? _rv494(m[4]) : null });   // V497
+                    }
+                    else if ((m = /^@aux\s+([A-Za-z_][A-Za-z0-9_]*)\s*$/.exec(line))) {
+                        if (!auxs498.includes(m[1])) auxs498.push(m[1]);   // V498
+                    }
+                    else if (line.startsWith('@param')) {
+                        const mb = /^@param\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(true|false)\b\s*(.*)$/.exec(line);
+                        let ms = null;
+                        if (!mb) { const tm = /^@param\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(\S+)\s*(.*)$/.exec(line); if (tm && tm[2].indexOf('|') >= 0) ms = tm; }
+                        if (mb) {
+                            params.push({ name: mb[1], label: (mb[3] || '').trim() || mb[1], default: mb[2] === 'true', type: 'bool', group: 'Calculation' });   // V497
+                        } else if (ms) {
+                            const ch = ms[2].split('|').map((s) => s.trim().replace(/^['"]|['"]$/g, '')).filter((s) => s.length > 0);
+                            const allNum = ch.every((s) => s.trim() !== '' && isFinite(Number(s)));
+                            const opts = ch.map((s) => { const v = allNum ? Number(s) : s; return { value: v, label: String(v) }; });
+                            params.push({ name: ms[1], label: (ms[3] || '').trim() || ms[1], default: opts.length ? opts[0].value : '', type: 'select', options: opts, group: 'Calculation' });   // V497
+                        } else if ((m = pRe.exec(line))) {
+                            const p = { name: m[1], label: (m[9] || '').trim() || m[1], default: parseFloat(m[2]), group: 'Calculation' };
+                            const mn = m[3] !== undefined ? m[3] : m[6], mx = m[4] !== undefined ? m[4] : m[7], st = m[5] !== undefined ? m[5] : m[8];
+                            if (mn !== undefined) p.min = parseFloat(mn);
+                            if (mx !== undefined) p.max = parseFloat(mx);
+                            if (st !== undefined) p.step = parseFloat(st);
+                            params.push(p);
+                        }
                     } else if ((m = /^(?:out|output)\s+([A-Za-z_][A-Za-z0-9_]*)\s*=/.exec(line))) {
                         outputs.push({ name: m[1], label: m[1], color: _pal494[outputs.length % _pal494.length] });
                     }
                 }
+                for (const p of params) { const r494 = reqs494.find((x) => x.param === p.name); if (r494) p.requires = r494; }   // V497 attach @requires
+                for (const o of outputs) { if (auxs498.includes(o.name)) o.aux = true; }   // V498 @aux
                 if (!nm || !outputs.length) return null;
                 return { type: 'uind_' + nm, indName: nm, label: nm, shortLabel: nm,
                     description: 'User DSL composite indicator "' + nm + '" — outputs: ' + outputs.map((o) => o.name).join(', ') + '.',
@@ -117961,9 +118175,11 @@ CE.registerModule('chart-engine-app', ['ce-engine', 'chart-engine-adapters', 'ce
                 '@param aSmooth = 0 [0, 40, 1] Alpha SuperSmoother length (0 = off)',
                 '@param hMode = 0 [0, 2, 1] Alpha engine: 0 homodyne delta-phase, 1 homodyne period-law, 2 FFT Hilbert window',
                 '@param fftWin = 128 [32, 512, 32] FFT window (engine 2 only)',
+                '@requires fftWin when hMode == 2',
                 'out mama = mamax(fast, slow, div, aSmooth, hMode, fftWin).mama',
                 'out fama = mamax(fast, slow, div, aSmooth, hMode, fftWin).fama',
                 'out alpha = mamax(fast, slow, div, aSmooth, hMode, fftWin).alpha',
+                '@aux alpha',   // V498
             ].join('\n'));
             if (_preset494) { try { _B494.addSpec(_preset494); } catch (_) {} }
             try {
@@ -135964,14 +136180,24 @@ function __uindParseExpr494(text) {
   return _ps.parseExpression();
 }
 
+function __uindReqVal494(tok) {   // V497: @requires literal → typed value
+  if (tok === 'true') return true;
+  if (tok === 'false') return false;
+  const n = Number(tok);
+  if (String(tok).trim() !== '' && isFinite(n)) return n;
+  return String(tok).replace(/^['"]|['"]$/g, '');
+}
+
 function __uindParseDef494(text) {
   const errors = [];
-  const def = { name: null, params: [], outputs: [], text: String(text || '') };
+  const def = { name: null, params: [], outputs: [], requires: [], aux: [], text: String(text || '') };   // V497: requires[] · V498: aux[]
   const _num = '-?(?:\\d+\\.?\\d*|\\.\\d+)(?:[eE][+-]?\\d+)?';
   const _paramRe = new RegExp('^@param\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*=\\s*(' + _num + ')\\s*(?:\\[\\s*(?:(' + _num + ')\\s*\\.\\.\\s*(' + _num + ')(?:\\s+step\\s+(' + _num + '))?|(' + _num + ')\\s*,\\s*(' + _num + ')(?:\\s*,\\s*(' + _num + '))?)\\s*\\])?\\s*(.*)$');   // V494c — bracket accepts canonical DSL [min, max, step] AND [min..max step s]; groups: 3/4/5 range, 6/7/8 comma, 9 label
   const _outRe = /^(?:out|output)\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.+)$/;
   const _indRe = /^@indicator\s+([A-Za-z_][A-Za-z0-9_]*)$/;
   const _catRe = /^@category\s+(.+)$/;   // V495 — picker section override (default 'composite')
+  const _reqRe = /^@requires\s+([A-Za-z_][A-Za-z0-9_]*)\s+when\s+([A-Za-z_][A-Za-z0-9_]*)(?:\s*(==|!=)\s*(\S+))?\s*$/;   // V497 — @requires <param> when <name> [==|!= <value>]
+  const _auxRe = /^@aux\s+([A-Za-z_][A-Za-z0-9_]*)\s*$/;   // V498 — @aux <out>: diagnostic output (no line-style settings, hidden by default)
   const lines = String(text || '').split(/\r?\n/);
   const _pNames = new Set(), _oNames = new Set();
   lines.forEach((raw, li) => {
@@ -135985,17 +136211,47 @@ function __uindParseDef494(text) {
       if (def.category) errors.push('line ' + (li + 1) + ': duplicate @category');
       def.category = String(m[1]).toLowerCase().replace(/[^a-z0-9 _-]/g, '').replace(/\s+/g, ' ').trim().slice(0, 24) || undefined;
       if (!def.category) errors.push('line ' + (li + 1) + ': @category needs a name (letters/digits)');
-    } else if ((m = _paramRe.exec(line))) {
-      const nm = m[1];
+    } else if ((m = _auxRe.exec(line))) {
+      if (def.aux.includes(m[1])) errors.push('line ' + (li + 1) + ': duplicate @aux ' + m[1]);
+      else def.aux.push(m[1]);
+    } else if ((m = _reqRe.exec(line))) {
+      const _rq = { param: m[1], name: m[2], op: m[3] || null, value: m[4] !== undefined ? __uindReqVal494(m[4]) : null };
+      if (def.requires.some((r) => r.param === _rq.param)) errors.push('line ' + (li + 1) + ': duplicate @requires for ' + _rq.param);
+      else def.requires.push(_rq);
+    } else if (line.startsWith('@param')) {
+      // V497 — three @param forms: numeric (existing regex), bool
+      //   (true|false → checkbox), choice (a|b|c → dropdown; all-numeric
+      //   choices stay numeric). Bool/select checked FIRST because the
+      //   numeric regex would swallow `0|1|2` as default 0 + label.
+      const _pb = /^@param\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(true|false)\b\s*(.*)$/.exec(line);
+      let _ps = null;
+      if (!_pb) {
+        const _tok497 = /^@param\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(\S+)\s*(.*)$/.exec(line);
+        if (_tok497 && _tok497[2].indexOf('|') >= 0) _ps = _tok497;
+      }
+      const _pm = (!_pb && !_ps) ? _paramRe.exec(line) : null;
+      if (!_pb && !_ps && !_pm) { errors.push('line ' + (li + 1) + ': cannot parse @param (forms: name = 12 [2, 100, 1] Label · name = true Label · name = a|b|c Label)'); return; }
+      const nm = (_pb || _ps || _pm)[1];
       if (_pNames.has(nm)) { errors.push('line ' + (li + 1) + ': duplicate @param ' + nm); return; }
       _pNames.add(nm);
-      const p = { name: nm, label: (m[9] || '').trim() || nm, default: parseFloat(m[2]), group: 'Calculation' };
-      const _mn494 = m[3] !== undefined ? m[3] : m[6];
-      const _mx494 = m[4] !== undefined ? m[4] : m[7];
-      const _st494 = m[5] !== undefined ? m[5] : m[8];
-      if (_mn494 !== undefined) p.min = parseFloat(_mn494);
-      if (_mx494 !== undefined) p.max = parseFloat(_mx494);
-      if (_st494 !== undefined) p.step = parseFloat(_st494);
+      let p;
+      if (_pb) {
+        p = { name: nm, label: (_pb[3] || '').trim() || nm, default: _pb[2] === 'true', type: 'bool', group: 'Calculation' };
+      } else if (_ps) {
+        const _choices = _ps[2].split('|').map((s) => s.trim().replace(/^['"]|['"]$/g, '')).filter((s) => s.length > 0);
+        if (_choices.length < 2) { errors.push('line ' + (li + 1) + ': choice @param ' + nm + ' needs at least two values (a|b)'); return; }
+        const _allNum = _choices.every((s) => s.trim() !== '' && isFinite(Number(s)));
+        const _opts = _choices.map((s) => { const v = _allNum ? Number(s) : s; return { value: v, label: String(v) }; });
+        p = { name: nm, label: (_ps[3] || '').trim() || nm, default: _opts[0].value, type: 'select', options: _opts, group: 'Calculation' };
+      } else {
+        p = { name: nm, label: (_pm[9] || '').trim() || nm, default: parseFloat(_pm[2]), group: 'Calculation' };
+        const _mn494 = _pm[3] !== undefined ? _pm[3] : _pm[6];
+        const _mx494 = _pm[4] !== undefined ? _pm[4] : _pm[7];
+        const _st494 = _pm[5] !== undefined ? _pm[5] : _pm[8];
+        if (_mn494 !== undefined) p.min = parseFloat(_mn494);
+        if (_mx494 !== undefined) p.max = parseFloat(_mx494);
+        if (_st494 !== undefined) p.step = parseFloat(_st494);
+      }
       def.params.push(p);
     } else if ((m = _outRe.exec(line))) {
       const nm = m[1];
@@ -136004,12 +136260,20 @@ function __uindParseDef494(text) {
       try { def.outputs.push({ name: nm, ast: __uindParseExpr494(m[2]) }); }
       catch (e) { errors.push('line ' + (li + 1) + ': cannot parse expression for out ' + nm + ' — ' + (e && e.message ? String(e.message).split('\n')[0] : e)); }
     } else {
-      errors.push('line ' + (li + 1) + ': unrecognized line (expected @indicator / @category / @param / out)');
+      errors.push('line ' + (li + 1) + ': unrecognized line (expected @indicator / @category / @param / @requires / @aux / out)');
     }
   });
   if (!def.name) errors.push('missing @indicator Name line');
   if (!def.outputs.length) errors.push('no out lines — an indicator needs at least one output');
   for (const pn of _pNames) if (_oNames.has(pn)) errors.push('name ' + pn + ' is both a @param and an out — rename one');
+  for (const r of def.requires) {   // V497
+    if (!_pNames.has(r.param)) errors.push('@requires references unknown @param ' + r.param);
+    if (!_pNames.has(r.name)) errors.push('@requires condition references unknown @param ' + r.name);
+    if (r.param === r.name) errors.push('@requires ' + r.param + ' cannot depend on itself');
+  }
+  for (const an of def.aux) {   // V498
+    if (!_oNames.has(an)) errors.push('@aux references unknown out ' + an);
+  }
   return { def, errors };
 }
 
@@ -136031,7 +136295,7 @@ function __uindSubst494(node, paramVals, outAsts) {
   if (!node || typeof node !== 'object') return node;
   if (Array.isArray(node)) return node.map((x) => __uindSubst494(x, paramVals, outAsts));
   if (node.type === 'Identifier' && typeof node.name === 'string') {
-    if (paramVals && paramVals.has(node.name)) return { type: 'Number', value: paramVals.get(node.name) };
+    if (paramVals && paramVals.has(node.name)) { const _v497 = paramVals.get(node.name); return typeof _v497 === 'boolean' ? { type: 'Boolean', value: _v497 } : (typeof _v497 === 'string' ? { type: 'String', value: _v497 } : { type: 'Number', value: _v497 }); }   // V497 typed nodes (bool/select params)
     if (outAsts && outAsts.has(node.name)) return __uindClone494(outAsts.get(node.name));
   }
   const out = {};
@@ -136052,8 +136316,8 @@ function __uindBrickDesc494(def) {
     description: 'User DSL composite indicator "' + def.name + '" — outputs: ' + def.outputs.map((o) => o.name).join(', ') + '.',
     category: def.category || 'composite', panelMode: 'overlay', color: palette[0],   // V495: @category section (still mirrored into the picker's Custom tab)
     tags: ['user', 'dsl', def.category || 'composite'],
-    params: def.params.map((p) => ({ name: p.name, label: p.label, default: p.default, min: p.min, max: p.max, step: p.step, group: p.group })),
-    outputs: def.outputs.map((o, i) => ({ name: o.name, label: o.name, color: palette[i % palette.length] })),
+    params: def.params.map((p) => ({ name: p.name, label: p.label, default: p.default, min: p.min, max: p.max, step: p.step, type: p.type || 'number', options: p.options, group: p.group, requires: ((def.requires || []).find((r) => r.param === p.name)) || undefined })),   // V497
+    outputs: def.outputs.map((o, i) => { const _r = { name: o.name, label: o.name, color: palette[i % palette.length] }; if ((def.aux || []).includes(o.name)) { _r.aux = true; _r.optional = true; _r.defaultVisible = false; } return _r; }),   // V498 @aux
   };
 }
 
@@ -136099,9 +136363,11 @@ const USER_IND_PRESET_MAMAX_V494 = [
   '@param aSmooth = 0 [0, 40, 1] Alpha SuperSmoother length (0 = off)',
   '@param hMode = 0 [0, 2, 1] Alpha engine: 0 homodyne delta-phase, 1 homodyne period-law, 2 FFT Hilbert window',
   '@param fftWin = 128 [32, 512, 32] FFT window (engine 2 only)',
+  '@requires fftWin when hMode == 2',
   'out mama = mamax(fast, slow, div, aSmooth, hMode, fftWin).mama',
   'out fama = mamax(fast, slow, div, aSmooth, hMode, fftWin).fama',
   'out alpha = mamax(fast, slow, div, aSmooth, hMode, fftWin).alpha',
+  '@aux alpha',   // V498
 ].join('\n');
 
 // Iterative radix-2 FFT (Cooley–Tukey), in-place on Float64Arrays.
@@ -139466,7 +139732,7 @@ class StrategyRunner {
     const def = USER_IND_DEFS.get(name);
     if (!def) return null;
     const n = this.data.length;
-    const pv = def.params.map((p, i) => { const v = Number(vals[i]); return isFinite(v) ? v : p.default; });
+    const pv = def.params.map((p, i) => { const v = vals[i]; if (v === undefined || v === null || v === '') return p.default; if (p.type === 'bool') return (v === true || v === 'true' || v === 1 || v === '1'); const nv = Number(v); return isFinite(nv) ? nv : v; });   // V497: bool/string choices pass through typed
     const key = 'uind_' + name + '_' + pv.join('_');
     if (this._u28Series[key]) return this._u28Series[key];
     { const _xc = this._xsTake('uind', key); if (_xc) { this._u28Series[key] = _xc; return _xc; } }
