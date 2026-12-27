@@ -1,4 +1,7 @@
 <!DOCTYPE html>
+<!-- V564-exp — ГРАФИК ЗАЛИПАЕТ НА 1/3 СВЕРХУ СЛЕВА ПОСЛЕ ДОЛГОГО ПРЕБЫВАНИЯ В ДРУГОЙ ВКЛАДКЕ (юзер; лечилось только перезагрузкой; probe_v564size воспроизвел): устаревшие innerWidth/innerHeight (~1/3, bfcache-востановка без resize-события) травили min()-клампы CanvasLifecycle, а 1с-полл считал цель из тех же врущих значений, соглашался с отравьленным лейаутом и не самоизлечивался; полл кроме только высоту — поражения только шириры залипали навсегда. Фикс: полл смотрит обе оси; на dvh-браузерах wrapper-rect авторитетен при абсурдном урезе (> 20% — настоящее V51-переполнение — единицы %); visibilitychange → ресайз при возврате. -->
+<!-- V563-exp — МЫЛО СВЕЧЕЙ/ФИТИЛЕЙ ПРИ НАЖАТИИ ОСТАЛОСЬ ПОСЛЕ V561 (probe_v563b замерил профили): 2D-фолбэк на жесте рисует фитили на дробных координатах без дисайн-снапа и минимума (~2.4 dev px, мягко), GL bulk-writer в idle — снап центров к device-сетке + мин 1 dev px (V527, ~1.7). Фикс: та же обработка в 2D-фоллбэке CandlestickRenderer (webgl-файл, прод не тронут): _snapC центров фитилей/тел/orming, min-width фитиля 1 dev px. -->
+<!-- V562-exp — УДАЛёННЫЕ ИНСТРУМЕНТЫ ВОЗВРАЩАЮТСЯ (юзер: «рогда я их удаляю он все рравно периодически возвращаются»): удаление доходило в хранилище только через 800мс-дебаунс save() + pagehide-флаш. Рёзкая смерть вкладки/процесса внутри этого окна (мобайльный свайп-килл, краш, тердоун превью-ифрейма — pagehide не запускается) оставляла оба хранилища (глобальное + бакет) старыми, и boot-union-merge (глобаль ∪ бакет) восстанавливал удалённое (probe_v562kill2 воспроизведено). Фикс: в _dirty-воронке V177 структурное изменение (objects.size) флашит saveNow() коалесцированно в микротаск; драги/стили на дебаунсе как раньше. -->
 <!-- V561-exp — ГЕСТА DPR-КАП УБРАН (юзер: четкость свечей/фитилей важнее экономии, прироста плавности от капа не видно): _pollDprCap — no-op, __ceDprCap никогда не ставится, 2D-канвасы всегда на рродном DPR; штампы _viewMovedUntil (V560) удалены вместе с капом. Гейт _separator (V560) остаётся — разделители на жесте по-прежнему рисуются в 2D. -->
 <!-- V560-exp — «НАЖИМАЮ НА ГРАФИК КУДА УГОДНО: НА СЕКУНДУ МЕНЯЕТСЯ КАЧЕСТВО, ПРОПАДАЮТ РАЗДЕЛИТЕЛИ ПАНЕЛЕЙ» (голый клик без движения): ① _separator рисовал разделители напрямую в GL без гейта окна взаимодействия — V550 прячет GL-канвас на жесте → серая линия испарялась (тот же класс, что V557). ② _pollDprCap продлевал 900мс-холд по любому _interactNow — pointerdown без движения даунскейлил 2D-канвасы DPR3→2 на ~1с: фитили/свечи/текст мылились до возврата нативного DPR в idle. Фикс: _separator гейтится как _grid; кап DPR — только пока вид реально движется (_viewMovedUntil: pixel-sig V530 слепа к чистому X-пану, поэтому штамп также ставится в _frame по data-space сигнатуре вьюпорта), гистерезис 900мс после остановки движения сохранён. -->
 <!-- V559 — СГЕНЕРИРОВАННЫЙ MACD НЕ ПОПАДАЛ В ПРЕСЕТ: маппер temp-layout скипал любой вызов индикатора со строковым аргументом, а генератор Лабы эмитит MTF-формы вида macd(12, 26, 9, "1h").line — макд (и любой rsi/ema/… с суффиксом ТФ) молча выпадал из пресета. Кирпичи чарта anchorTimeframe поддерживают (проверено: якорный MACD на 4H рендерится), поэтому TF-строка теперь маппится в cfg.anchorTimeframe; не-TF строки и конфликтующие ТФ по-прежнему честный skip. -->
@@ -23375,13 +23378,20 @@ class CandlestickRenderer {
             }
         }
 
+        // V563-exp: 2D-fallback crispness parity with the GL bulk writers (V527):
+        // wicks/bodies on the gesture path were stroked at fractional positions
+        // (soft spread ~2.4 device px vs GL snapped ~1.7 — probe_v563b) — the
+        // press "blur" that survived the V561 cap removal. Snap centers to the
+        // 2D canvas device grid + minimum 1-device-px wick, exactly like _snapW.
+        const _dprC = Math.min((typeof window !== 'undefined' ? window.devicePixelRatio : 1) || 1, (typeof window !== 'undefined' && window.__ceDprCap) || Infinity);
+        const _snapC = (x) => (Math.floor(x * _dprC) + 0.5) / _dprC;
         const drawWicks = (buf, n, color, clip) => {
             if (n <= 0) return;
             ctx.strokeStyle = color;
-            ctx.lineWidth   = wickW;
+            ctx.lineWidth   = Math.max(wickW, 1 / _dprC);   // V563-exp: min 1 device px (mirrors GL hw floor)
             ctx.beginPath();
             for (let j = 0; j < n; j += 5) {
-                const px = buf[j], highY = buf[j + 1], lowY = buf[j + 2], bTop = buf[j + 3], bBot = buf[j + 4];
+                const px = _snapC(buf[j]), highY = buf[j + 1], lowY = buf[j + 2], bTop = buf[j + 3], bBot = buf[j + 4];   // V563-exp: device-grid snap (mirrors GL _snapW)
                 if (clip && (bBot - bTop) > 0.5) {
                     if (highY < bTop) { ctx.moveTo(px, highY); ctx.lineTo(px, bTop); }
                     if (bBot < lowY)  { ctx.moveTo(px, bBot);  ctx.lineTo(px, lowY); }
@@ -23400,9 +23410,9 @@ class CandlestickRenderer {
         // ── V360: forming candle wick — clean-hollow clip (two segments
         //   OUTSIDE the body) so the progressive fill stays visible inside.
         if (formWick) {
-            const fpx = formWick[0], fHigh = formWick[1], fLow = formWick[2], fTop = formWick[3], fBot = formWick[4], fUp = formWick[5] === 1;
+            const fpx = _snapC(formWick[0]), fHigh = formWick[1], fLow = formWick[2], fTop = formWick[3], fBot = formWick[4], fUp = formWick[5] === 1;   // V563-exp: snapped forming wick
             ctx.strokeStyle = fUp ? wickUp : wickDown;
-            ctx.lineWidth = wickW;
+            ctx.lineWidth = Math.max(wickW, 1 / _dprC);   // V563-exp
             ctx.beginPath();
             if ((fBot - fTop) > 0.5) {
                 if (fHigh < fTop) { ctx.moveTo(fpx, fHigh); ctx.lineTo(fpx, fTop); }
@@ -23443,7 +23453,7 @@ class CandlestickRenderer {
                     let any = false;
                     for (let j = 0; j < bodyN; j += 4) {
                         if (!!bodies[j + 3] !== isUp) continue;
-                        const px = bodies[j];
+                        const px = _snapC(bodies[j]);   // V563-exp: snapped thin body
                         ctx.moveTo(px, bodies[j + 1]);
                         ctx.lineTo(px, bodies[j + 1] + Math.max(minDrawPx, bodies[j + 2]));
                         any = true;
@@ -23458,7 +23468,7 @@ class CandlestickRenderer {
                 ctx.beginPath();
                 for (let j = 0; j < bodyN; j += 4) {
                     if (!bodies[j + 3]) {
-                        ctx.rect(bodies[j] - halfCandle, bodies[j + 1], candleW, Math.max(minDrawPx, bodies[j + 2]));
+                        ctx.rect(_snapC(bodies[j]) - halfCandle, bodies[j + 1], candleW, Math.max(minDrawPx, bodies[j + 2]));   // V563-exp: snapped body center (mirrors GL _snapB)
                     }
                 }
                 if (hollowDown) { ctx.strokeStyle = downColor; ctx.lineWidth = hollowBorder; ctx.stroke(); }
@@ -23467,7 +23477,7 @@ class CandlestickRenderer {
                 ctx.beginPath();
                 for (let j = 0; j < bodyN; j += 4) {
                     if (bodies[j + 3]) {
-                        ctx.rect(bodies[j] - halfCandle, bodies[j + 1], candleW, Math.max(minDrawPx, bodies[j + 2]));
+                        ctx.rect(_snapC(bodies[j]) - halfCandle, bodies[j + 1], candleW, Math.max(minDrawPx, bodies[j + 2]));   // V563-exp: snapped body center (mirrors GL _snapB)
                     }
                 }
                 // V128-main-candles → V129: hollow candles — stroke the outline
@@ -23540,7 +23550,7 @@ class CandlestickRenderer {
         //   at the TF close). The outline uses the shared hollow border
         //   width. Draw order: fill first, outline on top.
         if (formBody) {
-            const fpx = formBody[0], fTop = formBody[1], fH = formBody[2], fUp = formBody[3] === 1, fA = formBody[4];
+            const fpx = _snapC(formBody[0]), fTop = formBody[1], fH = formBody[2], fUp = formBody[3] === 1, fA = formBody[4];   // V563-exp: snapped forming body
             const fColor = fUp ? upColor : downColor;
             const bw = Math.max(candleW, minDrawPx * 2);
             if (fA > 0) {
@@ -72430,8 +72440,19 @@ class CanvasLifecycle {
         if (vvh && vvh > 0 && vvh < vh && (vh - vvh) <= vh * 0.15) {
             effectiveVh = vvh;
         }
-        const w  = Math.min(r.width,  vw);
-        const h  = Math.min(r.height, effectiveVh);
+        let w  = Math.min(r.width,  vw);
+        let h  = Math.min(r.height, effectiveVh);
+        // V564: lying-viewport self-heal (see banner). On dvh-capable browsers
+        //   the wrapper is CSS-sized by 100dvh, so its rect is authoritative:
+        //   trust it whenever the legacy clamp would shrink absurdly (>20% —
+        //   genuine V51 oversize is a few %; a stale post-background
+        //   innerWidth/innerHeight reads ~1/3 and poisoned the layout stuck).
+        try {
+            if (typeof CSS !== 'undefined' && CSS.supports && CSS.supports('height: 100dvh')) {
+                if (r.width > vw * 1.2) w = r.width;
+                if (r.height > effectiveVh * 1.2) h = (vvh && vvh > 0 && vvh < vh && (vh - vvh) <= vh * 0.15) ? Math.min(r.height, vvh) : r.height;
+            }
+        } catch (_) {}
         if (r.height > vh + 1 || r.width > vw + 1) {
             console.warn('[canvas-height-clamp] wrapper rect exceeds viewport — clamping', {
                 rectW: r.width, rectH: r.height, viewportW: vw, viewportH: vh,
@@ -73535,6 +73556,9 @@ class Engine {
         //   rotation) — fires before 'resize' on most mobile browsers, so
         //   we get an earlier resize. Debounced via the same _onResize handler.
         window.addEventListener('orientationchange', this._onResize);
+        // V564: returning to a long-hidden tab (bfcache restore) may fire NO
+        //   resize/visualViewport events at all — force one debounced resize.
+        document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') this._onResize(); });
         // V121-mobile-layout: listen to visualViewport.resize for mobile URL
         //   bar show/hide. On mobile, window.innerHeight doesn't always update
         //   synchronously when the URL bar appears/disappears, but visualViewport
@@ -73582,12 +73606,24 @@ class Engine {
             //   resize() (which itself stretched the canvas — see the resize
             //   fix). Now the poll stays quiet during keyboard sessions.
             const vh = window.innerHeight || document.documentElement.clientHeight || r.height;
+            const vw = window.innerWidth || document.documentElement.clientWidth || r.width;   // V564: poll watches WIDTH too (width-only corruption stuck forever)
             const vvh = window.visualViewport?.height;
             let targetH = r.height;
             if (vvh && vvh > 0 && vvh < vh && (vh - vvh) <= vh * 0.15) {
                 targetH = Math.min(targetH, vvh);
             }
-            if (targetH > 0 && Math.abs(targetH - (this.layout?.height ?? 0)) > 1) {
+            let targetW = Math.min(r.width, vw);   // V564
+            // V564: mirror CanvasLifecycle.resize's dvh-trust (see banner) — with a
+            //   lying innerWidth/innerHeight the target now reads FULL and forces
+            //   the heal resize instead of agreeing with the poisoned layout.
+            try {
+                if (typeof CSS !== 'undefined' && CSS.supports && CSS.supports('height: 100dvh')) {
+                    if (r.width > vw * 1.2) targetW = r.width;
+                    if (r.height > vh * 1.2) targetH = r.height;
+                }
+            } catch (_) {}
+            if ((targetH > 0 && Math.abs(targetH - (this.layout?.height ?? 0)) > 1) ||
+                (targetW > 0 && Math.abs(targetW - (this.layout?.width ?? 0)) > 1)) {
                 this.resize();
             }
         }, 1000);
@@ -110466,11 +110502,33 @@ const ChartStatePersistence = (() => {
             : (window.OverlayManager && window.OverlayManager.prototype);
         if (OMAP && typeof OMAP._dirty === 'function' && !OMAP.__cePersistPatched) {
             const origDirty = OMAP._dirty;
+            let _ceFlushQueued = false;   // V562
             OMAP._dirty = function () {
                 const r = origDirty.apply(this, arguments);
                 try {
                     const mainCtx = window._chart && window._chart.api && window._chart.api._ctx;
-                    if (mainCtx && mainCtx.overlay === this) save();
+                    if (mainCtx && mainCtx.overlay === this) {
+                        save();
+                        // V562: structural overlay changes (add/remove) must reach
+                        // storage NOW, not at the 800ms debounce: a hard tab/process
+                        // kill inside the debounce window (mobile swipe-kill, crash —
+                        // no pagehide runs) left both stores stale and the boot
+                        // union-restore (global \u222a bucket) resurrected deleted tools
+                        // (probe_v562kill2 reproduced). Size-delta detection keeps
+                        // per-frame drags on the plain debounce; the flush is
+                        // coalesced into one microtask (preset-apply loops = 1 flush).
+                        // saveNow itself guards !_restoreDone, so boot-time adds no-op.
+                        const _sz562 = this.objects ? this.objects.size : -1;
+                        if (_sz562 !== this.__cePersistSize) {
+                            this.__cePersistSize = _sz562;
+                            if (!_ceFlushQueued) {
+                                _ceFlushQueued = true;
+                                const _flush562 = () => { _ceFlushQueued = false; try { saveNow(); } catch (_) {} };
+                                if (typeof queueMicrotask === 'function') queueMicrotask(_flush562);
+                                else Promise.resolve().then(_flush562);
+                            }
+                        }
+                    }
                 } catch (_) {}
                 return r;
             };
