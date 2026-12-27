@@ -1,4 +1,5 @@
 <!DOCTYPE html>
+<!-- V560-exp — «НАЖИМАЮ НА ГРАФИК КУДА УГОДНО: НА СЕКУНДУ МЕНЯЕТСЯ КАЧЕСТВО, ПРОПАДАЮТ РАЗДЕЛИТЕЛИ ПАНЕЛЕЙ» (голый клик без движения): ① _separator рисовал разделители напрямую в GL без гейта окна взаимодействия — V550 прячет GL-канвас на жесте → серая линия испарялась (тот же класс, что V557). ② _pollDprCap продлевал 900мс-холд по любому _interactNow — pointerdown без движения даунскейлил 2D-канвасы DPR3→2 на ~1с: фитили/свечи/текст мылились до возврата нативного DPR в idle. Фикс: _separator гейтится как _grid; кап DPR — только пока вид реально движется (_viewMovedUntil: pixel-sig V530 слепа к чистому X-пану, поэтому штамп также ставится в _frame по data-space сигнатуре вьюпорта), гистерезис 900мс после остановки движения сохранён. -->
 <!-- V559 — СГЕНЕРИРОВАННЫЙ MACD НЕ ПОПАДАЛ В ПРЕСЕТ: маппер temp-layout скипал любой вызов индикатора со строковым аргументом, а генератор Лабы эмитит MTF-формы вида macd(12, 26, 9, "1h").line — макд (и любой rsi/ema/… с суффиксом ТФ) молча выпадал из пресета. Кирпичи чарта anchorTimeframe поддерживают (проверено: якорный MACD на 4H рендерится), поэтому TF-строка теперь маппится в cfg.anchorTimeframe; не-TF строки и конфликтующие ТФ по-прежнему честный skip. -->
 <!-- V558 — ЛИНИИ EMA И ЕМУ ПОДОБНЫХ «ЕСТЬ В СПИСКЕ, НО НЕ ВИДНЫ» ПОСЛЕ ПРЕСЕТА ЧЕРЕЗ СТРАТЕГИЮ (иногда; смена ассета не лечит, перезагрузка лечит): MA/Osc-кирпичи читают значения из Derived-последовательности series.js, привязанной к closeSeq стора на момент создания. Derived, созданный на старой/пустой/осиротевшей родительской последовательности (гонка свитча символа/TF или препенда), вечно отдаёт NaN; гард V81 сравнивал только _version+длину — новый DataStore легко даёт те же числа (потолок фетча 1000 баров) → отравленный Derived живёт дальше, а fast-path compute() кэширует NaN-результат по (count, version, mutation). Фикс: гард идентичности родителя (_derivedParent) + sanity-проверка хвоста с фолбэком в batch-математику в самих кирпичах + вотчер-самовосстановление в finally _applySnapshot (покрывает любой путь применения пресета; редакторный ▶+📐 раньше не покрывался вовсе). -->
 <!-- V557-exp — СВЕЧИ+БАРЫ ОБЪЁМА ПРОПАДАЮТ ПРИ ПАНЕ/ЗУМЕ С ПЕРВОГО ДВИЖЕНИЯ, ЛИНИИ ЖИВЫ (реальный корень, V556 был мимо): свечи в покое рисуются напрямую в GL инстансингом (bulk-writer через CEGL.fromCtx), а V550 beginFrame() прячет GL-канвас на 2D-роутнутых кадрах взаимодействия. Шим ведёт линии в 2D — они живут; три bulk-writer'а (CandlestickRenderer, VolumeRenderer, OhlcBarRenderer) гейтились только `if (_gl)` и  во время жеста писали в скрытый канвас, 2D-фолбэк не запускался. Фикс: тот же гейт, что у LineRenderer/_grid — _gl._ready && !_gl._interactNow(); на жесте/pending свечи и бары идут в доказанный 2D-путь. -->
@@ -21873,7 +21874,7 @@ const CEGL = (() => {
         }
         _pollDprCap() {   // V551-exp: cap effective DPR at 2 while interacting (2D raster is pixel-bound); restore at rest. V553-exp: release hysteresis 900ms — wheel-tick gaps / stroke lifts must not flip-flop the cap mid-session (every flip reallocates = CLEARS the 2D canvases); returns true iff a canvas was actually reallocated (the _frame caller then forces a full repaint in the same frame — render stages are dirty-gated, a clear without repaint blanks candles/lines for stretches)
             const now = performance.now();
-            if (this._interactNow()) this._capHoldUntil = now + 900;
+            if (now < (this._viewMovedUntil || 0)) this._capHoldUntil = now + 900;   // V560-exp: cap only while the VIEW moves (pan/zoom/snap stamped _viewMovedUntil) — a bare click must not downscale the 2D canvases for ~1s
             const want = (this._capHoldUntil && now < this._capHoldUntil) ? 2 : Infinity;
             if (this._dprCapCur === want) return false;
             this._dprCapCur = want;
@@ -49143,7 +49144,7 @@ class MainRenderer {
     render({ layout, slice, xScale, yScales, ticks, intervalMs, config, yColW, yFormatters, indicatorManager }) {
         const { ctx: c, csc, strokeRound, fillRound } = initRendererCtx(this.ctx, this._csc, layout.width, layout.height);
         this._csc = csc;
-        try { if (this._gl) { const _sg = _viewSigCEGL(xScale, yScales); if (_sg && _sg !== this._viewSig) { this._viewSig = _sg; this._gl._interactUntil = performance.now() + 280; } } } catch (_) {}   // V530-exp: view moved -> interaction window (2D lines until the view settles)
+        try { if (this._gl) { const _sg = _viewSigCEGL(xScale, yScales); if (_sg && _sg !== this._viewSig) { this._viewSig = _sg; this._gl._interactUntil = performance.now() + 280; this._gl._viewMovedUntil = performance.now() + 280; /* V560-exp */ } } } catch (_) {}   // V530-exp: view moved -> interaction window (2D lines until the view settles)
         if (this._gl) { try { this._gl.beginFrame(); if (!this._shim) this._shim = this._gl.makeShim(csc); if (this._shim) this._shim._frameReset(); } catch (_) { this._gl = null; this._shim = null; } }   // V522-exp: GL frame start; V523-exp: +shim ctx
         const _ictx = this._shim || c;   // V523-exp: shimmed ctx for indicators / VP / minmax / hooks
         this._grid(c, layout, xScale, yScales, ticks, strokeRound);
@@ -49360,7 +49361,7 @@ class MainRenderer {
 
     _separator(ctx, layout, pxRound) {
         // V522-exp: WebGL2 separator lines.
-        if (this._gl) {
+        if (this._gl && this._gl._ready && !this._gl._interactNow()) {   // V560-exp: ungated GL segments landed in the V550-hidden canvas mid-gesture — panel separators vanished on any press
             const seps = layout.separatorYs || (layout.separatorY != null ? [layout.separatorY] : []);
             const segs = [];
             for (const sy of seps) { const y = pxRound(sy); segs.push(layout.plotLeft, y, layout.width, y); }
@@ -72679,7 +72680,7 @@ class EngineRendering {
 
     _frame() {
         this.rafId = null;
-        try { if (this._snapAnimRunning) { const _u = performance.now() + 150; if (this._gl) this._gl._interactUntil = _u; if (this._glOv) this._glOv._interactUntil = _u; } } catch (_) {}   // V529-exp: elastic snap-back = interaction (2D lines while animating)
+        try { if (this._snapAnimRunning) { const _u = performance.now() + 150; if (this._gl) { this._gl._interactUntil = _u; this._gl._viewMovedUntil = _u; } if (this._glOv) { this._glOv._interactUntil = _u; this._glOv._viewMovedUntil = _u; } } } catch (_) {}   // V560-exp: snap-back anim = view motion for the DPR cap   // V529-exp: elastic snap-back = interaction (2D lines while animating)
         // V491 — COVERED CHART: painting a fully covered chart (heavy on
         //   mobile: every tick/stream update repaints behind the modal)
         //   is pure waste. Skip the frame, KEEP the dirty flags set, and
@@ -72699,6 +72700,15 @@ class EngineRendering {
         //   Fix: after render(), if dirty flags are still set (meaning
         //   render() skipped some work), request another frame. This ensures
         //   the chart catches up after tab reactivation.
+        try {   // V560-exp: data-space view-motion stamp for the DPR cap (the V530 pixel sig is blind to pure X pans — data window shifts, pixel affine unchanged). Stamped here so the poll below sees this frame's motion.
+            const _vp560 = this._viewport;
+            if (_vp560) {
+                let _s560 = _vp560.xMin + '|' + _vp560.xMax;
+                const _pp560 = _vp560.panels;
+                if (_pp560) for (const _pid560 in _pp560) { const _pr560 = _pp560[_pid560]; if (_pr560) _s560 += '|' + _pid560 + _pr560.yMin + '/' + _pr560.yMax; }
+                if (_s560 !== this._vpSig560) { this._vpSig560 = _s560; const _u560 = performance.now() + 280; if (this._gl) this._gl._viewMovedUntil = _u560; if (this._glOv) this._glOv._viewMovedUntil = _u560; }
+            }
+        } catch (_) {}
         try {   // V551-exp cap poll (before render) + V553-exp: a cap flip reallocates (CLEARS) the 2D canvases — force a full repaint in this same frame (stages are dirty-gated; a clear landing in a DATA-only tick frame would blank candles/lines until an unrelated dirty event). Interact edges included: GL visibility/routing (V550) sync inside those same gated stages and would otherwise go stale across gesture boundaries.
             let _flip = !!(this._gl && this._gl._pollDprCap && this._gl._pollDprCap());
             const _inNow = !!(this._gl && this._gl._interactNow && this._gl._interactNow());
@@ -72795,7 +72805,7 @@ class EngineRendering {
             ls = this._renderMainFrame(vp, l, dataPort);
         }
 
-        try { if (this._glOv && this._scaleCache && this._scaleCache.xScale) { const _sg = _viewSigCEGL(this._scaleCache.xScale, this._scaleCache.yScales); if (_sg && _sg !== this._viewSigOv) { this._viewSigOv = _sg; this._glOv._interactUntil = performance.now() + 280; } } } catch (_) {}   // V530-exp: overlay twin of the main motion window
+        try { if (this._glOv && this._scaleCache && this._scaleCache.xScale) { const _sg = _viewSigCEGL(this._scaleCache.xScale, this._scaleCache.yScales); if (_sg && _sg !== this._viewSigOv) { this._viewSigOv = _sg; this._glOv._interactUntil = performance.now() + 280; this._glOv._viewMovedUntil = performance.now() + 280; /* V560-exp */ } } } catch (_) {}   // V530-exp: overlay twin of the main motion window
         // ── Stage 3: Render overlay when overlay/input changed ──
         if (dirty.check(DirtyFlags.OVERLAY)) {
             ls = this._renderOverlay(vp, l, ls);
