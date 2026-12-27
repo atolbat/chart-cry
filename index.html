@@ -1,4 +1,26 @@
 <!DOCTYPE html>
+<!-- V545-exp — ПЕРФ (без смены поведения): (1) _tessellate — дедуп + единичные направления + дуговая длина одним проходом; (2) эмиссия вершин квадов/трисов инлайн (было _emitVert x3-4 + проверка границ на каждую вершину); (3) мягкая граница митра pow->sqrt(sqrt) (та же кривая); (4) stencil-beacon: ref крутится 1..254, полный clear stencil-буфера только на wrap (было clear на каждую полупрозрачную линию; stencil использует только union — безопасно); (5) второй проход union не пере-Upload-ит буфер дисков, dashUniforms считается раз на штрих. Замеры probe_v544b: tess20k miter 4.9ms med. -->
+<!-- V543-exp — ДЫРЫ (продолжение): одно-проходный discard<0.45 недостаточен — фрагменты с cov в [0.45,0.85) штампуют stencil и блокируют солидные (точечные дыры на перекрытиях). Правильный union — ДВА ПРОХОДА: проход 1 (uStencil=1) рисует и штампует только солидные фрагменты cov>=0.85; проход 2 (uStencil=2, stencilMask=0) дорисовывает AA-бахрому по нештампованным пикселям с полной альфой. Диски участвуют в обоих проходах. -->
+<!-- V542-exp — ДЫРЫ ПОСЛЕ СЕКУНДЫ ПРОСТОЯ (новый баг пользователя): замер probe_v542 — дыры только у полупрозрачных линий (1000px vs 0 у непрозрачных). Причина: отравление stencil-union — краеугольный фрагмент с cov~0.05 штампует stencil, поздний солидный фрагмент отбрасывается NOTEQUAL → дыра. В покое включается GL-путь со stencil, в жесте — живой 2D без дыр. Фикс: uStencil в LINE_FS/DISC_FS — при активном stencil-union фрагменты с cov<0.45 discarding ДО записи stencil. Плюс (по «попробуй сам лучше»): мягкий density-bound ТОЛЬКО на внешний тип митера (внутреннее заполнение остаётся точным Skia-rects), и live-кап miterLimit<=3 только в interaction-routing. -->
+<!-- V540-exp — «НИЧЕГО НЕ ИЗМЕНИЛОСЬ»: замер probe_v540 показал причину — во время жеста линии идут живым Canvas2D, где митер-шипы СЫРЫЕ (overshoot 20.5px), а GL-фиксы видны только в покое (5px). Пользователь смотрит жест. Фиксы: (1) GL-bound по плотности по X (pitchEst=|x[i+1]-x[i-1]|/2): bound=hw+max(0.75*pitchEst, 0.25*minLen) — раньше minLen раздувался dy и bound не работал на крутых зубьях. (2) Live-путь шима: при interaction-routing (_route2D) miterLimit underlying-ctx временно капится в min(user,3) (Mapbox-стиль, дефолт 2) с восстановлением после stroke — Canvas бевлит шипы в движении вместо выстрела по Y. Tainted/idle пути — полный паритет без капа. -->
+<!-- V539-exp — ДУМАЙ ЛУЧШЕ / ИНДУСТРИАЛЬНЫЙ ФИКС ШИПОВ: (1) мягкий сегментный лимит миттера (LÖVE PR#2341: митер не длиннее меньшего соседнего сегмента; ImGui: внутренний митер ограничен толщиной/длинными рёбер); у нас — НЕПРЕРЫВНЫЙ: дистанция шипа td=hw*scale мягко прижимается к bound=hw+0.5*min(lenA,lenB) через td/(1+(td/bound)^4)^0.25 — шип плавно укорачивается при X-сжатии, без флипов и пропадающих шапок; одиночные углы с длинными сегментами не тронуты (паритет V536). (2) ПАРИТЕТ ЦЕПОЧКИ: свойства, выставленные на csc в обход шима, были невидимы GL-записи (probe_v538 chainB: GL рисовал митер 25.5px при запрошенном round) — _syncLineState() в stroke()/strokeRect() освежает tracked-поля из underlying-ctx. (3) csc.getLineDash passthrough. -->
+<!-- V538-exp — (1) СНЯТ V537-ГАРД: пользователь — кламп сплющивает шапки, в 2D углы растут по Y плавно с X-сжатием без клампа. Замер probe_v537: рост GL == 2D (overshoot 25.5 vs 27) — возвращён чистый Canvas2D-miter (тип при scale<=miterLim, бивел выше). (2) ПРОЗРАЧНЫЙ БЛОБ: перекрывающиеся квады/диски полупрозрачной линии перекомпонуются по фрагменту (probe_v538: средняя альфа 0.647 против 0.435 у 2D-union). Фикс: stencil-union для alpha<1 — первый фрагмент линии штампует stencil и блендится один раз, перекрытия отбрасываются; контексты создаются со stencil:true. (3) CtxStateCache: добавлены форвард-аксессоры lineCap/miterLimit/lineDashOffset. -->
+<!-- V537-exp — ПЛОТНАЯ ПИЛА: на множестве острых зубьев митер-шип (hw*scale по бисектрисе, почти вертикально) вытягивает каждый зуб далеко за данные — замер probe_v537: overshoot +25px при pitch14/lw8, одинаково в GL и Canvas2D (врождённое поведение miter). Фикс в _tessellate: density-guard — если выступ шипа hw*(scale-1) больше меньшего горизонтального хода соседних сегментов, вершина получает round-join (пара станций + диск) вместо шипа. Одиночные углы с длинными сегментами (кейсы V536) не затрагиваются; штатный
+bevel-фолбэк выше miterLim сохранён. -->
+<!-- V536-exp — УГЛЫ СОЛИДА ОБРЕЗАНЫ + ДЭШ СВИПАЕТ ПРИ ЗУМЕ: (1) митер-шип срезался диагональю квада (аффинный vDist на джойн-станциях нёс _sv>1 как у тела) — замер probe_v536: alpha GL ниже 2D на 1.5-4.5% на острых углах, визуально срезанный пик. Фикс: per-station side attr; джойн-станции (митер-тип, пара бивела, пара раунда) получают attr=1.0 — граница фрагмента проходит ровно по геометрии джойна. (2) Дэш серий переведён в единицы данных: паттерн задан при REF_PITCH=8px/индекс и масштабируется текущим px-на-индекс (кламп при экстремальном отдалении) — границы приклеены к данным, свипа слева направо при зуме больше нет; трекер в нормализованных единицах. Шим-кирпичи остаются в px (их конфиги экранные по дизайну). -->
+<!-- V535-exp — шим-якорь дэша: геометрическое выравнивание неоднозначно на прямых участках; _indicators публикует логический старт среза на шим (_dashAnchor), трекер принимает только выравнивание с ожидаемым логическим сдвигом (валидация до 8 точек). -->
+<!-- V534-exp — двойная запись live-путей шима без условия по дэшу (V533 shedded: setLineDash после точек пути -> live-фаза не якорилась). Записываем все live-точки безусловно; трекер потребляет только дэш-штрихи. -->
+<!-- V533-exp — ДЭШ ПРЫГАЕТ ПРИ ВХОДЕ/ВЫХОДЕ СВЕЧИ (юзер отловил триггер): фаза паттерна якорилась к первой точке среза; пан на свечу = старт среза +1 = все границы дэшей прыгают на (длина сегмента mod период) относительно данных, углы мигают. В 2D это маскируется движением, в WebGL вспыхивает на переходе движение->idle. Фикс: фаза якорится к данным — трекер на CEGL-инстансе ведёт непрерывный офсет паттерна при смене старта среза (цепочка от предыдущей якорной точки, точная арк-лентс при пане влево, ресет при смене символа/большом прыжке); _splitDash принимает dashOffset (ключ кэша его учитывает); LineRenderer ставит офсет и в GL, и в 2D (lineDashOffset на сырой ctx — CtxStateCache его не форвардит); шим- strokes — геометрическое выравнивание пути к предыдущему кадру того же стиля + двойная запись дэш-путей в live-режиме. -->
+<!-- V531-kb — СИСТЕМНАЯ КЛАВИАТУРА ВМЕСТЕ С КЕЙПАДОМ (NumericKeypad): дизайн «поле не получает фокус» (capture-pointerdown preventDefault) на ряде мобильных браузеров не срабатывал — поле фокусировалось и всплывала системная клавиатура рядом с кастомным пейдом. Фикс: поле помечается readOnly на всё время открытого пейда (+ blur, если фокус уже есть), VK.close() снимает лок, focusin-гард мгновенно блюрит поле при любом чужом фокусе. -->
+<!-- V530-exp — ДЭШИ ДЁРГАЮТСЯ ПРИ МЕДЛЕННОМ ПАНЕ («мало что изменилось»): замер probe_v530 — GL-угол изолированно ≈2D, но на реальном ползущем драге окно взаимодействия от pointer-событий МИГАЕТ (26 переключений GL<->2D за драг): каждое переключение перерастрирует толстый дэш иначе = дёрганье углов. Фикс: (1) _interactNow() истинно, пока зажат указатель (_ptrs) — непрерывно весь холд; (2) окно продлевает само изменение вида — сигнатура аффин скейлов в MainRenderer.render и между стадиями 2/3 EngineRendering (ползущий драг, редкие wheel-тики и программные анимации остаются в 2D, пока вид не остановится на 280мс); (3) убран V529-снап границ дэша к вершине (порог 1px при зуме щёлкал углы вкл/выкл). -->
+<!-- V529-exp — ДЭШИ ПРИ ПАНЕ/ЗУМЕ («стоят, дёргаются, угол мигает»): замер: прямой GL-дэш при пане = split+тесселяция+аплоуд КАЖДЫЙ кадр (кэш всегда мимо при движении) — 1.5мс/2000 точек против 0.2мс у 2D; на мобильном это дропы кадров = «стоит, потом прыжок», а у углов граница дэша пересекает вершину микродвижениями и джойн мигает. Фикс: в окне взаимодействия ВСЕ линии идут в 2D (Skia) — загейтил GL-ветку LineRenderer и грида (2D-фолбэки есть); elastic snap-back тоже считается взаимодействием. Плюс снап границ дэша к вершине (<1px) в сплиттере — без субпиксельных осколков у углов в статике. -->
+<!-- V528-exp — ЛЕЙБЛЫ + ДЭШИ + ОПТИМИЗАЦИЯ: ① Пропадавший текст осевых пилюль (бежевый квад без цены): shim save/restore в GL-режиме НЕ зеркалил стек реального ctx — clip() клиповал РЕАЛЬНЫЙ ctx, restore() не расклиповал обратно → fillText уходил под устаревший клип (квад на GL виден, текста нет; во время пана live-квад на том же ctx тоже клиповался → исчезал до idle). Воспроизведено юнит-тестом (0 тёмных пикселей текста при живом фоне). Фикс: save/restore всегда форвардятся на обёрнутый ctx (сбалансированный стек). ② Толстые дэши на углах «ломаные»: фрагментный даш аппроксимировал стыки (round-диски даш игнорировали, митер-шипы резались осколками). Фикс: CPU-сплиттинг даша (семантика Skia: режем полилинию на on-сабпаты по арк-лентс, тесселируем каждый с джойнами/кэпами). ③ Оптимизация: мелкие штрихи оверлей-шима форвардятся live с beginPath (без record/replay); крошечные штрихи на главной сцене больше не уходят в 2D (это ломало V169-порядок: линии поверх баров объёма). -->
+<!-- V527-exp — ЛИНИИ И ФИТИЛИ (замеры probe_v527): ① Линия 0.5px в GL не рендерилась ВООБЩЕ (квад уже пикселя часто не содержит ни одного центра пикселя → ноль фрагментов; 2D показывал hairline). Фикс: минимальный полуширина 0.5 device px + AA-pad станций/дисков + пол AA 0.5 в LINE_FS/DISC_FS. Ширины ≥2px пиксельно как раньше. ② ctx.miterLimit шим хранил, но в linePath не передавал (был хардкод 10) — теперь проброшен через opts.miter. ③ Мерцание фитилей при зум-ауте: ширина фитиля max(0.3px,…), бинарное покрытие ректов без AA, центры не снапятся → фитиль мигает от субпиксельной фазы пана. Фикс bulk-райтеров: снап центров к device-сетке + минимум 1 device px (фитили/тонкие тела/бары объёма). ④ Найден апп-клэмп: параметры lineWidth кирпичей max=5 («10 не сработало» — это он, GL сам рисует 10/20 корректно, замерено). В эксп. файле max поднят 5→10 только для lineWidth/maxVolLineWidth. -->
+<!-- V526-exp — ФАЗА 5: РЕГРЕСС НА МАЛЫХ СЦЕНАХ + РЫВКИ ПАНА/ЗУМА (замерено probe_v526: статика GL 3.86мс vs 2D 2.80мс; пан GL rAF p95 33мс/max 100мс vs 2D ровные 16.7). Причины: ① шим fillRect флашил КАЖДЫЙ прямоугольник → 131 микро-дроу/кадр (строки VP). Теперь ректы батчатся, флаш только на границах порядка (stroke/fill/clip/restore/clearRect/конец стейджа/перед bulk-райтером). ② Кэш биндов GL (программа/VAO/буферы не перебиндиваются без нужды). ③ Окно взаимодействия: во время пана/зума/пинча шим рисует напрямую в 2D (Skia), после 220мс простоя — обратно в GL; хэш кэша линий во время движения пропускается. ④ Крошечные тонкие сплошные линии (<160 точек, ширина ≤3, без даша) — в 2D, толстые/дашеные остаются GL (качество). ⑤ Ключ кэша — FNV по сырым битам Uint32. ⑥ MSAA выключен (antialias:false): у линий AA аналитический в шейдере, ректы осевыравнены; MSAA-resolve на каждом GL-слое оказался present-bound. Геометрия не тронута. -->
+<!-- V525-exp — ФАЗА 4: ИНДЕКСИРОВАННАЯ ТЕССЕЛЯЦИЯ. Линии рисуются drawElements: 2 вершины на станцию + Uint32-индексы (6 на сегмент) вместо triangle soup (6 вершин × 32 байта на сегмент) → аплоад в GPU ÷2.2, вершинная стадия ÷3, кэш хранит вершины+индексы. Геометрия та же (станции/митеры/даши без изменений). Плюс инлайн записи точек в шиме (без вызова на точку). -->
+<!-- V524-exp — ФАЗА 3: МАСШТАБ (много свечей + много индикаторов), БЕЗ ДЕЦИМАЦИИ: геометрия не упрощается никогда. Только lossless-оптимизации: ① кэш тесселяции в GLInst (ключ — хеш всех точек + стиль; повторный кадр с той же линией платит только upload, математика митеров пропускается; LRU 96). ② Свечи/объёмные бары: bulk-запись инстансов напрямую в GL-staging (без вызовов rectPush на свечу) — один проход по буферам рендерера → один draw. -->
+<!-- V523-exp — ФАЗА 2: GLCtxShim. Индикаторы-кирпичи, оверлей-рисунки (тренды/фибы/зоны с их дашами), превью тулз и CoinGlass-хитмапы теперь рисуются через записывающий шим поверх CEGL: пути записываются (трансформы бейкаются, дуги/эллипсы/безье флэттятся), stroke → тесселлятор толстых линий фазы 1 (митер/даши/кэпы), fillRect → инстансы, fill → триангуляция (convex fan / x-monotone strip для бэндов-облаков / earclip для мелких фигур), текст и прочие опа — на реальный 2D-ctx. Градиенты/тени/композит-операции/Path2D/чётные заливки — taint: путь переигрывается в 2D без изменений. Второй GL-канвас (gl-overlay) между main и overlay; клипы — scissor по bbox. Бонус: объёмы снова поверх индикаторных линий (порядок V169 восстановлен, т.к. индикаторы теперь в том же GL-слое раньше паса объёма). -->
+<!-- V522-exp — WEBGL2 ЭКСПЕРИМЕНТАЛЬНАЯ СБОРКА (index_webgl.html): основной плот-рендер (свечи/бары/линии/сетка) на WebGL2, текст/подписи/оверлей — прежний Canvas2D сверху. ТОЛСТЫЕ ЛИНИИ (главная проблема прошлого опыта): наивные квады по сегментам дают щели на внешних углах и шипы на острых; здесь CPU-тесселяция полилинии в треугольный суп с МИТЕР-стыками (miterLimit=10, далее бивел), круглые кэпы/стыки — инстансовые диски, AA аналитическая в шейдере по подписанному расстоянию (fwidth) — толщина любая, края чёткие при любом DPR. ДАШИ: арк-лентс s атрибут с каждой вершины спайна; паттерн (до 3 пар on/off) в uniform'ах, фрагментный discard с AA по расстоянию до границы штриха — даш не «плывёт» на стыках и не рвётся. ОПТИМИЗАЦИИ: свечи = 2 instanced-draw на кадр (фитили+тела, один буфер на серию), бары объёма = 1 draw, линии = 1 draw + 1 discs-draw на серию, сетка = 5 батч-сегментов; все стейджинги переиспользуемые grow-only Float32Array (ноль аллокаций на кадр), парс цветов кэшируется в Map, DPR капится на 2, MSAA включён. Fallback: ?gl=0 / LS ce_webgl_exp=0 / нет WebGL2 / context-lost → прежний 2D путь без изменений. НЕ ПЕРЕНЕСЕНО (фаза 2): индикаторы-кирпичи и оверлей-рисунки (идут своим ctx-путём сверху GL — порядок слоёв сохранён), volume profile. -->
 <!-- V521 — ANTI-KILL AUDIO: ПЕРЕНОС В ОБЩИЕ НАСТРОЙКИ (Advanced) + РАБОЧИЙ ANDROID-ВАРИАНТ (запрос: «Инвент жрёт ещё больше батареи, так что аудио неважно. Сделай эту настройку не в инвенте, а в общих настройках, эдварсед. Посмотри в инете ещё хаки, иногда бывают неочевидные»). НАХОДКИ ВЕБ-ИССЛЕДОВАНИЯ: ① WebAudio-осциллятор с gain~0 НЕ считается для Chrome «audible» («Silent audio streams do not grant exemptions» — Chrome DevRel) — V520-вариант был слаб. ② Рабочий андроид-путь: HTMLAudioElement играет >5с near-silent клип (volume ~0.01-0.05, НЕ muted) → Chrome показывает media-нотификацию и держит tab в media foreground service, такой таб убивают заметно позже; полностью тихий (silent) клип НЕ работает — нужны ненулевые сэмплы. ③ Разрывы между треками убивают foreground service (gap в playback) — поэтому loop одним элементом без ended-перезапуска. ④ _liveFinalScore-урок V519 неприменим; Web Lock по-прежнему только anti-freeze (Chrome 133 Energy Saver exemptions: audio/video conferencing через getUserMedia/RTC, Web Lock, IDB-блокировки — первые требуют пермишенов камеры/микрофона, отвергнуто). ЧТО СДЕЛАНО: настройка «Anti-kill audio» ПЕРЕНЕСЕНА из Invent settings в общие Settings → Advanced (hub V373, кнопка btn-antikill-audio, LS-ключ ce_ant_kill_audio_v1, ДЕФОЛТ ВКЛ — батарея на фоне Инвента несущественна); Invent-чип и cfg.antiKillAudio удалены (старт читает общий флаг, absent = ON); __dslSilentAudioV520 переписан на <audio> loop с рантайм-генерацией 6с near-silent WAV (440 Гц, амплитуда 2%, volume 0.02, MediaSession metadata+playbackState). НЕ ТРОНУТО: Wake Lock, чекпоинт-флаши, поиск. -->
 <!-- V520 — ANTI-KILL ПАКЕТ (запрос: «есть ли способы заставить вкладку или даже полностью свёрнутый браузер на андроиде не убивать вкладку в памяти? Нужен хак или обход»). ЧЕСТНО: запретить ОС/Chrome убивать вкладку нельзя — такого API нет; Web Lock V401 защищает от FREEZE (заморозки скрытой вкладки), но НЕ от KILL (убийства процесса под давлением памяти). Что сделано: ① Wake Lock (navigator.wakeLock 'screen') на время ранов Лабы: hold рядом с keepalive-acquire (single+pool), release рядом с release; при возврате во вкладку — re-request (ОС отпускает лок при hidden). Пока экран горит, вкладка в высшем приоритете выживания. ② Silent-audio анти-килл (тумблер «Anti-kill audio» в Invent settings, по умолчанию ВЫКЛ): после жеста Start стартует inaudible осциллятор (gain 0.0005) — Chrome считает вкладку «играющей медиа» и убивает её заметно позже остальных; жрёт батарею, гарантий нет; стоп при финале/stop рана. ③ Форс-чекпоинт Invent-рана на visibilitychange→hidden в дополнение к pagehide (периодические сейвы с троттлом 3с + авто-резюм на буте уже были — теперь и скрытие вкладки сеивит синхронно в localStorage). НЕ ТРОНУТО: поиск, воркеры, Web Lock, формулы очков. -->
 <!-- V519 — LIVE-BOARD ОЧКИ И ПОРЯДОК (жалоба: «в инвенте в лайве стратегии в списке не по очкам расположены — положительное, потом отрицательное, потом опять положительное; очки неправильные: хорошие метрики имеют очко меньше, чем стратегии с отр. PnL»). ДИАГНОЗ (по коду): ① ПОРЯДОК: V489 round-robin в drawBoard перемешивал лайв-строки по семействам (лучшая каждой семьи первой) — список ВЫГЛЯДЕЛ несортированным по очкам, а номер строки = позиция показа, не ранг. ② ОЧКИ vs МЕТРИКИ: в лайве пилюли показывают FULL-период (V431 sweep прикладывает e.full), а число очков = fitness поискового окна (finalScore ставится только финальным рескором в конце рана) — две разные шкалы рядом, отсюда «хорошие метрики — низкие очки». ФИКС: (а) движок — _liveFinalScore(tgt) в ОБОИХ местах прикладывания full (push-refresh топ-3 и лайв-sweep): finalScore считается той же формулой рескора (PnL-режим: totalPnl − max(0,DD−12)·1.2; winrate-режим: labWinrateScore; smoothMode>0 — тот же shapeFactor) по тем же статам, что показывают пилюли (multi-coin: weighted PnL + max DD по корзине, как в рескоре); (б) UI drawBoard — round-robin УБРАН, строгая сортировка по отображаемому числу очков (finalScore ?? fitness, null/NaN вниз) ДО группировки скелетов (V440-группировка остаётся — она и решает «все чайкины» без поломки порядка; разнообразие сохраняет сам payload с niche-резервуаром V493); (в) попутно гард от ДВОЙНОГО fragile-дисконта ×0.75 (_fsFragileCut): на возобновлённых ранах рескрор и verifyPlateaus могли применить ×0.75 дважды. НЕ ТРОНУТО: поиск, labLivePoolBoard payload, финальный порядок фьюжна (уже по finalScore), формулы рескора. -->
@@ -1502,6 +1524,8 @@
         .chart-instance .chart-wrapper canvas { position: absolute; top: 0; left: 0; width: 100% !important; height: 100% !important; }
         .chart-instance .chart-wrapper .overlay-canvas { z-index: 2; cursor: crosshair; }
         .chart-instance .chart-wrapper .main-canvas { z-index: 1; }
+        .chart-instance .chart-wrapper .gl-canvas { z-index: 0; pointer-events: none; }   /* V522-exp: WebGL2 plot layer */
+        .chart-instance .chart-wrapper .gl-overlay-canvas { z-index: 1; pointer-events: none; }   /* V523-exp: WebGL2 overlay layer */
         .chart-instance .chart-wrapper.loading canvas { opacity: 0.4; transition: opacity 0.2s ease; }
         .chart-instance .chart-wrapper:not(.loading) canvas { transition: opacity 0.15s ease; }
         /* ── V256: chart load veil — dim + spinner while a source/symbol load
@@ -11962,6 +11986,14 @@ class CtxStateCache {
     get textBaseline()  { return this._ctx.textBaseline; }
     set lineJoin(v)   { this._ctx.lineJoin = v; }
     get lineJoin()    { return this._ctx.lineJoin; }
+    set lineCap(v)    { this._ctx.lineCap = v; }   // V538-exp: parity accessors (were silently dropped on csc)
+    get lineCap()     { return this._ctx.lineCap; }
+    set miterLimit(v) { this._ctx.miterLimit = v; }
+    get miterLimit()  { return this._ctx.miterLimit; }
+    set lineDashOffset(v) { try { this._ctx.lineDashOffset = v; } catch (_) {} }
+    get lineDashOffset()  { try { return this._ctx.lineDashOffset || 0; } catch (_) { return 0; } }
+
+    getLineDash() { try { return this._ctx.getLineDash ? this._ctx.getLineDash() : []; } catch (_) { return []; } }   // V539-exp: passthrough for shim dash sync
 
     /** Expose the raw context for operations that don't need caching. */
     get raw() { return this._ctx; }
@@ -20900,6 +20932,1504 @@ function makeYToPix(yScale) {
     return (v) => yScale.valToPix(v);
 }
 
+
+// ═══════════════════════════════════════════════════════════════════════════
+// V522-exp — CEGL: WebGL2 backend for the main plot (experimental build).
+//
+// Thick-line strategy (the hard part — naive per-segment quads leave wedge
+// GAPS on outer joins and metre-long SPIKES on acute angles):
+//   • CPU tessellation: each polyline point emits a left/right edge pair;
+//     interior points use the MITER direction (bisector), scaled by
+//     1/cos(half-angle) and CLAMPED by miterLimit=10 — beyond the limit the
+//     join degrades to a BEVEL (two edge pairs) instead of a spike.
+//   • Round joins/caps are instanced discs (one draw call per series).
+//   • The fragment shader AA's by signed distance to the spine
+//     (vDist attribute = ±halfWidth at the edges, fwidth-based smoothstep),
+//     so edges stay crisp at ANY width and DPR — no MSAA reliance.
+//   • Dashes ride an arc-length attribute `aS` (cumulative spine length,
+//     reset per subpath exactly like canvas); the pattern (≤3 on/off pairs)
+//     lives in uniforms and the fragment discards outside "on" spans with
+//     an fwidth-AA on the dash boundary — dashes don't crawl at joins.
+//
+// Everything else: candles/bars/wicks = ONE instanced draw per batch
+// (hollow bodies do the border in-shader), area fills = triangle soup.
+// All staging buffers are grow-only reused Float32Arrays — zero per-frame
+// allocation on the hot paths. Colors are parsed once (Map cache).
+// Coordinates everywhere are CSS px of the main canvas; the vertex shaders
+// scale by uDpr into device px. Output is premultiplied (blend ONE,
+// ONE_MINUS_SRC_ALPHA) over a transparent canvas.
+// ═══════════════════════════════════════════════════════════════════════════
+const CEGL = (() => {
+    'use strict';
+    const byCanvas = new WeakMap();
+    const _colCache = new Map();
+    const _NAMED = { white:[1,1,1], black:[0,0,0], red:[1,0,0], green:[0,0.5,0], lime:[0,1,0], blue:[0,0,1], yellow:[1,1,0], orange:[1,0.65,0], purple:[0.5,0,0.5], gray:[0.5,0.5,0.5], grey:[0.5,0.5,0.5], cyan:[0,1,1], magenta:[1,0,1], pink:[1,0.75,0.8], brown:[0.65,0.16,0.16], silver:[0.75,0.75,0.75], gold:[1,0.84,0] };
+
+    function parseColor(css) {
+        if (typeof css !== 'string') return null;
+        let c = _colCache.get(css);
+        if (c !== undefined) return c;
+        c = null;
+        try {
+            const t = css.trim().toLowerCase();
+            if (t === 'transparent') c = [0, 0, 0, 0];
+            else if (_NAMED[t]) { const n = _NAMED[t]; c = [n[0], n[1], n[2], 1]; }
+            else if (t.charAt(0) === '#') {
+                const hx = t.slice(1);
+                if (hx.length === 3 || hx.length === 4) {
+                    c = [parseInt(hx[0] + hx[0], 16) / 255, parseInt(hx[1] + hx[1], 16) / 255, parseInt(hx[2] + hx[2], 16) / 255, hx.length === 4 ? parseInt(hx[3] + hx[3], 16) / 255 : 1];
+                } else if (hx.length === 6 || hx.length === 8) {
+                    c = [parseInt(hx.slice(0, 2), 16) / 255, parseInt(hx.slice(2, 4), 16) / 255, parseInt(hx.slice(4, 6), 16) / 255, hx.length === 8 ? parseInt(hx.slice(6, 8), 16) / 255 : 1];
+                }
+                if (c && c.some(v => !isFinite(v))) c = null;
+            } else if (t.indexOf('rgb') === 0) {
+                const inner = t.slice(t.indexOf('(') + 1, t.indexOf(')'));
+                const parts = inner.split(/[,\/]/).map(w => w.trim()).filter(w => w.length > 0);
+                if (parts.length >= 3) {
+                    const chan = (w) => w.endsWith('%') ? parseFloat(w) / 100 : parseInt(w, 10) / 255;
+                    let a = 1;
+                    if (parts.length > 3) { const aw = parts[3]; a = aw.endsWith('%') ? parseFloat(aw) / 100 : parseFloat(aw); }
+                    c = [chan(parts[0]), chan(parts[1]), chan(parts[2]), a];
+                    if (c.some(v => !isFinite(v))) c = null;
+                }
+            }
+        } catch (_) { c = null; }
+        _colCache.set(css, c);
+        return c;
+    }
+
+    const VS_POS = `
+        uniform vec2 uRes; uniform float uDpr;
+        vec2 toNDC(vec2 cssPx) {
+            vec2 dev = cssPx * uDpr;
+            return vec2(dev.x / uRes.x * 2.0 - 1.0, 1.0 - dev.y / uRes.y * 2.0);
+        }`;
+    const LINE_VS = `#version 300 es
+        layout(location = 0) in vec2 aPos;
+        layout(location = 1) in float aSide;
+        layout(location = 2) in float aS;
+        layout(location = 3) in vec4 aCol;
+        uniform float uHalfW;
+        out float vDist; out float vS; out vec4 vCol;
+        ${VS_POS}
+        void main() {
+            gl_Position = vec4(toNDC(aPos), 0.0, 1.0);
+            vDist = aSide * uHalfW;
+            vS = aS; vCol = aCol;
+        }`;
+    const LINE_FS = `#version 300 es
+        precision highp float;
+        in float vDist; in float vS; in vec4 vCol;
+        uniform float uHalfW;
+        uniform vec4 uDashA;   // on1s on1e on2s on2e  (css px along spine)
+        uniform vec4 uDashB;   // on3s on3e total enabled
+        uniform float uStencil;   // V542-exp: 1 = stencil-union active (fringe fragments must not stamp)
+        out vec4 frag;
+        void main() {
+            float aa = max(clamp(fwidth(vDist) * 0.5, 0.0, 1.0), 0.5);   // V527-exp: AA floor for subpixel widths
+            float cov = 1.0 - smoothstep(uHalfW - aa, uHalfW + aa, abs(vDist));
+            if (uDashB.w > 0.5) {
+                float total = uDashB.z;
+                float ph = mod(vS, total);
+                float d; bool on;
+                if (ph < uDashA.y)      { on = true;  d = min(ph - uDashA.x, uDashA.y - ph); }
+                else if (ph < uDashA.z) { on = false; d = min(ph - uDashA.y, uDashA.z - ph); }
+                else if (ph < uDashA.w) { on = true;  d = min(ph - uDashA.z, uDashA.w - ph); }
+                else if (ph < uDashB.x) { on = false; d = min(ph - uDashA.w, uDashB.x - ph); }
+                else if (ph < uDashB.y) { on = true;  d = min(ph - uDashB.x, uDashB.y - ph); }
+                else                    { on = false; d = min(ph - uDashB.y, total - ph); }
+                float fw = max(fwidth(vS), 1e-3);
+                float dcov = on ? (d / fw * 0.5 + 0.5) : (0.5 - d / fw * 0.5);
+                cov *= clamp(dcov, 0.0, 1.0);
+            }
+            if (cov <= 0.0 || (uStencil > 0.5 && uStencil < 1.5 && cov < 0.85)) discard;   // V543-exp: stamp pass (mode1) draws+stamps solid only; fringe handled in pass2
+            frag = vec4(vCol.rgb * vCol.a * cov, vCol.a * cov);
+        }`;
+    const RECT_VS = `#version 300 es
+        layout(location = 0) in vec2 aQuad;
+        layout(location = 1) in vec4 aRect;
+        layout(location = 2) in vec4 aCol;
+        layout(location = 3) in vec4 aBordCol;
+        layout(location = 4) in float aBordW;
+        out vec2 vLocal; out vec2 vHalfDev; out vec4 vCol; out vec4 vBordCol; out float vBordWDev;
+        ${VS_POS}
+        void main() {
+            vec2 p = aRect.xy + aQuad * aRect.zw;
+            gl_Position = vec4(toNDC(p), 0.0, 1.0);
+            vLocal = aQuad; vHalfDev = aRect.zw * uDpr; vCol = aCol; vBordCol = aBordCol; vBordWDev = aBordW * uDpr;
+        }`;
+    const RECT_FS = `#version 300 es
+        precision highp float;
+        in vec2 vLocal; in vec2 vHalfDev; in vec4 vCol; in vec4 vBordCol; in float vBordWDev;
+        out vec4 frag;
+        void main() {
+            vec4 col = vCol;
+            if (vBordWDev > 0.0) {
+                vec2 dpx = (1.0 - abs(vLocal)) * vHalfDev;
+                float e = min(dpx.x, dpx.y);
+                float aa = clamp(fwidth(e), 0.5, 2.0) * 0.5;
+                float inner = smoothstep(vBordWDev - aa, vBordWDev + aa, e);
+                col = mix(vBordCol, vCol, inner);
+            }
+            if (col.a <= 0.0) discard;
+            frag = vec4(col.rgb * col.a, col.a);
+        }`;
+    const DISC_VS = `#version 300 es
+        layout(location = 0) in vec2 aQuad;
+        layout(location = 1) in vec3 aC;
+        layout(location = 2) in vec4 aCol;
+        out vec2 vOff; out float vRDev; out vec4 vCol;
+        ${VS_POS}
+        void main() {
+            vec2 p = aC.xy + aQuad * aC.z;
+            gl_Position = vec4(toNDC(p), 0.0, 1.0);
+            vOff = aQuad * aC.z * uDpr; vRDev = aC.z * uDpr; vCol = aCol;
+        }`;
+    const DISC_FS = `#version 300 es
+        precision highp float;
+        in vec2 vOff; in float vRDev; in vec4 vCol;
+        uniform float uStencil;   // V542-exp
+        out vec4 frag;
+        void main() {
+            float d = length(vOff);
+            float aa = max(clamp(fwidth(d) * 0.5, 0.0, 1.0), 0.5);   // V527-exp: AA floor
+            float cov = 1.0 - smoothstep(vRDev - aa, vRDev + aa, d);
+            if (cov <= 0.0 || (uStencil > 0.5 && uStencil < 1.5 && cov < 0.85)) discard;   // V543-exp: stamp pass (mode1) draws+stamps solid only; fringe handled in pass2
+            frag = vec4(vCol.rgb * vCol.a * cov, vCol.a * cov);
+        }`;
+    const TRI_VS = `#version 300 es
+        layout(location = 0) in vec2 aPos;
+        layout(location = 1) in vec4 aCol;
+        out vec4 vCol;
+        ${VS_POS}
+        void main() { gl_Position = vec4(toNDC(aPos), 0.0, 1.0); vCol = aCol; }`;
+    const TRI_FS = `#version 300 es
+        precision highp float;
+        in vec4 vCol;
+        out vec4 frag;
+        void main() { frag = vec4(vCol.rgb * vCol.a, vCol.a); }`;
+
+    function _compile(gl, vsSrc, fsSrc) {
+        const mk = (type, src) => {
+            const sh = gl.createShader(type);
+            gl.shaderSource(sh, src); gl.compileShader(sh);
+            if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) throw new Error('CEGL shader: ' + gl.getShaderInfoLog(sh));
+            return sh;
+        };
+        const p = gl.createProgram();
+        gl.attachShader(p, mk(gl.VERTEX_SHADER, vsSrc));
+        gl.attachShader(p, mk(gl.FRAGMENT_SHADER, fsSrc));
+        gl.linkProgram(p);
+        if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error('CEGL link: ' + gl.getProgramInfoLog(p));
+        const u = (n) => gl.getUniformLocation(p, n);
+        return { prog: p, uRes: u('uRes'), uDpr: u('uDpr'), uHalfW: u('uHalfW'), uDashA: u('uDashA'), uDashB: u('uDashB'), uStencil: u('uStencil') };   // V542-exp
+    }
+
+    const _dashCache = new Map();
+    function dashUniforms(dash) {
+        if (!dash || !dash.length) return [0, 0, 0, 0, 0, 0, 1, 0];
+        const key = dash.join(',');
+        let r = _dashCache.get(key);
+        if (r) return r;
+        let p = dash.slice();
+        if (p.length % 2 === 1) p = p.concat(p);
+        p = p.slice(0, 6);                       // ≤3 on/off pairs (canvas patterns in this app: ≤4 values)
+        const cum = [0]; let t = 0;
+        for (const v of p) { t += Math.max(0, +v || 0); cum.push(t); }
+        const total = t > 0 ? t : 1;
+        const on1e = cum[1] || 0, on2s = cum[2] != null ? cum[2] : total, on2e = cum[3] != null ? cum[3] : total;
+        const on3s = cum[4] != null ? cum[4] : total, on3e = cum[5] != null ? cum[5] : total;
+        // A.x (pattern start) is always 0 by construction.
+        r = [0, on1e, on2s, on2e, on3s, on3e, total, 1];
+        _dashCache.set(key, r);
+        return r;
+    }
+
+
+    // ── V523-exp: polygon triangulation for shim fills ────────────────────
+    // Tiered: convex fan → x-monotone strip stitch (bands/clouds/areas are
+    // two x-monotone chains — O(n)) → ear clipping for small shapes (n≤512)
+    // → false (caller replays the fill on 2D). emit(x0,y0,x1,y1,x2,y2).
+    function _triangulate(xy, off, n, emit) {
+        if (n < 3) return false;
+        // normalized winding (area > 0 in canvas coords) via index order
+        const X0 = (i) => xy[(off + i) * 2];
+        const Y0 = (i) => xy[(off + i) * 2 + 1];
+        let area = 0;
+        for (let i = 0; i < n; i++) {
+            const j = (i + 1) % n;
+            area += X0(i) * Y0(j) - X0(j) * Y0(i);
+        }
+        const rev = area < 0;
+        const PX = (i) => X0(rev ? n - 1 - i : i);
+        const PY = (i) => Y0(rev ? n - 1 - i : i);
+        const cross2 = (ax, ay, bx, by, cx, cy) => (bx - ax) * (cy - by) - (by - ay) * (cx - bx);
+        // convex?
+        let convex = true;
+        for (let i = 0; i < n; i++) {
+            const a = (i + n - 1) % n, c = (i + 1) % n;
+            if (cross2(PX(a), PY(a), PX(i), PY(i), PX(c), PY(c)) < -1e-9) { convex = false; break; }
+        }
+        if (convex) {
+            for (let i = 1; i < n - 1; i++) emit(PX(0), PY(0), PX(i), PY(i), PX(i + 1), PY(i + 1));
+            return true;
+        }
+        // x-monotone strip: split at leftmost/rightmost into two chains.
+        let iL = 0, iR = 0;
+        for (let i = 1; i < n; i++) {
+            if (PX(i) < PX(iL)) iL = i;
+            if (PX(i) > PX(iR)) iR = i;
+        }
+        if (iL !== iR) {
+            const chainA = [];   // L→R forward
+            for (let i = iL; ; i = (i + 1) % n) { chainA.push(i); if (i === iR) break; }
+            const chainB = [];   // R→L forward, reversed below to L→R
+            for (let i = iR; ; i = (i + 1) % n) { chainB.push(i); if (i === iL) break; }
+            chainB.reverse();
+            let mono = true;
+            for (let i = 1; i < chainA.length && mono; i++) if (PX(chainA[i]) < PX(chainA[i - 1]) - 1e-9) mono = false;
+            for (let i = 1; i < chainB.length && mono; i++) if (PX(chainB[i]) < PX(chainB[i - 1]) - 1e-9) mono = false;
+            if (mono) {
+                let ia = 0, ib = 0;
+                let cA = chainA[0], cB = chainB[0];
+                while (ia < chainA.length - 1 || ib < chainB.length - 1) {
+                    const nAx = ia < chainA.length - 1 ? PX(chainA[ia + 1]) : Infinity;
+                    const nBx = ib < chainB.length - 1 ? PX(chainB[ib + 1]) : Infinity;
+                    if (nAx <= nBx) { emit(PX(cA), PY(cA), PX(cB), PY(cB), PX(chainA[ia + 1]), PY(chainA[ia + 1])); cA = chainA[++ia]; }
+                    else { emit(PX(cA), PY(cA), PX(cB), PY(cB), PX(chainB[ib + 1]), PY(chainB[ib + 1])); cB = chainB[++ib]; }
+                }
+                return true;
+            }
+        }
+        // ear clipping (small shapes only)
+        if (n > 512) return false;
+        const alive = [];
+        for (let i = 0; i < n; i++) alive.push(i);
+        const inTri = (px, py, ax, ay, bx, by, cx, cy) => {
+            const d1 = (px - bx) * (ay - by) - (ax - bx) * (py - by);
+            const d2 = (px - cx) * (by - cy) - (bx - cx) * (py - cy);
+            const d3 = (px - ax) * (cy - ay) - (cx - ax) * (py - ay);
+            const hasNeg = (d1 < -1e-12) || (d2 < -1e-12) || (d3 < -1e-12);
+            const hasPos = (d1 > 1e-12) || (d2 > 1e-12) || (d3 > 1e-12);
+            return !(hasNeg && hasPos);
+        };
+        let guard = n * n + 16;
+        while (alive.length > 3 && guard-- > 0) {
+            let clipped = false;
+            for (let k = 0; k < alive.length; k++) {
+                const iPrev = alive[(k + alive.length - 1) % alive.length];
+                const iCur = alive[k];
+                const iNext = alive[(k + 1) % alive.length];
+                const ax = PX(iPrev), ay = PY(iPrev), bx = PX(iCur), by = PY(iCur), cx = PX(iNext), cy = PY(iNext);
+                if (cross2(ax, ay, bx, by, cx, cy) < -1e-12) continue;   // reflex
+                let bad = false;
+                for (let q = 0; q < alive.length; q++) {
+                    const iw = alive[q];
+                    if (iw === iPrev || iw === iCur || iw === iNext) continue;
+                    if (inTri(PX(iw), PY(iw), ax, ay, bx, by, cx, cy)) { bad = true; break; }
+                }
+                if (bad) continue;
+                emit(ax, ay, bx, by, cx, cy);
+                alive.splice(k, 1);
+                clipped = true;
+                break;
+            }
+            if (!clipped) return false;
+        }
+        if (alive.length === 3) {
+            emit(PX(alive[0]), PY(alive[0]), PX(alive[1]), PY(alive[1]), PX(alive[2]), PY(alive[2]));
+            return true;
+        }
+        return false;
+    }
+
+    // ── V523-exp: recording Canvas2D shim → WebGL ─────────────────────────
+    // Wraps a real ctx (CachedCtx or raw). Path-building calls are recorded
+    // with the current transform baked in; stroke()/fill() emit to GL.
+    // Everything else (text, measure, images…) forwards to the real ctx.
+    // Taints (gradients/patterns as styles, shadows, non-source-over
+    // composites, dash offsets, even-odd fills, Path2D args) switch the
+    // current path to "live" — replayed verbatim onto the real ctx.
+    class GLCtxShim {
+        constructor(ctx, gl) {
+            this._c = ctx; this._gl = gl;
+            this._xy = new Float32Array(8192); this._kind = new Uint8Array(4096); this._pn = 0;
+            this._curX = 0; this._curY = 0; this._hasCur = false;
+            this._subX = 0; this._subY = 0;
+            this._m = [1, 0, 0, 1, 0, 0]; this._stack = [];
+            this._live = false; this._clip = null; this._dash = []; this._route2D = false;   // V526-exp
+            this._dashAnchor = null;   // V535-exp: logical slice-start index (published by _indicators)
+            this._spanArr = new Int32Array(2048);
+            this._strokeStyle = '#000'; this._fillStyle = '#000'; this._lineWidth = 1;
+            this._lineJoin = 'miter'; this._lineCap = 'butt'; this._miterLimit = 10;
+            this._globalAlpha = 1; this._lineDashOffset = 0;
+            this._shadowBlur = 0; this._shadowColor = 'rgba(0, 0, 0, 0)';
+            this._shadowOffsetX = 0; this._shadowOffsetY = 0; this._globalCompositeOperation = 'source-over';
+            this._frameReset();
+        }
+        _frameReset() {
+            this._pn = 0; this._hasCur = false; this._live = false;
+            this._m = [1, 0, 0, 1, 0, 0]; this._stack.length = 0;
+            this._clip = null; this._dash = [];
+            const u = this._c;
+            try {
+                this._strokeStyle = u.strokeStyle; this._fillStyle = u.fillStyle;
+                this._lineWidth = u.lineWidth || 1;
+                this._lineJoin = u.lineJoin || 'miter'; this._lineCap = u.lineCap || 'butt';
+                this._miterLimit = u.miterLimit || 10;
+                this._globalAlpha = u.globalAlpha != null ? u.globalAlpha : 1;
+                this._lineDashOffset = u.lineDashOffset || 0;
+                this._shadowBlur = u.shadowBlur || 0; this._shadowColor = u.shadowColor;
+                this._globalCompositeOperation = u.globalCompositeOperation || 'source-over';
+            } catch (_) {}
+            if (this._gl) { this._gl._rn = 0; }   // V526-exp: never leak unflushed rects across frames
+            if (this._gl) { try { this._gl.setClip(null); } catch (_) {} }
+            // V526-exp: during pan/zoom/pinch draw straight to 2D (Skia) — per-frame GL
+            // tessellation+upload is what juddered; geometry identical, GL resumes after idle.
+            this._route2D = !!(this._gl && this._gl._interactNow && this._gl._interactNow());
+            this._live = this._route2D;
+        }
+        _mag() {
+            const m = this._m;
+            return (Math.hypot(m[0], m[1]) + Math.hypot(m[2], m[3])) / 2 || 1;
+        }
+        _record(x, y, kind) {
+            if (this._pn >= this._kind.length) {
+                const nk = new Uint8Array(this._kind.length * 2); nk.set(this._kind);
+                const nx = new Float32Array(this._xy.length * 2); nx.set(this._xy);
+                this._kind = nk; this._xy = nx;
+            }
+            const m = this._m, o = this._pn;
+            const tx = m[0] * x + m[2] * y + m[4];
+            const ty = m[1] * x + m[3] * y + m[5];
+            this._xy[o * 2] = tx; this._xy[o * 2 + 1] = ty;
+            this._kind[o] = kind;
+            this._curX = tx; this._curY = ty; this._hasCur = true;
+            if (kind === 1) { this._subX = tx; this._subY = ty; }
+            this._pn = o + 1;
+        }
+        _replayToReal() {
+            const c = this._c;
+            c.beginPath();
+            for (let i = 0; i < this._pn; i++) {
+                const k = this._kind[i], x = this._xy[i * 2], y = this._xy[i * 2 + 1];
+                if (k === 1) c.moveTo(x, y);
+                else if (k === 2) c.closePath();
+                else c.lineTo(x, y);
+            }
+        }
+        _goLive() {
+            if (this._live) return;
+            this._replayToReal();
+            this._live = true;
+        }
+        _tainted(forStroke) {
+            const style = forStroke ? this._strokeStyle : this._fillStyle;
+            if (typeof style !== 'string') return true;
+            if (this._shadowBlur > 0) return true;
+            if (this._globalCompositeOperation !== 'source-over') return true;
+            if (forStroke && this._lineDashOffset) return true;
+            return false;
+        }
+        beginPath() {
+            if (this._live) { try { this._c.beginPath(); } catch (_) {} }
+            this._pn = 0; this._hasCur = false; this._live = this._route2D || (this._gl && this._gl._isOverlay && this._dash.length === 0 && this._lineWidth * this._mag() <= 3);   // V528-exp: overlay small strokes live-forward (opt)
+        }
+        moveTo(x, y) {
+            if (this._live) { this._c.moveTo(x, y); this._record(x, y, 1); return; }   // V533-exp+V534-exp: dual-record live points for the dash phase tracker (unconditional: setLineDash may come after the points)
+            if (this._pn >= this._kind.length) { const nk = new Uint8Array(this._kind.length * 2); nk.set(this._kind); const nx = new Float32Array(this._xy.length * 2); nx.set(this._xy); this._kind = nk; this._xy = nx; }
+            const m = this._m, o = this._pn;
+            const tx = m[0] * x + m[2] * y + m[4], ty = m[1] * x + m[3] * y + m[5];
+            this._xy[o * 2] = tx; this._xy[o * 2 + 1] = ty; this._kind[o] = 1;
+            this._curX = tx; this._curY = ty; this._hasCur = true; this._subX = tx; this._subY = ty;
+            this._pn = o + 1;
+        }
+        lineTo(x, y) {
+            if (this._live) { this._c.lineTo(x, y); this._record(x, y, 0); return; }   // V534-exp: dual-record unconditional
+            if (this._pn >= this._kind.length) { const nk = new Uint8Array(this._kind.length * 2); nk.set(this._kind); const nx = new Float32Array(this._xy.length * 2); nx.set(this._xy); this._kind = nk; this._xy = nx; }
+            const m = this._m, o = this._pn;
+            const tx = m[0] * x + m[2] * y + m[4], ty = m[1] * x + m[3] * y + m[5];
+            this._xy[o * 2] = tx; this._xy[o * 2 + 1] = ty; this._kind[o] = 0;
+            this._curX = tx; this._curY = ty; this._hasCur = true;
+            this._pn = o + 1;
+        }   // V525-exp: record inlined (hot path)
+        closePath() {
+            if (this._live) { this._c.closePath(); if (this._hasCur) { this._record(this._subX, this._subY, 2); this._xy[(this._pn - 1) * 2] = this._subX; this._xy[(this._pn - 1) * 2 + 1] = this._subY; this._curX = this._subX; this._curY = this._subY; } return; }   // V534-exp: dual-record unconditional
+            if (!this._hasCur) return;
+            this._record(this._subX, this._subY, 2);
+            // _record applied the transform to already-baked coords: fix up —
+            // the close point must be the baked subpath start verbatim.
+            this._xy[(this._pn - 1) * 2] = this._subX;
+            this._xy[(this._pn - 1) * 2 + 1] = this._subY;
+            this._curX = this._subX; this._curY = this._subY;
+        }
+        rect(x, y, w, h) {
+            if (this._live) { this._c.rect(x, y, w, h); return; }
+            this.moveTo(x, y); this.lineTo(x + w, y); this.lineTo(x + w, y + h); this.lineTo(x, y + h); this.closePath();
+        }
+        _arcSegs(cx, cy, rx, ry, rot, a0, sweep) {
+            const rMax = Math.max(Math.abs(rx), Math.abs(ry)) || 1;
+            const step = Math.max(0.06, 2 * Math.acos(Math.min(1, 1 - 0.35 / rMax)));
+            const n = Math.max(2, Math.min(160, Math.ceil(Math.abs(sweep) / step)));
+            const cosR = Math.cos(rot), sinR = Math.sin(rot);
+            for (let i = 0; i <= n; i++) {
+                const a = a0 + sweep * (i / n);
+                const ex = Math.cos(a) * rx, ey = Math.sin(a) * ry;
+                const x = cx + ex * cosR - ey * sinR;
+                const y = cy + ex * sinR + ey * cosR;
+                if (i === 0) { if (this._hasCur) this.lineTo(x, y); else this.moveTo(x, y); }
+                else this.lineTo(x, y);
+            }
+        }
+        _sweep(a0, a1, ccw) {
+            const TAU = Math.PI * 2;
+            let s = a1 - a0;
+            if (!ccw) { while (s < 0) s += TAU; if (s > TAU) s = TAU; }
+            else { while (s > 0) s -= TAU; if (s < -TAU) s = -TAU; }
+            return s;
+        }
+        arc(x, y, r, a0, a1, ccw) {
+            if (this._live) { this._c.arc(x, y, r, a0, a1, ccw); return; }
+            if (!(r >= 0)) return;
+            this._arcSegs(x, y, r, r, 0, a0, this._sweep(a0, a1, !!ccw));
+        }
+        ellipse(x, y, rx, ry, rot, a0, a1, ccw) {
+            if (this._live) { this._c.ellipse(x, y, rx, ry, rot, a0, a1, ccw); return; }
+            this._arcSegs(x, y, rx, ry, rot || 0, a0, this._sweep(a0, a1, !!ccw));
+        }
+        arcTo(x1, y1, x2, y2, r) {
+            if (!this._live) this._goLive();
+            if (this._c.arcTo) this._c.arcTo(x1, y1, x2, y2, r);
+        }
+        quadraticCurveTo(cx, cy, x, y) {
+            if (this._live) { this._c.quadraticCurveTo(cx, cy, x, y); return; }
+            if (!this._hasCur) { this.moveTo(x, y); return; }
+            const m = this._m;
+            const bx = m[0] * this._curX + m[2] * this._curY + m[4];   // already baked — compute in baked space below
+            void bx;
+            const p0x = this._curX, p0y = this._curY;
+            const c1x = m[0] * cx + m[2] * cy + m[4], c1y = m[1] * cx + m[3] * cy + m[5];
+            const p1x = m[0] * x + m[2] * y + m[4], p1y = m[1] * x + m[3] * y + m[5];
+            const len = Math.hypot(c1x - p0x, c1y - p0y) + Math.hypot(p1x - c1x, p1y - c1y);
+            const n = Math.max(2, Math.min(48, Math.ceil(len / 5)));
+            // evaluate in baked space then invert-record via identity trick:
+            // record raw baked coords by temporarily using identity matrix.
+            const saveM = this._m; this._m = [1, 0, 0, 1, 0, 0];
+            for (let i = 1; i <= n; i++) {
+                const t = i / n, u = 1 - t;
+                this.lineTo(u * u * p0x + 2 * u * t * c1x + t * t * p1x, u * u * p0y + 2 * u * t * c1y + t * t * p1y);
+            }
+            this._m = saveM;
+        }
+        bezierCurveTo(c1x, c1y, c2x, c2y, x, y) {
+            if (this._live) { this._c.bezierCurveTo(c1x, c1y, c2x, c2y, x, y); return; }
+            if (!this._hasCur) { this.moveTo(x, y); return; }
+            const m = this._m;
+            const tf = (px, py) => [m[0] * px + m[2] * py + m[4], m[1] * px + m[3] * py + m[5]];
+            const p0 = [this._curX, this._curY];
+            const p1 = tf(c1x, c1y), p2 = tf(c2x, c2y), p3 = tf(x, y);
+            const len = Math.hypot(p1[0] - p0[0], p1[1] - p0[1]) + Math.hypot(p2[0] - p1[0], p2[1] - p1[1]) + Math.hypot(p3[0] - p2[0], p3[1] - p2[1]);
+            const n = Math.max(2, Math.min(64, Math.ceil(len / 5)));
+            const saveM = this._m; this._m = [1, 0, 0, 1, 0, 0];
+            for (let i = 1; i <= n; i++) {
+                const t = i / n, u = 1 - t;
+                this.lineTo(
+                    u*u*u*p0[0] + 3*u*u*t*p1[0] + 3*u*t*t*p2[0] + t*t*t*p3[0],
+                    u*u*u*p0[1] + 3*u*u*t*p1[1] + 3*u*t*t*p2[1] + t*t*t*p3[1]);
+            }
+            this._m = saveM;
+        }
+        roundRect(x, y, w, h, r) {
+            if (this._live || typeof r !== 'number') {
+                if (typeof r !== 'number' && !this._live) this._goLive();
+                if (this._c.roundRect) { this._c.roundRect(x, y, w, h, r); return; }
+                if (this._live) return;
+            }
+            const rr = Math.min(r, Math.abs(w) / 2, Math.abs(h) / 2);
+            this.moveTo(x + rr, y);
+            this.lineTo(x + w - rr, y);
+            this.arc(x + w - rr, y + rr, rr, -Math.PI / 2, 0);
+            this.lineTo(x + w, y + h - rr);
+            this.arc(x + w - rr, y + h - rr, rr, 0, Math.PI / 2);
+            this.lineTo(x + rr, y + h);
+            this.arc(x + rr, y + h - rr, rr, Math.PI / 2, Math.PI);
+            this.lineTo(x, y + rr);
+            this.arc(x + rr, y + rr, rr, Math.PI, Math.PI * 1.5);
+            this.closePath();
+        }
+        _spans() {
+            if (this._spanArr.length < this._pn * 2 + 2) this._spanArr = new Int32Array(this._pn * 2 + 2);
+            let ns = 0, start = -1;
+            for (let i = 0; i < this._pn; i++) {
+                if (this._kind[i] === 1) {
+                    if (start >= 0) { this._spanArr[ns++] = start; this._spanArr[ns++] = i; }
+                    start = i;
+                }
+            }
+            if (start >= 0) { this._spanArr[ns++] = start; this._spanArr[ns++] = this._pn; }
+            return ns / 2;
+        }
+        _rawCtx() { return (this._c && this._c._ctx) ? this._c._ctx : this._c; }   // V533-exp: csc does not forward lineDashOffset — set it on the real ctx
+        _shimDashOffset() {
+            if (!this._dash.length || this._pn < 2 || !this._gl || !this._gl._dashOffsetAlign) return 0;
+            const ns = this._spans();
+            if (ns < 1) return 0;
+            const mag = this._mag();
+            const dash = this._dash.map(v => v * mag);
+            let per = 0; for (const v of dash) per += v;
+            const key = 'S|' + this._strokeStyle + '|' + (this._lineWidth * mag).toFixed(2) + '|' + dash.join(',') + '|' + this._lineJoin + '|' + this._lineCap;
+            return this._gl._dashOffsetAlign(key, this._xy, this._spanArr[0], this._spanArr[1], per, this._dashAnchor);   // V535-exp: logical anchor
+        }
+        _applyLiveDashOffset() {
+            const off = this._shimDashOffset();
+            if (off) { const rw = this._rawCtx(); rw.lineDashOffset = off; }
+            return off;
+        }
+        _syncLineState() {   // V539-exp: refresh tracked line props from underlying (csc-bypass sets reach GL recording)
+            const u = this._c; if (!u) return;
+            try {
+                if (u.lineJoin) this._lineJoin = u.lineJoin;
+                if (u.lineCap) this._lineCap = u.lineCap;
+                if (u.miterLimit) this._miterLimit = u.miterLimit;
+                if (u.lineWidth) this._lineWidth = u.lineWidth;
+                if (u.strokeStyle) this._strokeStyle = u.strokeStyle;
+                if (u.globalAlpha != null) this._globalAlpha = u.globalAlpha;
+                try { const gd = u.getLineDash ? u.getLineDash() : null; if (gd) this._dash = Array.prototype.slice.call(gd); } catch (_) {}
+            } catch (_) {}
+        }
+        stroke(pathArg) {
+            if (this._gl && !this._live) { try { this._gl.flushRects(); } catch (_) {} }   // V526-exp: painter order vs batched rects
+            if (pathArg !== undefined) { try { this._c.stroke(pathArg); } catch (_) {} return; }
+            try { this._syncLineState(); } catch (_) {}   // V539-exp
+            if (this._live || this._tainted(true)) {
+                this._goLive();
+                let _offApplied = 0;
+                try { _offApplied = this._applyLiveDashOffset(); } catch (_) {}   // V533-exp: same anchored phase as the GL path
+                let _mlSaved = null;   // V542-exp: calm outer spikes during gestures (Canvas-native bevel cap, restored after)
+                if (this._route2D && this._lineJoin === 'miter') { try { const _u = this._c; _mlSaved = _u.miterLimit; const _capML = Math.min(this._miterLimit || 10, 3); if (_u.miterLimit !== _capML) _u.miterLimit = _capML; } catch (_) { _mlSaved = null; } }
+                this._c.stroke();
+                if (_mlSaved != null) { try { this._c.miterLimit = _mlSaved; } catch (_) {} }   // V542-exp
+                if (_offApplied) { try { this._rawCtx().lineDashOffset = 0; } catch (_) {} }
+                return;
+            }
+            const col = parseColor(this._strokeStyle);
+            if (!col || this._pn === 0) { if (!col) { this._goLive(); this._c.stroke(); } return; }
+            const mag = this._mag();
+            // V526-exp: tiny thin solid strokes are cheaper via Skia than a GL draw call (identical geometry). Thick/dashed stay GL.
+            if (this._gl && this._gl._isOverlay && this._pn < 160 && this._dash.length === 0 && this._lineWidth * mag <= 3) { this._goLive(); this._c.stroke(); return; }   // V528-exp: overlay-only (main stage: V169 layering)
+            const dash = this._dash.length ? this._dash.map(v => v * mag) : null;
+            const _nsp = this._spans();
+            let _doff = 0;
+            try { _doff = this._shimDashOffset(); } catch (_) {}   // V533-exp: data-anchored dash phase (geometry-aligned)
+            this._gl.linePath(this._xy, this._spanArr, _nsp,
+                { color: col, width: Math.max(0.01, this._lineWidth * mag), dash, cap: this._lineCap, join: this._lineJoin, miter: this._miterLimit, alphaMul: this._globalAlpha, dashOffset: _doff || undefined });   // V527-exp: miter; V533-exp: dashOffset
+        }
+        fill(rule) {
+            if (this._gl && !this._live) { try { this._gl.flushRects(); } catch (_) {} }   // V526-exp: painter order vs batched rects
+            if (rule !== undefined && rule !== 'nonzero') { this._goLive(); try { this._c.fill(rule); } catch (_) { this._c.fill(); } return; }
+            if (this._live || this._tainted(false)) { this._goLive(); this._c.fill(); return; }
+            const col = parseColor(this._fillStyle);
+            if (!col) { this._goLive(); this._c.fill(); return; }
+            const a = col[3] * this._globalAlpha;
+            if (a <= 0 || this._pn === 0) return;
+            const nsp = this._spans();
+            if (nsp !== 1) { this._goLive(); this._c.fill(); return; }
+            let s0 = this._spanArr[0], s1 = this._spanArr[1];
+            // drop trailing close-duplicate point
+            if (s1 - s0 > 3) {
+                const lx = this._xy[(s1 - 1) * 2], ly = this._xy[(s1 - 1) * 2 + 1];
+                const fx = this._xy[s0 * 2], fy = this._xy[s0 * 2 + 1];
+                if (Math.abs(lx - fx) < 1e-9 && Math.abs(ly - fy) < 1e-9) s1--;
+            }
+            const n = s1 - s0;
+            if (n < 3) return;
+            const colA = [col[0], col[1], col[2], a];
+            const gl = this._gl;
+            const savedTn = gl._tn;
+            // triangulation of a simple polygon emits exactly n-2 triangles — pre-size once
+            if (gl._tv.length < savedTn + n * 3 * 6) gl._tv = gl._ensure(gl._tv, savedTn + n * 3 * 6);
+            let o = savedTn;
+            const tv = gl._tv;
+            const ok = _triangulate(this._xy, s0, n, (x0, y0, x1, y1, x2, y2) => {
+                tv[o] = x0; tv[o + 1] = y0; tv[o + 2] = colA[0]; tv[o + 3] = colA[1]; tv[o + 4] = colA[2]; tv[o + 5] = colA[3];
+                tv[o + 6] = x1; tv[o + 7] = y1; tv[o + 8] = colA[0]; tv[o + 9] = colA[1]; tv[o + 10] = colA[2]; tv[o + 11] = colA[3];
+                tv[o + 12] = x2; tv[o + 13] = y2; tv[o + 14] = colA[0]; tv[o + 15] = colA[1]; tv[o + 16] = colA[2]; tv[o + 17] = colA[3];
+                o += 18;
+            });
+            if (!ok) { gl._tn = savedTn; this._goLive(); this._c.fill(); return; }
+            gl._tn = o;
+            gl.flushTris();
+        }
+        fillRect(x, y, w, h) {
+            if (!this._live && !this._tainted(false)) {
+                const col = parseColor(this._fillStyle);
+                const m = this._m;
+                if (col && m[1] === 0 && m[2] === 0) {
+                    const a = col[3] * this._globalAlpha;
+                    if (a > 0) {
+                        const x0 = m[0] * x + m[4], x1 = m[0] * (x + w) + m[4];
+                        const y0 = m[3] * y + m[5], y1 = m[3] * (y + h) + m[5];
+                        this._gl.rectPush((x0 + x1) / 2, (y0 + y1) / 2, Math.abs(x1 - x0) / 2, Math.abs(y1 - y0) / 2, [col[0], col[1], col[2], a], col, 0);
+                        if (this._gl._rn >= 65536) this._gl.flushRects();   // V526-exp: batched (was flush-per-rect: 128 tiny draws/frame for VP rows)
+                        return;
+                    }
+                    return;
+                }
+            }
+            if (!this._live) { this.beginPath(); this.rect(x, y, w, h); this._goLive(); this._c.fill(); return; }
+            this._c.fillRect(x, y, w, h);
+        }
+        strokeRect(x, y, w, h) {
+            try { this._syncLineState(); } catch (_) {}   // V539-exp
+            if (!this._live && !this._tainted(true)) {
+                const col = parseColor(this._strokeStyle);
+                if (col) {
+                    this.beginPath(); this.rect(x, y, w, h);
+                    const mag = this._mag();
+                    const dash = this._dash.length ? this._dash.map(v => v * mag) : null;
+                    this._gl.linePath(this._xy, this._spanArr, this._spans(),
+                        { color: col, width: Math.max(0.01, this._lineWidth * mag), dash, cap: this._lineCap, join: this._lineJoin, miter: this._miterLimit, alphaMul: this._globalAlpha });   // V527-exp: miter
+                    return;
+                }
+            }
+            if (!this._live) { this.beginPath(); this.rect(x, y, w, h); this._goLive(); this._c.stroke(); return; }
+            this._c.strokeRect(x, y, w, h);
+        }
+        clearRect(x, y, w, h) {
+            if (!this._live && this._gl) { try { this._gl.flushRects(); } catch (_) {} }   // V526-exp: order vs batched rects
+            if (!this._live) {
+                // baked-coords rect on the real ctx
+                const m = this._m;
+                const cs = [[x, y], [x + w, y], [x + w, y + h], [x, y + h]].map(([px, py]) => [m[0] * px + m[2] * py + m[4], m[1] * px + m[3] * py + m[5]]);
+                const xs = cs.map(p => p[0]), ys = cs.map(p => p[1]);
+                this._c.clearRect(Math.min(...xs), Math.min(...ys), Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys));
+                return;
+            }
+            this._c.clearRect(x, y, w, h);
+        }
+        clip(rule) {
+            if (this._live) { try { this._c.clip(rule); } catch (_) {} this._clip = null; try { this._gl.setClip(null); } catch (_) {} return; }
+            if (this._pn > 0) {
+                this._replayToReal();
+                try { this._c.clip(rule); } catch (_) {}
+                let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+                for (let i = 0; i < this._pn; i++) {
+                    const x = this._xy[i * 2], y = this._xy[i * 2 + 1];
+                    if (x < x0) x0 = x; if (x > x1) x1 = x;
+                    if (y < y0) y0 = y; if (y > y1) y1 = y;
+                }
+                let r = [x0, y0, x1 - x0, y1 - y0];
+                if (this._clip) {
+                    const c = this._clip;
+                    const nx0 = Math.max(r[0], c[0]), ny0 = Math.max(r[1], c[1]);
+                    const nx1 = Math.min(r[0] + r[2], c[0] + c[2]), ny1 = Math.min(r[1] + r[3], c[1] + c[3]);
+                    r = [nx0, ny0, Math.max(0, nx1 - nx0), Math.max(0, ny1 - ny0)];
+                }
+                try { this._gl.flushRects(); } catch (_) {}   // V526-exp: batched rects belong to the previous clip
+                this._clip = r;
+                try { this._gl.setClip(r); } catch (_) {}
+            }
+        }
+        _snapshot() {
+            return {
+                m: this._m.slice(), live: this._live,
+                ss: this._strokeStyle, fs: this._fillStyle, lw: this._lineWidth,
+                lj: this._lineJoin, lc: this._lineCap, ml: this._miterLimit,
+                ga: this._globalAlpha, dash: this._dash.slice(), off: this._lineDashOffset,
+                sb: this._shadowBlur, sc: this._shadowColor, gco: this._globalCompositeOperation,
+                clip: this._clip ? this._clip.slice() : null,
+            };
+        }
+        _applySnap(s) {
+            this._m = s.m.slice();
+            this._strokeStyle = s.ss; this._fillStyle = s.fs; this._lineWidth = s.lw;
+            this._lineJoin = s.lj; this._lineCap = s.lc; this._miterLimit = s.ml;
+            this._globalAlpha = s.ga; this._dash = s.dash.slice(); this._lineDashOffset = s.off;
+            this._shadowBlur = s.sb; this._shadowColor = s.sc; this._globalCompositeOperation = s.gco;
+            this._clip = s.clip ? s.clip.slice() : null;
+            const u = this._c;
+            try {
+                u.strokeStyle = s.ss; u.fillStyle = s.fs; u.lineWidth = s.lw;
+                u.lineJoin = s.lj; u.lineCap = s.lc; u.miterLimit = s.ml;
+                u.globalAlpha = s.ga; u.shadowBlur = s.sb; u.shadowColor = s.sc;
+                u.globalCompositeOperation = s.gco;
+                if (u.setLineDash) u.setLineDash(s.dash);
+            } catch (_) {}
+            try { this._gl.setClip(s.clip); } catch (_) {}
+        }
+        save() {
+            this._stack.push(this._snapshot());
+            try { this._c.save(); } catch (_) {}   // V528-exp: always mirror (was live-only -> real-ctx clip leaked across restore, forwarded text clipped away)
+        }
+        restore() {
+            const s = this._stack.pop();
+            if (!s) { try { this._c.restore(); } catch (_) {} return; }
+            if (this._gl && !this._live) { try { this._gl.flushRects(); } catch (_) {} }   // V526-exp: rects belong to the pre-restore clip
+            const wasLive = this._live;
+            try { this._c.restore(); } catch (_) {}   // V528-exp: always pop the real stack (mirrors save(); pops clip/styles/transform to snapshot)
+            this._applySnap(s);
+            this._live = wasLive && s.live ? true : this._live;
+            if (s.live) this._live = wasLive;   // path liveness follows the path, not the stack
+        }
+        _mult(m2) {
+            const m = this._m;
+            this._m = [
+                m[0] * m2[0] + m[2] * m2[1],
+                m[1] * m2[0] + m[3] * m2[1],
+                m[0] * m2[2] + m[2] * m2[3],
+                m[1] * m2[2] + m[3] * m2[3],
+                m[0] * m2[4] + m[2] * m2[5] + m[4],
+                m[1] * m2[4] + m[3] * m2[5] + m[5],
+            ];
+        }
+        translate(x, y) { this._mult([1, 0, 0, 1, x, y]); if (this._live && this._c.translate) this._c.translate(x, y); }
+        scale(x, y) { this._mult([x, 0, 0, y, 0, 0]); if (this._live && this._c.scale) this._c.scale(x, y); }
+        rotate(a) { const c = Math.cos(a), s = Math.sin(a); this._mult([c, s, -s, c, 0, 0]); if (this._live && this._c.rotate) this._c.rotate(a); }
+        setTransform(a, b, c, d, e, f) {
+            if (a && typeof a === 'object') { const o = a; a = o.a; b = o.b; c = o.c; d = o.d; e = o.e; f = o.f; }
+            this._m = [a, b, c, d, e, f];
+            if (this._live && this._c.setTransform) { try { this._c.setTransform(a, b, c, d, e, f); } catch (_) {} }
+        }
+        resetTransform() { this.setTransform(1, 0, 0, 1, 0, 0); }
+        setLineDash(segs) {
+            this._dash = segs ? Array.prototype.slice.call(segs) : [];
+            try { if (this._c.setLineDash) this._c.setLineDash(this._dash); } catch (_) {}
+        }
+        getLineDash() { try { return this._c.getLineDash ? this._c.getLineDash() : this._dash.slice(); } catch (_) { return this._dash.slice(); } }
+        measureText(t) { return this._c.measureText(t); }
+    }
+    GLCtxShim._TRACKED = new Set(['strokeStyle', 'fillStyle', 'lineWidth', 'lineJoin', 'lineCap', 'miterLimit', 'globalAlpha', 'lineDashOffset', 'shadowBlur', 'shadowColor', 'shadowOffsetX', 'shadowOffsetY', 'globalCompositeOperation']);
+
+    function _makeShim(ctx, gl) {
+        const shim = new GLCtxShim(ctx, gl);
+        return new Proxy(shim, {
+            get(t, p) {
+                if (typeof p !== 'string') return Reflect.get(t, p, t);
+                if (p in t) {
+                    const v = Reflect.get(t, p, t);
+                    if (typeof v === 'function') {
+                        const bc = t._bc || (t._bc = {});
+                        return bc[p] || (bc[p] = v.bind(t));
+                    }
+                    return v;
+                }
+                const u = t._c;
+                try {
+                    const v = u[p];
+                    return typeof v === 'function' ? v.bind(u) : v;
+                } catch (_) { return undefined; }
+            },
+            set(t, p, v) {
+                if (typeof p === 'string' && GLCtxShim._TRACKED.has(p)) {
+                    t['_' + p] = v;
+                    try { t._c[p] = v; } catch (_) {}
+                    return true;
+                }
+                try { t._c[p] = v; } catch (_) {}
+                return true;
+            },
+        });
+    }
+
+    class GLInst {
+        constructor(gl, canvas, mainCanvas) {
+            this.gl = gl; this.cv = canvas; this.mainCanvas = mainCanvas;
+            this.dead = false; this.dpr = 1; this._w = 0; this._h = 0;
+            this._caps = {};
+            // staging (grow-only)
+            this._lv = new Float32Array(1 << 15); this._lvN = 0;      // line verts ×8
+            this._ix = new Uint32Array(1 << 15); this._ixN = 0;       // V525-exp: strip indices
+            this._dv = new Float32Array(1 << 12); this._dn = 0;       // discs ×7
+            this._rv = new Float32Array(1 << 15); this._rn = 0;       // rects ×13
+            this._tv = new Float32Array(1 << 15); this._tn = 0;       // tris ×6
+            this._px = new Float32Array(1024); this._py = new Float32Array(1024);
+            this._st = new Float32Array(4096); this._ss = new Float32Array(1024); this._stN = 0;
+            this._segXY = new Float32Array(1024); this._segSpan = new Int32Array(1024);
+            this._lineCache = new Map();   // V524-exp: tessellation cache
+            this._pLine = _compile(gl, LINE_VS, LINE_FS);
+            this._pRect = _compile(gl, RECT_VS, RECT_FS);
+            this._pDisc = _compile(gl, DISC_VS, DISC_FS);
+            this._pTri = _compile(gl, TRI_VS, TRI_FS);
+            this._setupBuffers();
+            // V526-exp: bind-state cache + one-time GL state + interaction window
+            this._curProg = null; this._curVao = null; this._curArrBuf = null; this._curElemBuf = null;
+            this._interactUntil = 0; this._ptrs = new Set();
+            gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);   // premultiplied output
+            gl.disable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE);
+        }
+        _setupBuffers() {
+            const gl = this.gl;
+            const mkBuf = () => gl.createBuffer();
+            this.lineBuf = mkBuf(); this.rectBuf = mkBuf(); this.discBuf = mkBuf(); this.triBuf = mkBuf(); this.idxBuf = mkBuf();   // V525-exp
+            this.quadBuf = mkBuf();
+            gl.bindBuffer(gl.ARRAY_BUFFER, this.quadBuf);
+            gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+            const ptr = (idx, size, stride, off, div) => {
+                gl.enableVertexAttribArray(idx);
+                gl.vertexAttribPointer(idx, size, gl.FLOAT, false, stride, off);
+                if (div) gl.vertexAttribDivisor(idx, 1);
+            };
+            this.lineVao = gl.createVertexArray();
+            gl.bindVertexArray(this.lineVao); gl.bindBuffer(gl.ARRAY_BUFFER, this.lineBuf);
+            ptr(0, 2, 32, 0); ptr(1, 1, 32, 8); ptr(2, 1, 32, 12); ptr(3, 4, 32, 16);
+            gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.idxBuf);   // V525-exp: indices live in the VAO
+            this.rectVao = gl.createVertexArray();
+            gl.bindVertexArray(this.rectVao);
+            gl.bindBuffer(gl.ARRAY_BUFFER, this.quadBuf); ptr(0, 2, 0, 0);
+            gl.bindBuffer(gl.ARRAY_BUFFER, this.rectBuf);
+            ptr(1, 4, 52, 0, 1); ptr(2, 4, 52, 16, 1); ptr(3, 4, 52, 32, 1); ptr(4, 1, 52, 48, 1);
+            this.discVao = gl.createVertexArray();
+            gl.bindVertexArray(this.discVao);
+            gl.bindBuffer(gl.ARRAY_BUFFER, this.quadBuf); ptr(0, 2, 0, 0);
+            gl.bindBuffer(gl.ARRAY_BUFFER, this.discBuf);
+            ptr(1, 3, 28, 0, 1); ptr(2, 4, 28, 12, 1);
+            this.triVao = gl.createVertexArray();
+            gl.bindVertexArray(this.triVao); gl.bindBuffer(gl.ARRAY_BUFFER, this.triBuf);
+            ptr(0, 2, 24, 0); ptr(1, 4, 24, 8);
+            gl.bindVertexArray(null); gl.bindBuffer(gl.ARRAY_BUFFER, null);
+        }
+        _bind(prog, vao) {   // V526-exp: cached program/VAO binds
+            if (this._curProg !== prog) { this.gl.useProgram(prog); this._curProg = prog; }
+            if (this._curVao !== vao) { this.gl.bindVertexArray(vao); this._curVao = vao; }
+        }
+        _interactNow() { return this._ptrs.size > 0 || performance.now() < this._interactUntil; }   // V530-exp: held pointer = continuous interaction (no GL<->2D flicker on creep drags)
+        _watchInteract() {   // V526-exp: pan/zoom/pinch activity window (window-level: overlay canvas is topmost)
+            try {
+                const win = this.cv.ownerDocument && this.cv.ownerDocument.defaultView;
+                if (!win) return;
+                const mark = () => { this._interactUntil = performance.now() + 220; };
+                win.addEventListener('pointerdown', (e) => { this._ptrs.add(e.pointerId); mark(); }, { passive: true });
+                win.addEventListener('pointermove', (e) => { if (this._ptrs.has(e.pointerId)) mark(); }, { passive: true });
+                const up = (e) => { if (this._ptrs.delete(e.pointerId)) mark(); };
+                win.addEventListener('pointerup', up, { passive: true });
+                win.addEventListener('pointercancel', up, { passive: true });
+                win.addEventListener('blur', () => { this._ptrs.clear(); }, { passive: true });   // V530-exp: never leak a stuck pointer
+                win.addEventListener('wheel', mark, { passive: true });
+            } catch (_) {}
+        }
+        _ensure(arr, need) {
+            if (arr.length >= need) return arr;
+            let n = arr.length * 2; while (n < need) n *= 2;
+            const na = new arr.constructor(n); na.set(arr); return na;
+        }
+        _upload(key, buf, arr, floats) {
+            const gl = this.gl;
+            const bytes = floats * 4;
+            if (this._curArrBuf !== buf) { gl.bindBuffer(gl.ARRAY_BUFFER, buf); this._curArrBuf = buf; }   // V526-exp
+            const cap = this._caps[key] || 0;
+            if (bytes > cap) {
+                const nc = Math.max(bytes, cap * 2);
+                gl.bufferData(gl.ARRAY_BUFFER, nc, gl.DYNAMIC_DRAW);
+                this._caps[key] = nc;
+            }
+            if (floats > 0) gl.bufferSubData(gl.ARRAY_BUFFER, 0, arr.subarray(0, floats));
+        }
+        makeShim(ctx) { return _makeShim(ctx, this); }   // V523-exp
+        resize(wCss, hCss) {
+            if (!isFinite(wCss) || !isFinite(hCss) || wCss <= 0 || hCss <= 0) return;
+            this.dpr = Math.min((typeof window !== 'undefined' && window.devicePixelRatio) || 1, 2);
+            const W = Math.max(1, Math.round(wCss * this.dpr));
+            const H = Math.max(1, Math.round(hCss * this.dpr));
+            if (this.cv.width !== W || this.cv.height !== H) {
+                this.cv.width = W; this.cv.height = H;
+                this._w = wCss; this._h = hCss;
+            }
+        }
+        beginFrame() {
+            const gl = this.gl;
+            if (this.cv.width === 0 || this.cv.height === 0) {
+                const r = this.cv.getBoundingClientRect();
+                if (r.width > 0) this.resize(r.width, r.height);
+            }
+            gl.viewport(0, 0, this.cv.width, this.cv.height);
+            gl.clearColor(0, 0, 0, 0);
+            gl.clear(gl.COLOR_BUFFER_BIT);
+            gl.enable(gl.SCISSOR_TEST);   // V526-exp: blend/depth/cull set once in ctor
+            gl.scissor(0, 0, this.cv.width, this.cv.height);
+        }
+        setClip(rect) {
+            const gl = this.gl;
+            if (!rect) { gl.scissor(0, 0, this.cv.width, this.cv.height); return; }
+            const d = this.dpr;
+            const sx = Math.round(rect[0] * d), sy = Math.round(rect[1] * d);
+            const sw = Math.max(0, Math.round(rect[2] * d)), sh = Math.max(0, Math.round(rect[3] * d));
+            gl.scissor(sx, this.cv.height - sy - sh, sw, sh);
+        }
+        // ── rects (instanced) ─────────────────────────────────────────────
+        beginRects() { this._rn = 0; }
+        rectPush(cx, cy, hw, hh, fill, bord, bordW) {
+            const o = this._rn;
+            if (o + 13 > this._rv.length) this._rv = this._ensure(this._rv, (o + 13) * 2);
+            const v = this._rv;
+            v[o] = cx; v[o + 1] = cy; v[o + 2] = hw; v[o + 3] = hh;
+            v[o + 4] = fill[0]; v[o + 5] = fill[1]; v[o + 6] = fill[2]; v[o + 7] = fill[3];
+            v[o + 8] = bord[0]; v[o + 9] = bord[1]; v[o + 10] = bord[2]; v[o + 11] = bord[3];
+            v[o + 12] = bordW || 0;
+            this._rn = o + 13;
+        }
+        flushRects() {
+            const n = (this._rn / 13) | 0;
+            if (n <= 0) return;
+            const gl = this.gl, p = this._pRect;
+            this._bind(p.prog, this.rectVao);   // V526-exp
+            gl.uniform2f(p.uRes, this.cv.width, this.cv.height);
+            gl.uniform1f(p.uDpr, this.dpr);
+            this._upload('rect', this.rectBuf, this._rv, this._rn);
+            gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, n);
+            this._rn = 0;
+        }
+        // ── triangles (soup) ──────────────────────────────────────────────
+        beginTris() { this._tn = 0; }
+        triVert(x, y, col) {
+            const o = this._tn;
+            if (o + 6 > this._tv.length) this._tv = this._ensure(this._tv, (o + 6) * 2);
+            const v = this._tv;
+            v[o] = x; v[o + 1] = y; v[o + 2] = col[0]; v[o + 3] = col[1]; v[o + 4] = col[2]; v[o + 5] = col[3];
+            this._tn = o + 6;
+        }
+        triPush(x1, y1, x2, y2, x3, y3, col) { this.triVert(x1, y1, col); this.triVert(x2, y2, col); this.triVert(x3, y3, col); }
+        flushTris() {
+            const n = (this._tn / 6) | 0;
+            if (n <= 0) return;
+            const gl = this.gl, p = this._pTri;
+            this._bind(p.prog, this.triVao);   // V526-exp
+            gl.uniform2f(p.uRes, this.cv.width, this.cv.height);
+            gl.uniform1f(p.uDpr, this.dpr);
+            this._upload('tri', this.triBuf, this._tv, this._tn);
+            gl.drawArrays(gl.TRIANGLES, 0, n);
+            this._tn = 0;
+        }
+        // ── discs (round caps/joins) ──────────────────────────────────────
+        _pushDisc(cx, cy, r, col) {
+            const o = this._dn;
+            if (o + 7 > this._dv.length) this._dv = this._ensure(this._dv, (o + 7) * 2);
+            const v = this._dv;
+            v[o] = cx; v[o + 1] = cy; v[o + 2] = r + 0.5 / (this.dpr || 1);   // V527-exp: AA pad
+            v[o + 3] = col[0]; v[o + 4] = col[1]; v[o + 5] = col[2]; v[o + 6] = col[3];
+            this._dn = o + 7;
+        }
+        _flushDiscs(arr, mode, keep, noUp) {   // V543-exp two-pass; V545-exp: noUp=pass2 skips re-upload (pass1 already uploaded)
+            const src = arr || this._dv;
+            const floats = arr ? arr.length : this._dn;
+            const n = (floats / 7) | 0;
+            if (n <= 0) return;
+            const gl = this.gl, p = this._pDisc;
+            this._bind(p.prog, this.discVao);   // V526-exp
+            gl.uniform2f(p.uRes, this.cv.width, this.cv.height);
+            gl.uniform1f(p.uDpr, this.dpr);
+            gl.uniform1f(p.uStencil, mode || 0);   // V543-exp
+            if (!noUp) this._upload('disc', this.discBuf, src, floats);   // V545-exp
+            gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, n);
+            if (!arr && !keep) this._dn = 0;
+        }
+        // ── thick polylines ───────────────────────────────────────────────
+        _station(px, py, nx, ny, scale, sVal, hw) {
+            if (this._stN * 4 + 4 > this._st.length) { this._st = this._ensure(this._st, this._st.length * 2); this._ss = this._ensure(this._ss, this._ss.length * 2); }
+            const o = this._stN * 4, st = this._st;
+            const ox = nx * hw * scale, oy = ny * hw * scale;
+            st[o] = px + ox; st[o + 1] = py + oy; st[o + 2] = px - ox; st[o + 3] = py - oy;
+            this._ss[this._stN] = sVal;
+            this._stN++;
+        }
+        _emitVert(x, y, side, s, col) {
+            const o = this._lvN;
+            if (o + 8 > this._lv.length) this._lv = this._ensure(this._lv, (o + 8) * 2);
+            const v = this._lv;
+            v[o] = x; v[o + 1] = y; v[o + 2] = side; v[o + 3] = s;
+            v[o + 4] = col[0]; v[o + 5] = col[1]; v[o + 6] = col[2]; v[o + 7] = col[3];
+            this._lvN = o + 8;
+        }
+        _tessellate(xy, s, e, hw, col, join, cap, miterLim) {
+            const rawN = e - s;
+            if (rawN < 1) return;
+            if (rawN === 1) { if (cap === 'round') this._pushDisc(xy[s * 2], xy[s * 2 + 1], hw, col); return; }
+            if (this._px.length < rawN) { this._px = this._ensure(this._px, rawN); this._py = this._ensure(this._py, rawN); }
+            const px = this._px, py = this._py;
+            this._dxs = this._ensure(this._dxs || new Float32Array(1024), rawN);
+            this._dys = this._ensure(this._dys || new Float32Array(1024), rawN);
+            this._lens = this._ensure(this._lens || new Float32Array(1024), rawN);
+            const DX = this._dxs, DY = this._dys, LN = this._lens;
+            let m = 0, total = 0;   // V545-exp: dedup + directions + arclength fused (one pass)
+            for (let i = s; i < e; i++) {
+                const x = xy[i * 2], y = xy[i * 2 + 1];
+                if (m > 0) {
+                    const dx = x - px[m - 1], dy = y - py[m - 1];
+                    const d2 = dx * dx + dy * dy;
+                    if (d2 < 1e-12) continue;
+                    const l = Math.sqrt(d2);   // d2>=1e-12 so l>=1e-6, no zero guard needed
+                    const il = 1 / l;
+                    DX[m - 1] = dx * il; DY[m - 1] = dy * il; LN[m - 1] = total; total += l;
+                }
+                px[m] = x; py[m] = y; m++;
+            }
+            if (m < 2) { if (m === 1 && cap === 'round') this._pushDisc(px[0], py[0], hw, col); return; }
+            LN[m - 1] = total;
+            const _pad = 0.5 / (this.dpr || 1);   // V527-exp: AA pad (fragment cuts at true hw via vDist)
+            const _sv = (hw + _pad) / hw;   // V527-exp: body side attr (fragment cuts at true hw)
+            // V541-exp: Skia-faithful fill — segment rects (butt ends at vertices realize
+            //   HandleInnerJoin's pivot contour) + OUTER join only. No inner plunge.
+            const _om = hw + _pad;
+            const _cr = col[0], _cg = col[1], _cb = col[2], _ca = col[3];   // V545-exp: inlined emission (was _emitVert x3-4 + bounds check per vert)
+            const _tri = (x1, y1, sd1, x2, y2, sd2, x3, y3, sd3, sa) => {
+                const o = this._lvN;
+                if (o + 24 > this._lv.length) this._lv = this._ensure(this._lv, (o + 24) * 2);
+                const v = this._lv, b = o >> 3;
+                v[o] = x1; v[o+1] = y1; v[o+2] = sd1; v[o+3] = sa; v[o+4] = _cr; v[o+5] = _cg; v[o+6] = _cb; v[o+7] = _ca;
+                v[o+8] = x2; v[o+9] = y2; v[o+10] = sd2; v[o+11] = sa; v[o+12] = _cr; v[o+13] = _cg; v[o+14] = _cb; v[o+15] = _ca;
+                v[o+16] = x3; v[o+17] = y3; v[o+18] = sd3; v[o+19] = sa; v[o+20] = _cr; v[o+21] = _cg; v[o+22] = _cb; v[o+23] = _ca;
+                this._lvN = o + 24;
+                if (this._ixN + 3 > this._ix.length) this._ix = this._ensure(this._ix, this._ixN + 65536);
+                const ix = this._ix; ix[this._ixN] = b; ix[this._ixN + 1] = b + 1; ix[this._ixN + 2] = b + 2; this._ixN += 3;
+            };
+            const _quad = (x1, y1, sd1, s1, x2, y2, sd2, s2, x3, y3, sd3, s3, x4, y4, sd4, s4) => {
+                const o = this._lvN;
+                if (o + 32 > this._lv.length) this._lv = this._ensure(this._lv, (o + 32) * 2);
+                const v = this._lv, b = o >> 3;
+                v[o] = x1; v[o+1] = y1; v[o+2] = sd1; v[o+3] = s1; v[o+4] = _cr; v[o+5] = _cg; v[o+6] = _cb; v[o+7] = _ca;
+                v[o+8] = x2; v[o+9] = y2; v[o+10] = sd2; v[o+11] = s2; v[o+12] = _cr; v[o+13] = _cg; v[o+14] = _cb; v[o+15] = _ca;
+                v[o+16] = x3; v[o+17] = y3; v[o+18] = sd3; v[o+19] = s3; v[o+20] = _cr; v[o+21] = _cg; v[o+22] = _cb; v[o+23] = _ca;
+                v[o+24] = x4; v[o+25] = y4; v[o+26] = sd4; v[o+27] = s4; v[o+28] = _cr; v[o+29] = _cg; v[o+30] = _cb; v[o+31] = _ca;
+                this._lvN = o + 32;
+                if (this._ixN + 6 > this._ix.length) this._ix = this._ensure(this._ix, this._ixN + 65536);
+                const ix = this._ix;
+                ix[this._ixN] = b; ix[this._ixN + 1] = b + 1; ix[this._ixN + 2] = b + 2;
+                ix[this._ixN + 3] = b + 1; ix[this._ixN + 4] = b + 3; ix[this._ixN + 5] = b + 2;
+                this._ixN += 6;
+            };
+            for (let i = 0; i < m - 1; i++) {
+                const ox = -DY[i] * _om, oy = DX[i] * _om;
+                let ax = px[i], ay = py[i], bx = px[i + 1], by = py[i + 1];
+                if (i === 0 && cap === 'square') { ax -= DX[i] * hw; ay -= DY[i] * hw; }
+                if (i === m - 2 && cap === 'square') { bx += DX[i] * hw; by += DY[i] * hw; }
+                _quad(ax + ox, ay + oy, _sv, LN[i], ax - ox, ay - oy, -_sv, LN[i], bx + ox, by + oy, _sv, LN[i + 1], bx - ox, by - oy, -_sv, LN[i + 1]);
+                if (i > 0) {   // outer join at vertex i
+                    const crs = DX[i - 1] * DY[i] - DY[i - 1] * DX[i];
+                    if (join === 'round') {
+                        this._pushDisc(px[i], py[i], hw, col);
+                    } else if (Math.abs(crs) > 1e-9) {
+                        const sgn = crs > 0 ? -1 : 1;   // outer side vs +normal (y-down)
+                        const nAx = -DY[i - 1], nAy = DX[i - 1], nBx = -DY[i], nBy = DX[i];
+                        const Ax = px[i] + sgn * nAx * hw, Ay = py[i] + sgn * nAy * hw;
+                        const Bx = px[i] + sgn * nBx * hw, By = py[i] + sgn * nBy * hw;
+                        const mx = nAx + nBx, my = nAy + nBy, ml = Math.sqrt(mx * mx + my * my);
+                        let _bevel = join === 'bevel' || ml < 1e-6, _scale = 0;
+                        if (!_bevel) {
+                            _scale = 1 / Math.max((mx * nBx + my * nBy) / ml, 1e-4);
+                            if (_scale > miterLim) _bevel = true;
+                        }
+                        if (_bevel) {
+                            _tri(Ax, Ay, sgn, Bx, By, sgn, px[i], py[i], 0, LN[i]);
+                        } else {
+                            // V542-exp: better-than-Skia outer tip — soft density bound (inner fill untouched)
+                            const _td = hw * _scale;
+                            const _pitchEst = Math.abs(px[i + 1] - px[i - 1]) / 2;
+                            const _lenMin = Math.min(LN[i] - LN[i - 1], LN[i + 1] - LN[i]);
+                            const _bound = hw + Math.max(0.75 * _pitchEst, 0.25 * _lenMin);
+                            const _rr = _td / _bound, _rr2 = _rr * _rr;
+                            const _tdE = _td / Math.sqrt(Math.sqrt(1 + _rr2 * _rr2));   // V545-exp: pow->sqrt^2, same curve
+                            const Tx = px[i] + sgn * (mx / ml) * _tdE, Ty = py[i] + sgn * (my / ml) * _tdE;
+                            _tri(Ax, Ay, sgn, Tx, Ty, sgn, px[i], py[i], 0, LN[i]);
+                            _tri(Tx, Ty, sgn, Bx, By, sgn, px[i], py[i], 0, LN[i]);
+                        }
+                    }
+                }
+            }
+            if (cap === 'round') {
+                this._pushDisc(px[0], py[0], hw, col);
+                this._pushDisc(px[m - 1], py[m - 1], hw, col);
+            }
+        }
+        /**
+         * Stroke polylines. xy: flat [x,y,...] CSS px; spans: Int32 pairs
+         * [startPt, endPt) per subpath (point indices into xy).
+         * opts: { color(css|[r,g,b,a]), width(css px), dash([css..]|null),
+         *         cap:'butt'|'round'|'square', join:'miter'|'bevel'|'round',
+         *         alphaMul } → false if color unparsable (caller 2D-fallbacks).
+         */
+        linePath(xy, spans, spanCount, opts) {
+            let col = opts.color;
+            if (typeof col === 'string') col = parseColor(col);
+            if (!col) return false;
+            const mul = opts.alphaMul != null ? opts.alphaMul : 1;
+            const a = col[3] * mul;
+            if (a <= 0) return true;
+            const c = [col[0], col[1], col[2], a];
+            const hw = Math.max(Math.max(0.01, (opts.width || 1) / 2), 0.5 / (this.dpr || 1));   // V527-exp: hairline floor 1 device px
+            const join = opts.join || 'miter';
+            const miterLim = opts.miter || 10;   // V527-exp: honor ctx.miterLimit
+            const cap = opts.cap || 'butt';
+            const dash = opts.dash && opts.dash.length ? opts.dash : null;
+            let totalPts = 0;
+            for (let k = 0; k < spanCount; k++) totalPts += spans[k * 2 + 1] - spans[k * 2];
+            // V524-exp: tessellation cache — identical geometry+style is
+            // replayed upload-only (no miter math). Lossless by construction.
+            if (this._rn > 0) this.flushRects();   // V526-exp: painter order vs batched shim rects
+            let cacheKey = null;
+            if (totalPts >= 512 && !this._interactNow()) {   // V526-exp: hash always misses mid-gesture
+                cacheKey = this._lineCacheKey(xy, spans, spanCount, c, hw, join, cap, dash, opts.dashOffset || 0) + '|' + miterLim;   // V527-exp; V533-exp: offset in key
+                const hit = this._lineCache.get(cacheKey);
+                if (hit) {
+                    this._drawLineVerts(hit, hw, hit.ds ? null : dash, a);   // V528-exp: split-cached verts already dashed; V538-exp: alpha for stencil-union
+                    return true;
+                }
+            }
+            // V528-exp: CPU dash split (Skia semantics) — tessellate on-subpaths with joins/caps
+            let useXY = xy, useSpans = spans, useCount = spanCount, drawDash = dash, splitUsed = false;
+            if (dash) {
+                const _sp = this._splitDash(xy, spans, spanCount, dash, opts.dashOffset || 0);   // V533-exp
+                if (_sp) { useXY = _sp.xy; useSpans = _sp.spans; useCount = _sp.count; drawDash = null; splitUsed = true; }
+            }
+            this._lvN = 0; this._dn = 0; this._ixN = 0;   // V525-exp
+            { const _need = totalPts * 4 * 8 + 64;
+              if (this._lv.length < _need) this._lv = this._ensure(this._lv, _need);
+              const _needI = totalPts * 6 + 64;
+              if (this._ix.length < _needI) this._ix = this._ensure(this._ix, _needI); }
+            for (let k = 0; k < useCount; k++) {
+                this._tessellate(useXY, useSpans[k * 2], useSpans[k * 2 + 1], hw, c, join, cap, miterLim);
+            }
+            this._drawLineVerts(null, hw, drawDash, a);   // V538-exp: alpha for stencil-union
+            if (cacheKey) {
+                this._lineCache.set(cacheKey, {
+                    v: this._lv.slice(0, this._lvN),
+                    i: this._ix.slice(0, this._ixN),   // V525-exp
+                    ds: splitUsed,   // V528-exp: verts already dash-split
+                    d: this._dn > 0 ? this._dv.slice(0, this._dn) : null,
+                });
+                if (this._lineCache.size > 96) {
+                    const first = this._lineCache.keys().next().value;
+                    this._lineCache.delete(first);
+                }
+                this._dn = 0;
+            }
+            return true;
+        }
+        // V528-exp: split polylines into ON-dash subpaths by arc length.
+        // Returns {xy, spans, count} in grow-only staging, or null if degenerate.
+        _splitDash(xy, spans, spanCount, dash, dashOffset) {   // V533-exp: dashOffset = anchored pattern phase (px consumed at path start)
+            let pat = dash;
+            if (pat.length % 2 === 1) pat = pat.concat(pat);
+            let period = 0;
+            for (let i = 0; i < pat.length; i++) period += pat[i];
+            if (!(period > 0)) return null;
+            let out = this._dashXY || (this._dashXY = new Float32Array(4096));
+            let osp = this._dashSpan || (this._dashSpan = new Int32Array(1024));
+            let on = 0, sn = 0;
+            const emit = (x, y) => {
+                if (on > 0) {
+                    const dx = x - out[on * 2 - 2], dy = y - out[on * 2 - 1];
+                    if (dx * dx + dy * dy < 1e-12) return;
+                }
+                if (on * 2 + 2 > out.length) { out = this._ensure(out, Math.max(on * 2 + 2, out.length * 2)); this._dashXY = out; }
+                out[on * 2] = x; out[on * 2 + 1] = y; on++;
+            };
+            const closePiece = (start) => {
+                if (sn + 2 > osp.length) { osp = this._ensure(osp, osp.length * 2); this._dashSpan = osp; }
+                osp[sn++] = start; osp[sn++] = on;
+            };
+            let _ph0 = 0, _rem0 = pat[0];
+            if (dashOffset) {
+                let acc = dashOffset % period; if (acc < 0) acc += period;
+                let _g = 0;
+                while (acc >= _rem0 && _g++ < pat.length * 2 + 4) { acc -= _rem0; _ph0 = (_ph0 + 1) % pat.length; _rem0 = pat[_ph0]; }
+                _rem0 -= acc;
+                if (!(_rem0 > 0)) _rem0 = pat[_ph0] || 1;
+            }
+            for (let k = 0; k < spanCount; k++) {
+                const s = spans[k * 2], e = spans[k * 2 + 1];
+                if (e - s < 2) {
+                    const st0 = on;
+                    emit(xy[s * 2], xy[s * 2 + 1]);
+                    if (on > st0) closePiece(st0);
+                    continue;
+                }
+                let ph = _ph0, remain = _rem0, pieceStart = -1;   // V533-exp: anchored phase (per subpath, like Skia)
+                for (let i = s; i < e - 1; i++) {
+                    const x0 = xy[i * 2], y0 = xy[i * 2 + 1], x1 = xy[i * 2 + 2], y1 = xy[i * 2 + 3];
+                    const dx = x1 - x0, dy = y1 - y0;
+                    const L = Math.sqrt(dx * dx + dy * dy);
+                    if (L < 1e-12) continue;
+                    let d = 0, guard = 0;
+                    while (d < L - 1e-12 && guard++ < 8192) {
+                        if (remain <= 1e-12) {
+                            if (ph % 2 === 0 && pieceStart >= 0) { closePiece(pieceStart); pieceStart = -1; }
+                            ph = (ph + 1) % pat.length; remain = pat[ph];
+                            continue;
+                        }
+                        const take = Math.min(remain, L - d);
+                        if (ph % 2 === 0) {
+                            if (pieceStart < 0) { emit(x0 + dx * (d / L), y0 + dy * (d / L)); pieceStart = on - 1; }   // V530-exp: no snap (1px threshold popped corners during zoom)
+                            if (d + take >= L - 1e-12 && remain - take > 1e-12) emit(x1, y1);
+                        }
+                        d += take; remain -= take;
+                        if (remain <= 1e-12 && ph % 2 === 0) {
+                            emit(x0 + dx * (d / L), y0 + dy * (d / L));   // V530-exp: plain boundary (AA covers sub-px pieces proportionally)
+                            closePiece(pieceStart); pieceStart = -1;
+                            ph = (ph + 1) % pat.length; remain = pat[ph];
+                        }
+                    }
+                }
+                if (pieceStart >= 0) closePiece(pieceStart);
+            }
+            if (sn === 0) return null;
+            return { xy: out, spans: osp, count: sn / 2 };
+        }
+        _uploadIdx(arr, count) {
+            const gl = this.gl;
+            const bytes = count * 4;
+            if (this._curElemBuf !== this.idxBuf) { gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.idxBuf); this._curElemBuf = this.idxBuf; }   // V526-exp
+            const cap = this._caps['idx'] || 0;
+            if (bytes > cap) {
+                const nc = Math.max(bytes, cap * 2);
+                gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, nc, gl.DYNAMIC_DRAW);
+                this._caps['idx'] = nc;
+            }
+            if (count > 0) gl.bufferSubData(gl.ELEMENT_ARRAY_BUFFER, 0, arr.subarray(0, count));
+        }
+        _drawLineVerts(cached, hw, dash, alpha) {   // V538-exp stencil-union; V543-exp two-pass (stamp solid, then fringe)
+            const gl = this.gl, p = this._pLine;
+            if (this._hasStencil == null) { try { this._hasStencil = !!(gl.getContextAttributes() || {}).stencil; } catch (_) { this._hasStencil = false; } }
+            const _uni = !!(this._hasStencil && alpha != null && alpha < 0.999);
+            const src = cached ? cached.v : this._lv;
+            const floats = cached ? cached.v.length : this._lvN;
+            const isrc = cached ? cached.i : this._ix;
+            const icount = cached ? cached.i.length : this._ixN;
+            if (_uni) {   // V545-exp: beacon ref 1..254, buffer cleared only on wrap (stencil used ONLY by this union)
+                gl.enable(gl.STENCIL_TEST);
+                gl.stencilMask(0xFF);
+                if (this._stRef == null || this._stRef >= 254) { gl.clear(gl.STENCIL_BUFFER_BIT); this._stRef = 1; }
+                else this._stRef++;
+                gl.stencilFunc(gl.NOTEQUAL, this._stRef, 0xFF);
+                gl.stencilOp(gl.REPLACE, gl.REPLACE, gl.REPLACE);
+            }
+            let _uploaded = false;
+            const _du = dashUniforms(dash);   // V545-exp: once per stroke (was per pass)
+            const _pass = (mode) => {
+                if (floats > 0 && icount > 0) {
+                    this._bind(p.prog, this.lineVao);   // V526-exp
+                    gl.uniform2f(p.uRes, this.cv.width, this.cv.height);
+                    gl.uniform1f(p.uDpr, this.dpr);
+                    gl.uniform1f(p.uHalfW, hw * this.dpr);
+                    gl.uniform1f(p.uStencil, mode);   // V543-exp
+                    gl.uniform4f(p.uDashA, _du[0], _du[1], _du[2], _du[3]);
+                    gl.uniform4f(p.uDashB, _du[4], _du[5], _du[6], _du[7]);
+                    if (!_uploaded) { this._upload('line', this.lineBuf, src, floats); this._uploadIdx(isrc, icount); _uploaded = true; }
+                    gl.drawElements(gl.TRIANGLES, icount, gl.UNSIGNED_INT, 0);   // V525-exp
+                }
+                if (cached) { if (cached.d) this._flushDiscs(cached.d, mode, true, mode === 2 && _uni); }
+                else this._flushDiscs(null, mode, _uni && mode === 1, mode === 2 && _uni);
+            };
+            if (_uni) {
+                _pass(1);
+                gl.stencilMask(0);
+                _pass(2);
+                gl.disable(gl.STENCIL_TEST);
+                gl.stencilMask(0xFF);
+            } else {
+                _pass(0);
+                if (cached) this._dn = 0;
+            }
+        }
+        // V533-exp: data-anchored dash phase tracker (per-instance state).
+        _dashAnchorPeek(key) {
+            const map = this._dashAnchors;
+            const st = map && map.get(key);
+            return st ? { start: st.start, off: st.off } : null;
+        }
+        _dashOffsetFor(key, logicalIdx, x, y, ts, period, arcDelta, unitScale) {   // V536-exp: arcDelta/period in caller units; unitScale converts stored px distances
+            if (!(period > 0) || logicalIdx == null || !isFinite(logicalIdx)) return 0;
+            let map = this._dashAnchors || (this._dashAnchors = new Map());
+            let st = map.get(key);
+            if (!st) { st = { pts: new Map(), start: logicalIdx, off: 0 }; map.set(key, st); }
+            const hit = st.pts.get(logicalIdx);
+            if (hit && hit.ts === ts) { hit.x = x; hit.y = y; st.start = logicalIdx; st.off = hit.off; return hit.off; }
+            let off = 0;
+            if (hit) {
+                st.pts.clear();   // same logical index, different timestamp: new data set — restart
+            } else if (arcDelta != null && isFinite(arcDelta)) {
+                off = st.off + arcDelta;
+            } else {
+                const base = st.pts.get(st.start);
+                if (base && Math.abs(logicalIdx - st.start) <= 8) {
+                    const d = Math.hypot(x - base.x, y - base.y) / (unitScale || 1);   // V536-exp
+                    off = st.off + (logicalIdx > st.start ? d : -d);
+                }
+            }
+            off = ((off % period) + period) % period;
+            st.pts.set(logicalIdx, { x, y, off, ts });
+            st.start = logicalIdx; st.off = off;
+            if (st.pts.size > 512) { for (const kk of st.pts.keys()) if (Math.abs(kk - logicalIdx) > 256) st.pts.delete(kk); }
+            return off;
+        }
+        // V533-exp: geometry-aligned dash phase for shim strokes (no logical indices
+        //   available there): matches the current path start against the previous
+        //   path of the same style signature (translation-invariant, +-8 points,
+        //   validated), chains the pattern offset across slice-start changes.
+        _dashOffsetAlign(key, xy, s, e, period, anchor) {   // V535-exp: anchor = logical slice-start idx (may be null)
+            const n = e - s;
+            if (!(period > 0) || n < 2) return 0;
+            let map = this._dashAlign || (this._dashAlign = new Map());
+            let st = map.get(key);
+            if (!st || st.period !== period) { st = { pts: null, off: 0, period, lastAnchor: null }; map.set(key, st); }   // V535-exp: lastAnchor
+            const prev = st.pts;
+            let off = 0;
+            const segLen = (arr, a, b) => Math.hypot(arr[b * 2] - arr[a * 2], arr[b * 2 + 1] - arr[a * 2 + 1]);
+            const arcOf = (arr, a, b) => { let t = 0; for (let k = a + 1; k <= b; k++) t += segLen(arr, k - 1, k); return t; };
+            let _anchored = false;
+            if (anchor != null && st.lastAnchor != null && prev && prev.length >= 6) {
+                const _exp = anchor - st.lastAnchor;
+                const _pn = prev.length / 2;
+                if (_exp === 0) { off = st.off; _anchored = true; }
+                else if (_exp >= 1 && _exp <= 8 && _exp <= _pn - 5) {
+                    const tx = xy[s * 2] - prev[_exp * 2], ty = xy[s * 2 + 1] - prev[_exp * 2 + 1];
+                    let _err = 0, _cnt = 0;
+                    for (let k = 1; k <= 8; k++) {
+                        if (s + k >= e || _exp + k >= _pn) break;
+                        const _dx = (xy[(s + k) * 2] - prev[(_exp + k) * 2]) - tx, _dy = (xy[(s + k) * 2 + 1] - prev[(_exp + k) * 2 + 1]) - ty;
+                        _err += _dx * _dx + _dy * _dy; _cnt++;
+                    }
+                    if (_cnt >= 4 && Math.sqrt(_err / _cnt) <= 1.5) {
+                        let _ratio = 1;
+                        const _c0 = segLen(xy, s, s + 1), _p0 = segLen(prev, _exp, _exp + 1);
+                        if (_p0 > 1e-9) { _ratio = _c0 / _p0; if (!(_ratio > 0.2 && _ratio < 5)) _ratio = 1; }
+                        off = st.off + arcOf(prev, 0, _exp) * _ratio; _anchored = true;
+                    }
+                } else if (_exp <= -1 && _exp >= -8 && -_exp <= n - 5) {
+                    const _j = -_exp;
+                    const tx = prev[0] - xy[(s + _j) * 2], ty = prev[1] - xy[(s + _j) * 2 + 1];
+                    let _err = 0, _cnt = 0;
+                    for (let k = 1; k <= 8; k++) {
+                        if (s + _j + k >= e || k >= _pn) break;
+                        const _dx = (prev[k * 2] - xy[(s + _j + k) * 2]) - tx, _dy = (prev[k * 2 + 1] - xy[(s + _j + k) * 2 + 1]) - ty;
+                        _err += _dx * _dx + _dy * _dy; _cnt++;
+                    }
+                    if (_cnt >= 4 && Math.sqrt(_err / _cnt) <= 1.5) { off = st.off - arcOf(xy, s, s + _j); _anchored = true; }
+                }
+            }
+            if (!_anchored && prev && prev.length >= 6) {
+                const pn = prev.length / 2;
+                let best = null;
+                const segLen = (arr, a, b) => Math.hypot(arr[b * 2] - arr[a * 2], arr[b * 2 + 1] - arr[a * 2 + 1]);
+                const arcOf = (arr, a, b) => { let t = 0; for (let k = a + 1; k <= b; k++) t += segLen(arr, k - 1, k); return t; };
+                const maxJ = Math.min(8, pn - 4);
+                for (let j = 0; j <= maxJ; j++) {
+                    const tx = xy[s * 2] - prev[j * 2], ty = xy[s * 2 + 1] - prev[j * 2 + 1];
+                    let err = 0, cnt = 0;
+                    for (let k = 1; k <= 8; k++) {
+                        if (s + k >= e || j + k >= pn) break;   // V535-exp: validate over up to 8 points
+                        const dx = (xy[(s + k) * 2] - prev[(j + k) * 2]) - tx, dy = (xy[(s + k) * 2 + 1] - prev[(j + k) * 2 + 1]) - ty;
+                        err += dx * dx + dy * dy; cnt++;
+                    }
+                    if (cnt >= 4) { const rms = Math.sqrt(err / cnt); if (!best || rms < best.rms) best = { dir: -1, j, rms }; }   // V535-exp
+                }
+                const maxJ2 = Math.min(8, n - 4);
+                for (let j = 1; j <= maxJ2; j++) {
+                    const tx = prev[0] - xy[(s + j) * 2], ty = prev[1] - xy[(s + j) * 2 + 1];
+                    let err = 0, cnt = 0;
+                    for (let k = 1; k <= 8; k++) {
+                        if (j + k >= n || k >= pn) break;
+                        const dx = (prev[k * 2] - xy[(s + j + k) * 2]) - tx, dy = (prev[k * 2 + 1] - xy[(s + j + k) * 2 + 1]) - ty;
+                        err += dx * dx + dy * dy; cnt++;
+                    }
+                    if (cnt >= 4) { const rms = Math.sqrt(err / cnt); if (!best || rms < best.rms) best = { dir: 1, j, rms }; }   // V535-exp
+                }
+                if (best && best.rms <= 1.5) {
+                    if (best.j === 0) off = st.off;
+                    else if (best.dir < 0) {
+                        let ratio = 1;
+                        const c0 = segLen(xy, s, s + 1), p0 = segLen(prev, best.j, best.j + 1);
+                        if (p0 > 1e-9) { ratio = c0 / p0; if (!(ratio > 0.2 && ratio < 5)) ratio = 1; }
+                        off = st.off + arcOf(prev, 0, best.j) * ratio;
+                    } else {
+                        off = st.off - arcOf(xy, s, s + best.j);
+                    }
+                }
+            }
+            off = ((off % period) + period) % period;
+            const take = Math.min(n, 96);
+            const arr = new Float32Array(take * 2);
+            for (let k = 0; k < take; k++) { arr[k * 2] = xy[(s + k) * 2]; arr[k * 2 + 1] = xy[(s + k) * 2 + 1]; }
+            st.pts = arr; st.off = off; if (anchor != null) st.lastAnchor = anchor;   // V535-exp
+            if (map.size > 64) { const fk = map.keys().next().value; if (fk !== key) map.delete(fk); }
+            return off;
+        }
+        _lineCacheKey(xy, spans, spanCount, c, hw, join, cap, dash, dashOffset) {
+            let h = 2166136261 >>> 0;
+            let tp = 0;
+            const w = new Uint32Array(xy.buffer, xy.byteOffset, xy.length >> 1);   // V526-exp: raw-bits FNV (also stricter: no quantization collisions)
+            for (let k = 0; k < spanCount; k++) {
+                const s = spans[k * 2], e = spans[k * 2 + 1];
+                tp += e - s;
+                for (let i = s * 2, e2 = e * 2; i < e2; i++) {
+                    h ^= w[i]; h = Math.imul(h, 16777619);
+                }
+            }
+            return h + '|' + tp + '|' + spanCount + '|' + hw + '|' + join + '|' + cap + '|' + (dash ? dash.join(',') : '') + '|' + c[0] + ',' + c[1] + ',' + c[2] + ',' + c[3] + (dash && dashOffset ? '|o' + dashOffset.toFixed(2) : '');   // V533-exp: offset in key
+        }
+        /** Independent segments (flat [x1,y1,x2,y2,...]); dash resets per segment. */
+        segments(flat, colorCss, widthCss, dash, alphaMul) {
+            const nSeg = (flat.length / 4) | 0;
+            if (nSeg <= 0) return true;
+            if (this._segXY.length < flat.length) this._segXY = this._ensure(this._segXY, flat.length);
+            if (this._segSpan.length < nSeg * 2) this._segSpan = this._ensure(this._segSpan, nSeg * 2);
+            this._segXY.set(flat);
+            const sp = this._segSpan;
+            for (let i = 0; i < nSeg; i++) { sp[i * 2] = i * 2; sp[i * 2 + 1] = i * 2 + 2; }
+            return this.linePath(this._segXY, sp, nSeg, { color: colorCss, width: widthCss, dash: dash || null, cap: 'butt', join: 'bevel', alphaMul: alphaMul });
+        }
+    }
+
+    function enabled() {
+        try {
+            if (new URLSearchParams(location.search).get('gl') === '0') return false;
+            if (localStorage.getItem('ce_webgl_exp') === '0') return false;
+        } catch (_) {}
+        return true;
+    }
+    function attach(mainCanvas) {
+        if (!enabled()) return null;
+        try {
+            const parent = mainCanvas && mainCanvas.parentElement;
+            const cv = parent ? parent.querySelector('canvas.gl-canvas') : null;
+            if (!cv) return null;
+            const gl = cv.getContext('webgl2', { alpha: true, antialias: false, depth: false, stencil: true, powerPreference: 'high-performance', preserveDrawingBuffer: false });
+            if (!gl) return null;
+            const inst = new GLInst(gl, cv, mainCanvas);
+            cv.addEventListener('webglcontextlost', () => { inst.dead = true; });
+            byCanvas.set(mainCanvas, inst);
+            inst._watchInteract();   // V526-exp
+            return inst;
+        } catch (_) { return null; }
+    }
+    function attachOverlay(mainCanvas) {
+        if (!enabled()) return null;
+        try {
+            const parent = mainCanvas && mainCanvas.parentElement;
+            if (!parent) return null;
+            const cv = parent.querySelector('canvas.gl-overlay-canvas');
+            const oc = parent.querySelector('canvas.overlay-canvas');
+            if (!cv) return null;
+            const gl = cv.getContext('webgl2', { alpha: true, antialias: false, depth: false, stencil: true, powerPreference: 'high-performance', preserveDrawingBuffer: false });
+            if (!gl) return null;
+            const inst = new GLInst(gl, cv, oc);
+            inst._isOverlay = true;   // V528-exp
+            cv.addEventListener('webglcontextlost', () => { inst.dead = true; });
+            if (oc) byCanvas.set(oc, inst);
+            inst._watchInteract();   // V526-exp
+            return inst;
+        } catch (_) { return null; }
+    }
+    function fromCtx(ctx) {
+        try {
+            const raw = (ctx && (ctx.raw || ctx._ctx)) || ctx;
+            const c = raw && raw.canvas;
+            const inst = c ? byCanvas.get(c) : null;
+            return inst && !inst.dead ? inst : null;
+        } catch (_) { return null; }
+    }
+    return { _byCanvas: byCanvas, attach, attachOverlay, fromCtx, parseColor, enabled, GLInst, GLCtxShim };
+})();
+if (typeof window !== 'undefined') window.CEGL = CEGL;
+
 class LineRenderer {
     /**
      * Draw a line series with proper gap (null/NaN) handling.
@@ -20965,6 +22495,95 @@ class LineRenderer {
         const yBottom = yToPixL(yScale.min);
         const xLeft   = xToPixL(xScale.min);
         const xRight  = xToPixL(xScale.max);
+        // V536-exp: data-space dash — pattern defined at REF_PITCH=8 css px per data
+        //   index, scaled by the current px-per-index (dashes glued to data on zoom).
+        let _pxPerIdx = 0;
+        try {
+            const _spanX = xScale.max - xScale.min;
+            const _kx = _spanX !== 0 ? (xScale.pixelMax - xScale.pixelMin) / _spanX : 0;
+            const _sn = Math.min(10, xData.length - 1);
+            const _stepX = _sn > 0 ? (xData[_sn] - xData[0]) / _sn : 0;
+            _pxPerIdx = Math.abs(_kx * _stepX);
+        } catch (_) {}
+        const _dashF = _pxPerIdx > 0 ? _pxPerIdx / 8 : 1;
+
+        // V522-exp: WebGL2 branch — tessellated thick polyline (miter joins
+        //   w/ bevel clamp, arc-length dashes). Gaps split subpaths natively
+        //   (no clip dance). Falls through to the 2D path on any color miss.
+        const _gl = CEGL.fromCtx(ctx);
+        if (_gl && !_gl._interactNow()) {   // V529-exp: mid-gesture dashed/solid series lines go 2D (per-frame split+tessellate juddered)
+            const _col = CEGL.parseColor(color);
+            if (_col) {
+                const _ga = ctx.globalAlpha != null ? ctx.globalAlpha : 1;
+                const _need = (iMax - iMin + 1) * 2;
+                if (!this._glXY || this._glXY.length < _need) this._glXY = new Float32Array(_need);
+                if (!this._glSpan || this._glSpan.length < _need) this._glSpan = new Int32Array(_need);
+                const xy = this._glXY, spans = this._glSpan;
+                let np = 0, ns = 0, segStart = 0, started2 = false;
+                const dec2 = ss.decimation;
+                const useDec2 = dec2 && dec2.decimated && dec2.indices;
+                const iterCount2 = useDec2 ? dec2.count : (iMax - iMin + 1);
+                const iterIdx2 = useDec2 ? (j => dec2.indices[j]) : (j => iMin + j);
+                const _lsPre = ss.config.lineStyle;
+                const _wantAnchor = (_lsPre === 'dashed' || _lsPre === 'dotted') && ss._sliceStartLogical != null && _gl._dashOffsetFor;
+                const _recLog = _wantAnchor ? [] : null, _recArc = _wantAnchor ? [] : null;
+                let _recDone = false, _recPrevX = 0, _recPrevY = 0, _recRun = 0, _firstX = 0, _firstY = 0, _firstTs = 0;
+                for (let j = 0; j < iterCount2; j++) {
+                    const i = iterIdx2(j);
+                    if (useDec2 && (i < iMin || i > iMax)) continue;
+                    const v = data[i];
+                    if (!isFinite(v)) {
+                        if (started2 && np > segStart) { spans[ns++] = segStart; spans[ns++] = np; if (_recLog) _recDone = true; }   // V533-exp: first span closed
+                        started2 = false;
+                        continue;
+                    }
+                    if (!started2) { segStart = np; started2 = true; }
+                    xy[np * 2] = xToPixL(xData[i]);
+                    xy[np * 2 + 1] = yToPixL(v);
+                    if (_recLog && !_recDone) {
+                        if (_recLog.length) _recRun += Math.hypot(xy[np * 2] - _recPrevX, xy[np * 2 + 1] - _recPrevY);
+                        else { _firstX = xy[np * 2]; _firstY = xy[np * 2 + 1]; _firstTs = xData[i]; }
+                        _recPrevX = xy[np * 2]; _recPrevY = xy[np * 2 + 1];
+                        _recLog.push(ss._sliceStartLogical + i); _recArc.push(_recRun);
+                    }
+                    np++;
+                }
+                if (started2 && np > segStart) { spans[ns++] = segStart; spans[ns++] = np; }
+                const ls2 = ss.config.lineStyle;
+                const _db2 = ls2 === 'dashed' ? [6 * Math.max(1, lw), 4 * Math.max(1, lw)]
+                          : ls2 === 'dotted' ? [2, 3] : null;
+                const dash2 = _db2 ? _db2.map((v, _di) => Math.max(v * _dashF, _di % 2 === 0 ? Math.max(1.5, lw * 0.75) : Math.max(1, lw * 0.5))) : null;   // V536-exp: zoom-scaled (clamped at extreme zoom-out)
+                const _perN2 = _db2 ? (_db2[0] + _db2[1]) / 8 : 0;   // period in normalized index-arc units
+                let _dashOff = 0;
+                if (dash2 && _recLog && _recLog.length) {
+                    const _per = _perN2; const _unit = _pxPerIdx || 8;   // V536-exp: normalized units
+                    const _key = 'L|' + (ss.config.id != null ? ss.config.id : [ss.config.type, ss.config.panelId, ss.config.yAxis, color].join('|')) + '|' + lw;
+                    let _arcDelta = null;
+                    const _peek = _gl._dashAnchorPeek(_key);
+                    if (_peek && _peek.start > _recLog[0]) { const _pos = _recLog.indexOf(_peek.start); if (_pos > 0) _arcDelta = -_recArc[_pos] / _unit; }   // V536-exp: normalized
+                    _dashOff = _gl._dashOffsetFor(_key, _recLog[0], _firstX, _firstY, _firstTs, _per, _arcDelta, _unit) * _unit;   // V536-exp: normalized -> px
+                }
+                _gl.linePath(xy, spans, ns / 2, { color: _col, width: lw, dash: dash2, cap: 'butt', join: 'round', alphaMul: _ga, dashOffset: _dashOff || undefined });   // V533-exp: anchored phase
+                if (hasFill) {
+                    const fc = CEGL.parseColor(fillColor);
+                    if (fc) {
+                        const baseVal = Math.max(yScale.min, Math.min(yScale.max, 0));
+                        const baseY = yToPixL(baseVal);
+                        const fcol = [fc[0], fc[1], fc[2], fillAlpha * _ga];
+                        _gl.beginTris();
+                        for (let k = 0; k < ns; k += 2) {
+                            for (let p0 = spans[k]; p0 + 1 < spans[k + 1]; p0++) {
+                                const x0 = xy[p0 * 2], y0 = xy[p0 * 2 + 1], x1 = xy[(p0 + 1) * 2], y1 = xy[(p0 + 1) * 2 + 1];
+                                _gl.triPush(x0, y0, x1, y1, x0, baseY, fcol);
+                                _gl.triPush(x1, y1, x1, baseY, x0, baseY, fcol);
+                            }
+                        }
+                        _gl.flushTris();
+                    }
+                }
+                return;
+            }
+        }
 
         if (hasGaps) {
             ctx.save();
@@ -21002,17 +22621,27 @@ class LineRenderer {
         let started = false;
         let segStartPx = 0;
         let lastPx = 0;
+        const _lsPre2 = ss.config.lineStyle;
+        const _wantAnchor2 = (_lsPre2 === 'dashed' || _lsPre2 === 'dotted') && ss._sliceStartLogical != null && _gl && _gl._dashOffsetFor;
+        const _recLog2 = _wantAnchor2 ? [] : null, _recArc2 = _wantAnchor2 ? [] : null;
+        let _recDone2 = false, _recPrevX2 = 0, _recPrevY2 = 0, _recRun2 = 0, _firstX2 = 0, _firstY2 = 0, _firstTs2 = 0;
         for (let j = 0; j < iterCount; j++) {
             const i = iterIdx(j);
             if (useDec && (i < iMin || i > iMax)) continue;
             const v = data[i];
             if (!isFinite(v)) {
-                if (started && segments) segments.push([segStartPx, lastPx]);
+                if (started && segments) segments.push([segStartPx, lastPx]); if (started && _recLog2) _recDone2 = true;   // V533-exp: first span closed
                 started = false;
                 continue;
             }
             const px = xToPixL(xData[i]);
             const py = yToPixL(v);
+            if (_recLog2 && !_recDone2) {
+                if (_recLog2.length) _recRun2 += Math.hypot(px - _recPrevX2, py - _recPrevY2);
+                else { _firstX2 = px; _firstY2 = py; _firstTs2 = xData[i]; }
+                _recPrevX2 = px; _recPrevY2 = py;
+                _recLog2.push(ss._sliceStartLogical + i); _recArc2.push(_recRun2);
+            }
             if (!started) { ctx.moveTo(px, py); segStartPx = px; started = true; }
             else           { ctx.lineTo(px, py); }
             lastPx = px;
@@ -21024,10 +22653,22 @@ class LineRenderer {
         //   'solid' (every other line series) → plain stroke, bit-parity with
         //   the pre-V129 renderer.
         const ls = ss.config.lineStyle;
-        const dash = ls === 'dashed' ? [6 * Math.max(1, lw), 4 * Math.max(1, lw)]
+        const _dbF = ls === 'dashed' ? [6 * Math.max(1, lw), 4 * Math.max(1, lw)]
                   : ls === 'dotted' ? [2, 3] : null;
+        const dash = _dbF ? _dbF.map((v, _di) => Math.max(v * _dashF, _di % 2 === 0 ? Math.max(1.5, lw * 0.75) : Math.max(1, lw * 0.5))) : null;   // V536-exp: zoom-scaled
+        let _dashOff2 = 0;
+        if (dash && _recLog2 && _recLog2.length) {
+            const _per = (_dbF[0] + _dbF[1]) / 8; const _unit = _pxPerIdx || 8;   // V536-exp: normalized units
+            const _key = 'L|' + (ss.config.id != null ? ss.config.id : [ss.config.type, ss.config.panelId, ss.config.yAxis, color].join('|')) + '|' + lw;
+            let _arcDelta = null;
+            const _peek = _gl._dashAnchorPeek(_key);
+            if (_peek && _peek.start > _recLog2[0]) { const _pos = _recLog2.indexOf(_peek.start); if (_pos > 0) _arcDelta = -_recArc2[_pos] / _unit; }   // V536-exp: normalized
+            _dashOff2 = _gl._dashOffsetFor(_key, _recLog2[0], _firstX2, _firstY2, _firstTs2, _per, _arcDelta, _unit) * _unit;   // V536-exp: normalized -> px (lineDashOffset)
+        }
         if (dash) ctx.setLineDash(dash);
+        if (_dashOff2) { try { ((ctx && ctx._ctx) ? ctx._ctx : ctx).lineDashOffset = _dashOff2; } catch (_) {} }   // V533-exp: CtxStateCache doesn't forward this prop — set on the raw ctx
         ctx.stroke();
+        if (_dashOff2) { try { ((ctx && ctx._ctx) ? ctx._ctx : ctx).lineDashOffset = 0; } catch (_) {} }
         if (dash) ctx.setLineDash([]);
 
         // ── Draw fill (if configured) — using tracked segments ─────────────
@@ -21120,7 +22761,51 @@ class BarRenderer {
             }
             buf[bCnt[si]++] = i;
         }
-        for (let si = 0; si < nSt; si++) {
+        // V522-exp: WebGL2 branch — all volume bars as ONE instanced draw.
+        // V524-exp: bulk-written into GL staging (no rectPush per bar).
+        const _gl = CEGL.fromCtx(ctx);
+        let _glUsed = false;
+        if (_gl) {
+            const _ga = ctx.globalAlpha != null ? ctx.globalAlpha : 1;
+            const _cols = [];
+            let _okAll = true;
+            for (let si0 = 0; si0 < nSt; si0++) {
+                const cfgC0 = ss.config.colors;
+                const css0 = (cfgC0 && cfgC0[si0] && cfgC0[si0] !== '#3fb950' && cfgC0[si0] !== '#f85149') ? cfgC0[si0] : ((si0 === 0) ? UP_COLOR : DOWN_COLOR);
+                const pc0 = CEGL.parseColor(css0);
+                if (!pc0) { _okAll = false; break; }
+                _cols.push([pc0[0], pc0[1], pc0[2], pc0[3] * _ga]);
+            }
+            if (_okAll) {
+                _glUsed = true;
+                let totBars = 0;
+                for (let si0 = 0; si0 < nSt; si0++) totBars += bCnt[si0];
+                _gl.flushRects();   // V526-exp: pending batched rects first
+                const needV = totBars * 13;
+                if (_gl._rv.length < needV) _gl._rv = _gl._ensure(_gl._rv, needV);
+                const rv = _gl._rv;
+                const _dprV = _gl.dpr || 1;
+                const _snapV = (x) => (Math.floor(x * _dprV) + 0.5) / _dprV;   // V527-exp: device-pixel snap
+                let o = 0;
+                for (let si0 = 0; si0 < nSt; si0++) {
+                    const cnt0 = bCnt[si0], idx0 = bIdx[si0], cc0 = _cols[si0];
+                    const cr = cc0[0], cg = cc0[1], cb = cc0[2], ca = cc0[3];
+                    for (let j = 0; j < cnt0; j++) {
+                        const i = idx0[j];
+                        const px = xToPix(xData[i]);
+                        const pyTop = yToPix(ss.data[i]);
+                        const hh = pyBase - pyTop;
+                        if (Math.abs(hh) < RENDER_CONSTANTS.MIN_DRAW_PX) continue;
+                        rv[o] = _snapV(px); rv[o + 1] = (pyTop + pyBase) / 2; rv[o + 2] = Math.max(barW / 2, 0.5 / _dprV); rv[o + 3] = Math.abs(hh) / 2;   // V527-exp snap+min
+                        rv[o + 4] = cr; rv[o + 5] = cg; rv[o + 6] = cb; rv[o + 7] = ca;
+                        rv[o + 8] = cr; rv[o + 9] = cg; rv[o + 10] = cb; rv[o + 11] = ca; rv[o + 12] = 0;
+                        o += 13;
+                    }
+                }
+                _gl._rn = o; _gl.flushRects();
+            }
+        }
+        for (let si = 0; !_glUsed && si < nSt; si++) {
             const cnt = bCnt[si];
             if (cnt === 0) continue;
             // V50: read UP_COLOR / DOWN_COLOR dynamically for volume bars.
@@ -21259,6 +22944,31 @@ class OhlcBarRenderer {
         // V241-perf: monomorphic per-frame transform closures (≤1 ulp drift).
         const xToPix = makeXToPix(xScale);
         const yToPix = makeYToPix(yScale);
+
+        // V522-exp: WebGL2 branch — segment batches (down first, up on top).
+        const _gl = CEGL.fromCtx(ctx);
+        if (_gl && CEGL.parseColor(upColor) && CEGL.parseColor(downColor)) {
+            const _ga = ctx.globalAlpha != null ? ctx.globalAlpha : 1;
+            const _segsD = [], _segsU = [];
+            for (let i = iMin; i <= iMax; i++) {
+                const open = openData ? openData[i] : closeData[i];
+                const close = closeData[i];
+                if (!isFinite(open) || !isFinite(close)) continue;
+                const high = highData ? highData[i] : Math.max(open, close);
+                const low = lowData ? lowData[i] : Math.min(open, close);
+                const px = xToPix(xData[i]);
+                const arr = (close >= open) ? _segsU : _segsD;
+                arr.push(px, yToPix(isFinite(high) ? high : Math.max(open, close)), px, yToPix(isFinite(low) ? low : Math.min(open, close)));
+                if (!thin) {
+                    const pyO = yToPix(open), pyC = yToPix(close);
+                    arr.push(px - tickLen, pyO, px, pyO, px, pyC, px + tickLen, pyC);
+                }
+            }
+            const _w = thin ? 1 : strokeW;
+            if (_segsD.length) _gl.segments(_segsD, downColor, _w, null, _ga);
+            if (_segsU.length) _gl.segments(_segsU, upColor, _w, null, _ga);
+            return;
+        }
 
         if (thin) {
             // 1px verticals. V241-perf: was beginPath()+stroke() per color
@@ -21502,6 +23212,97 @@ class CandlestickRenderer {
         //   wickThroughBody === true restores the classic full-through wick.
         //   Doji / sub-pixel bodies (bodyBot - bodyTop ≤ 0.5px) degenerate to
         //   the full segment — the two clipped halves join back seamlessly.
+        // V522-exp: WebGL2 branch — wicks+bodies as instanced rects (2 draw
+        //   calls), gap connectors (dashed) + POC marks as segment batches.
+        //   Forming-candle glyphs + renko outlines stay on the 2D top canvas.
+        const _gl = CEGL.fromCtx(ctx);
+        let _glUsed = false;
+        if (_gl) {
+            const _ga = ctx.globalAlpha != null ? ctx.globalAlpha : 1;
+            const cUp = CEGL.parseColor(upColor), cDown = CEGL.parseColor(downColor);
+            const wUp = CEGL.parseColor(wickUp), wDown = CEGL.parseColor(wickDown);
+            if (cUp && cDown && wUp && wDown) {
+                _glUsed = true;
+                const mulA = (arr) => [arr[0], arr[1], arr[2], arr[3] * _ga];
+                const thinMode = candleW <= 1.5;
+                // wicks (respecting the clean-hollow clip) → instanced rects,
+                // bulk-written straight into GL staging (V524-exp).
+                if (upWickN + downWickN > 0) {
+                    _gl.flushRects();   // V526-exp: pending batched rects first
+                    const needW = (upWickN + downWickN) * 2 * 13;
+                    if (_gl._rv.length < needW) _gl._rv = _gl._ensure(_gl._rv, needW);
+                    const rv = _gl._rv;
+                    let o = 0;
+                    const _dprW = _gl.dpr || 1;
+                    const _snapW = (x) => (Math.floor(x * _dprW) + 0.5) / _dprW;   // V527-exp: device-pixel snap
+                    const emitWicks = (buf, n, colArr, clipW) => {
+                        const cc = mulA(colArr), hw2 = Math.max(wickW / 2, 0.5 / _dprW);   // V527-exp: min wick 1 device px
+                        const cr = cc[0], cg = cc[1], cb = cc[2], ca = cc[3];
+                        const segW = (wpx, y1, y2) => {
+                            const hh = Math.abs(y2 - y1);
+                            if (hh <= 1e-4) return;
+                            rv[o] = _snapW(wpx); rv[o + 1] = (y1 + y2) / 2; rv[o + 2] = hw2; rv[o + 3] = hh / 2;   // V527-exp snap
+                            rv[o + 4] = cr; rv[o + 5] = cg; rv[o + 6] = cb; rv[o + 7] = ca;
+                            rv[o + 8] = cr; rv[o + 9] = cg; rv[o + 10] = cb; rv[o + 11] = ca; rv[o + 12] = 0;
+                            o += 13;
+                        };
+                        for (let j = 0; j < n; j += 5) {
+                            const wpx = buf[j], highY = buf[j + 1], lowY = buf[j + 2], bTop = buf[j + 3], bBot = buf[j + 4];
+                            if (clipW && (bBot - bTop) > 0.5) {
+                                if (highY < bTop) segW(wpx, highY, bTop);
+                                if (bBot < lowY) segW(wpx, bBot, lowY);
+                            } else segW(wpx, highY, lowY);
+                        }
+                    };
+                    if (upWickN) emitWicks(upWicks, upWickN, wUp, hollowUp && !wickThrough);
+                    if (downWickN) emitWicks(downWicks, downWickN, wDown, hollowDown && !wickThrough);
+                    _gl._rn = o; _gl.flushRects();
+                }
+                // bodies → instanced rects (hollow = in-shader border), bulk-written
+                if (bodyN > 0) {
+                    const needB = bodyN * 13;
+                    if (_gl._rv.length < needB) _gl._rv = _gl._ensure(_gl._rv, needB);
+                    const rv = _gl._rv;
+                    const _dprB = _gl.dpr || 1;
+                    const _snapB = (x) => (Math.floor(x * _dprB) + 0.5) / _dprB;   // V527-exp: device-pixel snap
+                    const cU = mulA(cUp), cD = mulA(cDown);
+                    let o = 0;
+                    for (let j = 0; j < bodyN; j += 4) {
+                        const isUpB = !!bodies[j + 3];
+                        const hgt = Math.max(minDrawPx, bodies[j + 2]);
+                        const cc = isUpB ? cU : cD;
+                        const hollow = isUpB ? hollowUp : hollowDown;
+                        rv[o] = _snapB(bodies[j]); rv[o + 1] = bodies[j + 1] + hgt / 2;   // V527-exp snap
+                        rv[o + 2] = thinMode ? 0.5 : halfCandle; rv[o + 3] = hgt / 2;
+                        rv[o + 4] = cc[0]; rv[o + 5] = cc[1]; rv[o + 6] = cc[2]; rv[o + 7] = hollow && !thinMode ? 0 : cc[3];
+                        rv[o + 8] = cc[0]; rv[o + 9] = cc[1]; rv[o + 10] = cc[2]; rv[o + 11] = cc[3];
+                        rv[o + 12] = (hollow && !thinMode) ? hollowBorder : 0;
+                        o += 13;
+                    }
+                    _gl._rn = o; _gl.flushRects();
+                }
+                // POC marks → segment batch
+                if (pocMarks.length > 0) {
+                    const segs = [];
+                    for (let j = 0; j < pocMarks.length; j += 4) segs.push(pocMarks[j] - pocMarks[j + 2], pocMarks[j + 1], pocMarks[j] + pocMarks[j + 2], pocMarks[j + 1]);
+                    _gl.segments(segs, UI_COLORS.pocMark, pocMarks[pocMarks.length - 1], null, _ga);
+                }
+                // gap connectors (dashed [2,3], same gate as the 2D path)
+                if (ss.openData && (iMax - iMin + 1) >= 2 && gapConnectors) {
+                    const segs = [];
+                    for (let i = iMin + 1; i <= iMax; i++) {
+                        const prevClose = ss.data[i - 1];
+                        const curOpen = ss.openData[i];
+                        if (!isFinite(prevClose) || !isFinite(curOpen)) continue;
+                        const pctDiff = Math.abs(curOpen - prevClose) / Math.max(Math.abs(prevClose), RENDER_CONSTANTS.RANGE_EPSILON);
+                        if (pctDiff < RENDER_CONSTANTS.GAP_PCT_THRESHOLD) continue;
+                        segs.push(xScale.valToPix(xData[i - 1]), yScale.valToPix(prevClose), xScale.valToPix(xData[i]), yScale.valToPix(curOpen));
+                    }
+                    if (segs.length) _gl.segments(segs, UI_COLORS.gapConnector, Math.max(RENDER_CONSTANTS.MIN_DRAW_PX, wickW * RENDER_CONSTANTS.GAP_CONNECTOR_RATIO), [2, 3], _ga);
+                }
+            }
+        }
+
         const drawWicks = (buf, n, color, clip) => {
             if (n <= 0) return;
             ctx.strokeStyle = color;
@@ -21521,8 +23322,8 @@ class CandlestickRenderer {
         };
         // clip only when the direction is hollow AND the user did not opt
         //   into the classic full-through wick.
-        if (upWickN > 0)   drawWicks(upWicks,   upWickN,   wickUp,   hollowUp   && !wickThrough);
-        if (downWickN > 0) drawWicks(downWicks, downWickN, wickDown, hollowDown && !wickThrough);
+        if (!_glUsed && upWickN > 0)   drawWicks(upWicks,   upWickN,   wickUp,   hollowUp   && !wickThrough);   // V522-exp
+        if (!_glUsed && downWickN > 0) drawWicks(downWicks, downWickN, wickDown, hollowDown && !wickThrough);   // V522-exp
 
         // ── V360: forming candle wick — clean-hollow clip (two segments
         //   OUTSIDE the body) so the progressive fill stays visible inside.
@@ -21551,7 +23352,7 @@ class CandlestickRenderer {
         //     alternating colors. Overlap z-rule is now consistent across
         //     both modes; every candle is still drawn. Thin mode keeps
         //     stroke (not fill) to avoid sub-pixel antialiasing artifacts.
-        if (bodyN > 0) {
+        if (!_glUsed && bodyN > 0) {   // V522-exp guard
             if (candleW <= 1.5) {
                 // Thin mode: per-candle 1px lines.
                 //   V241-perf — this used to beginPath()+stroke() on EVERY
@@ -21685,7 +23486,7 @@ class CandlestickRenderer {
         }
 
         // ── Batched POC marks ──
-        if (pocMarks.length > 0) {
+        if (!_glUsed && pocMarks.length > 0) {   // V522-exp guard
             ctx.strokeStyle = UI_COLORS.pocMark;
             const pocLW = pocMarks[pocMarks.length - 1];
             ctx.lineWidth = pocLW;
@@ -21701,7 +23502,7 @@ class CandlestickRenderer {
         // V129: can be disabled from Main Candles (gapConnectors === false);
         //   absent → on (default, v128 parity for indicator-panel candles).
         const visibleCount = iMax - iMin + 1;
-        if (ss.openData && visibleCount >= 2 && gapConnectors) {
+        if (!_glUsed && ss.openData && visibleCount >= 2 && gapConnectors) {   // V522-exp guard
             ctx.strokeStyle = UI_COLORS.gapConnector;
             ctx.lineWidth = Math.max(RENDER_CONSTANTS.MIN_DRAW_PX, wickW * RENDER_CONSTANTS.GAP_CONNECTOR_RATIO);
             ctx.setLineDash([2, 3]);
@@ -34045,7 +35846,7 @@ class HistoricalPocBrick extends IndicatorBrick {
                     { value: 'dot', label: 'Dotted' },
                     { value: 'dashdot', label: 'Dash-dot' },
                 ] }),
-            new BrickParam({ name: 'maxVolLineWidth', label: 'Line width', default: 1.5, min: 0.5, max: 5, step: 0.5, group: 'Max Vol Line' }),
+            new BrickParam({ name: 'maxVolLineWidth', label: 'Line width', default: 1.5, min: 0.5, max: 10, step: 0.5, group: 'Max Vol Line' }),   // V527-exp: max 5->10
             new BrickParam({ name: 'maxVolLineAlpha', label: 'Line alpha', default: 0.8, min: 0.1, max: 1, step: 0.05, group: 'Max Vol Line' }),
             new BrickParam({ name: 'showVolume', label: 'Show volume label', type: 'bool', default: true, group: 'Labels' }),
             new BrickParam({ name: 'volFontSize', label: 'Label font size', default: 9, min: 6, max: 16, step: 1, group: 'Labels' }),
@@ -36258,7 +38059,7 @@ class TimeMarkerBrick extends IndicatorBrick {
             new BrickParam({ name: 'diffLookaheadBars', label: 'Diff search bars', default: 5, min: 1, max: 50, step: 1, group: 'Display',
                 tooltip: 'How many bars to search forward when finding a candle at a marker timestamp. Handles weekend gaps, holidays, missing data.' }),
             new BrickParam({ name: 'defaultColor', label: 'Default color', default: '#f85149', group: 'Display' }),
-            new BrickParam({ name: 'lineWidth', label: 'Line Width', default: 1.5, min: 0.5, max: 5, step: 0.5, group: 'Display' }),
+            new BrickParam({ name: 'lineWidth', label: 'Line Width', default: 1.5, min: 0.5, max: 10, step: 0.5, group: 'Display' }),   // V527-exp: max 5->10
             new BrickParam({ name: 'lineStyle', label: 'Line Style', type: 'select', default: 'dash', group: 'Display',
                 options: [
                     { value: 'solid', label: 'Solid' },
@@ -43013,7 +44814,7 @@ class EconEventsBrick extends IndicatorBrick {
                     { value: 'longdash', label: '━╌ long-dash' },
                 ]
             }),
-            new BrickParam({ name: 'lineWidth', label: 'Line Width', default: 1, min: 0.5, max: 5, step: 0.5 }),
+            new BrickParam({ name: 'lineWidth', label: 'Line Width', default: 1, min: 0.5, max: 10, step: 0.5 }),   // V527-exp: max 5->10
             new BrickParam({ name: 'labelPos', label: 'Label Position', default: 'top', type: 'select',
                 options: [
                     { value: 'top', label: 'Top' },
@@ -43256,7 +45057,7 @@ class TokenUnlocksBrick extends IndicatorBrick {
             new BrickParam({ name: 'symbolOverride', label: 'Symbol override', default: '', group: 'Events',
                 tooltip: 'Empty = the chart\'s coin. Fill with a ticker (e.g. HYPE) to force a schedule.' }),
             new BrickParam({ name: 'lineAlpha', label: 'Line Opacity', default: 0.14, min: 0.02, max: 1, step: 0.02, group: 'Line' }),
-            new BrickParam({ name: 'lineWidth', label: 'Line Width', default: 1, min: 0.5, max: 5, step: 0.5, group: 'Line' }),
+            new BrickParam({ name: 'lineWidth', label: 'Line Width', default: 1, min: 0.5, max: 10, step: 0.5, group: 'Line' }),   // V527-exp: max 5->10
             new BrickParam({ name: 'lineStyle', label: 'Line Style', type: 'select', default: 'dash', group: 'Line',
                 options: [
                     { value: 'solid', label: '━━ solid' },
@@ -43714,7 +45515,7 @@ class MaxPainBrick extends IndicatorBrick {
                     { value: 'ray-left', label: 'Ray left from expiry' },
                 ] }),
             new BrickParam({ name: 'lineAlpha', label: 'Line Opacity', default: 0.45, min: 0.05, max: 1, step: 0.05, group: 'Line' }),
-            new BrickParam({ name: 'lineWidth', label: 'Line Width', default: 1, min: 0.5, max: 5, step: 0.5, group: 'Line' }),
+            new BrickParam({ name: 'lineWidth', label: 'Line Width', default: 1, min: 0.5, max: 10, step: 0.5, group: 'Line' }),   // V527-exp: max 5->10
             new BrickParam({ name: 'lineStyle', label: 'Line Style', type: 'select', default: 'dash', group: 'Line',
                 options: [
                     { value: 'solid', label: '━━ solid' },
@@ -47180,12 +48981,34 @@ function _isVolSeries(id, cfg) {
 }
 function _isNotVolSeries(id, cfg) { return !_isVolSeries(id, cfg); }
 
+// V530-exp: quantized view signature (scale affines) — changes iff the
+//   rendered geometry actually moved (pan/zoom/resize/auto-fit/smoothing).
+function _viewSigCEGL(xScale, yScales) {
+    try {
+        let s = '';
+        if (xScale) {
+            const span = xScale.max - xScale.min;
+            const k = span !== 0 ? (xScale.pixelMax - xScale.pixelMin) / span : 0;
+            s += 'x' + k.toFixed(7) + ',' + xScale.pixelMin.toFixed(3) + ',' + (xScale.inverted ? 1 : 0) + ';';
+        }
+        if (yScales) for (const id in yScales) {
+            const y = yScales[id]; if (!y) continue;
+            if (y.mode === 'log') s += id + 'L' + (y._logRange || 1).toFixed(7) + ',' + y.pixelMin.toFixed(3) + ',' + (y._logMin || 0).toFixed(7) + ';';
+            else { const r = y.max - y.min; const k = r !== 0 ? (y.pixelMin - y.pixelMax) / r : 0; s += id + k.toFixed(7) + ',' + y.pixelMin.toFixed(3) + ',' + (y.inverted ? 1 : 0) + ';'; }
+        }
+        return s;
+    } catch (_) { return ''; }
+}
+
 class MainRenderer {
     constructor(ctx, panelLabelRenderer) { this.ctx = ctx; this._csc = null; this._labelRenderer = panelLabelRenderer; }
 
     render({ layout, slice, xScale, yScales, ticks, intervalMs, config, yColW, yFormatters, indicatorManager }) {
         const { ctx: c, csc, strokeRound, fillRound } = initRendererCtx(this.ctx, this._csc, layout.width, layout.height);
         this._csc = csc;
+        try { if (this._gl) { const _sg = _viewSigCEGL(xScale, yScales); if (_sg && _sg !== this._viewSig) { this._viewSig = _sg; this._gl._interactUntil = performance.now() + 280; } } } catch (_) {}   // V530-exp: view moved -> interaction window (2D lines until the view settles)
+        if (this._gl) { try { this._gl.beginFrame(); if (!this._shim) this._shim = this._gl.makeShim(csc); if (this._shim) this._shim._frameReset(); } catch (_) { this._gl = null; this._shim = null; } }   // V522-exp: GL frame start; V523-exp: +shim ctx
+        const _ictx = this._shim || c;   // V523-exp: shimmed ctx for indicators / VP / minmax / hooks
         this._grid(c, layout, xScale, yScales, ticks, strokeRound);
         this._separator(c, layout, strokeRound);
         this._presetPanelAccents(c, layout, config, strokeRound);
@@ -47196,21 +49019,23 @@ class MainRenderer {
         // бары их закрывали»). Pass 1 = everything except volume bars,
         // then indicators, then pass 2 = volume bars only.
         this._series(c, layout, slice, xScale, yScales, intervalMs, fillRound, strokeRound, _isNotVolSeries);
-        this._indicators(c, layout, slice, xScale, yScales, indicatorManager);
+        this._indicators(_ictx, layout, slice, xScale, yScales, indicatorManager);   // V523-exp
+        if (this._gl) { try { this._gl.flushRects(); } catch (_) {} }   // V526-exp: batched rects drain before the volume bulk-writer reuses staging
         this._series(c, layout, slice, xScale, yScales, intervalMs, fillRound, strokeRound, _isVolSeries);
         this._overlayDeadZones(c, layout, config);
-        this._volumeProfile(c, layout, slice, xScale, yScales, config, yColW, yFormatters, fillRound, strokeRound);
-        this._minMaxLabels(c, layout, slice, xScale, yScales, yColW, yFormatters, fillRound, strokeRound, config);
+        this._volumeProfile(_ictx, layout, slice, xScale, yScales, config, yColW, yFormatters, fillRound, strokeRound);   // V523-exp
+        this._minMaxLabels(_ictx, layout, slice, xScale, yScales, yColW, yFormatters, fillRound, strokeRound, config);   // V523-exp
         // V38: Custom draw hooks (e.g., Compare Coin overlay).
         // Each hook receives (ctx, layout, xScale, yScales) and can draw anything.
         // Drawn AFTER indicators + min/max labels so overlays appear on top.
         const api = this._labelRenderer?._api;
         if (api?.hooks?.draw && Array.isArray(api.hooks.draw)) {
             for (const fn of api.hooks.draw) {
-                try { fn(c, layout, xScale, yScales); }
+                try { fn(_ictx, layout, xScale, yScales); }   // V523-exp
                 catch (e) { /* swallow — don't break render loop */ }
             }
         }
+        if (this._gl) { try { this._gl.flushRects(); } catch (_) {} }   // V526-exp: stage-end flush of batched rects
         // V37: dim the dragged panel so the user sees which panel is moving
         this._dragDimOverlay(c, layout);
         // Panel labels — rendered last so they appear on top
@@ -47283,6 +49108,39 @@ class MainRenderer {
     }
 
     _grid(ctx, layout, xScale, yScales, ticks, pxRound) {
+        // V522-exp: WebGL2 grid — 5 segment batches (incl. dashed day lines).
+        if (this._gl && !this._gl._interactNow()) {   // V529-exp: mid-gesture → 2D grid below
+            const gl = this._gl;
+            const segH = [], segV = [], segM = [], segY = [], segD = [];
+            for (const pId in layout.panels) {
+                const yS = yScales[pId]; if (!yS) continue;
+                const panel = layout.panels[pId]; if (panel.height <= 0) continue;
+                const pb = panelBounds(panel);
+                for (const t of (ticks[pId]?.ticks || [])) {
+                    const py = pxRound(yS.valToPix(t));
+                    if (py < pb.top || py > pb.bottom) continue;
+                    segH.push(layout.plotLeft, py, layout.plotRight, py);
+                }
+            }
+            const xTicks = ticks.x?.ticks || ticks.x || [];
+            for (const t of xTicks) {
+                const px = pxRound(xScale.valToPix(t));
+                segV.push(px, layout.plotTop, px, layout.plotBottom);
+            }
+            const notches = ticks.x?.notches || [];
+            for (const notch of notches) {
+                const px = pxRound(xScale.valToPix(notch.ts));
+                if (px < layout.plotLeft || px > layout.plotRight) continue;
+                if (notch.kind === 'month') segM.push(px, layout.plotTop, px, layout.plotBottom);
+                else { segY.push(px, layout.axisXY - 8, px, layout.axisXY); segD.push(px, layout.plotTop, px, layout.plotBottom); }
+            }
+            if (segH.length) gl.segments(segH, UI_COLORS.grid, 1, null, 1);
+            if (segV.length) gl.segments(segV, UI_COLORS.grid, 1, null, 1);
+            if (segM.length) gl.segments(segM, UI_COLORS.gridMonth, 1, null, 1);
+            if (segY.length) gl.segments(segY, UI_COLORS.gridYear, 1, null, 1);
+            if (segD.length) gl.segments(segD, UI_COLORS.gridSub, 1, [2, 4], 1);
+            return;
+        }
         // ── Horizontal grid lines (Y axis ticks) ──
         // uPlot-style: build ONE path for all panels with the same style,
         // then stroke once.  Avoid per-panel save/restore/clip by clamping
@@ -47364,6 +49222,14 @@ class MainRenderer {
     }
 
     _separator(ctx, layout, pxRound) {
+        // V522-exp: WebGL2 separator lines.
+        if (this._gl) {
+            const seps = layout.separatorYs || (layout.separatorY != null ? [layout.separatorY] : []);
+            const segs = [];
+            for (const sy of seps) { const y = pxRound(sy); segs.push(layout.plotLeft, y, layout.width, y); }
+            if (segs.length) this._gl.segments(segs, UI_COLORS.separator, 1, null, 1);
+            return;
+        }
         ctx.strokeStyle = UI_COLORS.separator; ctx.lineWidth = 1;
         // Draw all panel separators (supports 2+ panels)
         const seps = layout.separatorYs || (layout.separatorY != null ? [layout.separatorY] : []);
@@ -47667,13 +49533,16 @@ class MainRenderer {
             ctx.beginPath();
             ctx.rect(layout.plotLeft, clipTop, layout.plotWidth, clipHeight);
             ctx.clip();
+            if (this._gl) this._gl.setClip([layout.plotLeft, clipTop, layout.plotWidth, clipHeight]);   // V522-exp: mirror clip as scissor
             const r = RENDERERS[ss.config.type];
             if (r) {
+                try { ss._sliceStartLogical = slice.visibleLogicalRange ? slice.visibleLogicalRange[0] : null; } catch (_) {}   // V533-exp: dash anchor for series lines
                 ctx.globalAlpha = overlayCfg?.style?.alpha ?? 1;
                 r.draw(ctx, ss, xScale, yS, slice.xSlice, visibleRange, intervalMs);
                 ctx.globalAlpha = 1;
             }
             ctx.restore();
+            if (this._gl) this._gl.setClip(null);   // V522-exp
         }
     }
 
@@ -47751,6 +49620,7 @@ class MainRenderer {
         // Use full-dataset logical indices, not slice-relative (0…count-1),
         // because indicator computed arrays (e.g. EMA) span the entire dataset.
         const visibleRange = slice.visibleLogicalRange || [0, slice.count - 1];
+        try { if (ctx && ctx._gl) ctx._dashAnchor = visibleRange[0]; } catch (_) {}   // V535-exp: logical anchor for data-locked shim dash phase
         indicatorManager.renderAll(ctx, layout, xScale, yScales, slice.xSlice, slice.indicators, visibleRange);
     }
 
@@ -70468,6 +72338,8 @@ class CanvasLifecycle {
             cv.height       = Math.round(h * dpr);
             cv.getContext('2d').setTransform(dpr, 0, 0, dpr, 0, 0);
         });
+        // V522-exp: keep the WebGL layer sized in lockstep (its DPR capped at 2)
+        try { const _gi = (typeof window !== 'undefined' && window.CEGL) ? window.CEGL._byCanvas.get(this.mainCanvas) : null; if (_gi) _gi.resize(w, h); const _gi2 = (typeof window !== 'undefined' && window.CEGL) ? window.CEGL._byCanvas.get(this.overlayCanvas) : null; if (_gi2) _gi2.resize(w, h); } catch (_) {}   // V523-exp: +overlay GL
         this.layout.recalculate(w, h);
         this.reinitAxisUnitSystem();
         this.markAllDirty();
@@ -70588,6 +72460,13 @@ class EngineRendering {
             null  // panelLabelRenderer injected later via setPanelLabelRenderer()
         );
 
+        // V522-exp: attach the WebGL2 plot backend (null → pure 2D path).
+        try {
+            this._gl = (typeof window !== 'undefined' && window.CEGL) ? window.CEGL.attach(mainCanvas) : null;
+            this._glOv = (typeof window !== 'undefined' && window.CEGL) ? window.CEGL.attachOverlay(mainCanvas) : null;   // V523-exp
+            if (this._gl && this.renderContext && this.renderContext.main) this.renderContext.main._gl = this._gl;
+        } catch (_) { this._gl = null; }
+
         // CanvasLifecycle — canvas resize, DPR handling, axis unit system
         this.canvasLifecycle = new CanvasLifecycle({
             mainCanvas, overlayCanvas, layout, dataPort, config,
@@ -70654,6 +72533,7 @@ class EngineRendering {
 
     _frame() {
         this.rafId = null;
+        try { if (this._snapAnimRunning) { const _u = performance.now() + 150; if (this._gl) this._gl._interactUntil = _u; if (this._glOv) this._glOv._interactUntil = _u; } } catch (_) {}   // V529-exp: elastic snap-back = interaction (2D lines while animating)
         // V491 — COVERED CHART: painting a fully covered chart (heavy on
         //   mobile: every tick/stream update repaints behind the modal)
         //   is pure waste. Skip the frame, KEEP the dirty flags set, and
@@ -70761,6 +72641,7 @@ class EngineRendering {
             ls = this._renderMainFrame(vp, l, dataPort);
         }
 
+        try { if (this._glOv && this._scaleCache && this._scaleCache.xScale) { const _sg = _viewSigCEGL(this._scaleCache.xScale, this._scaleCache.yScales); if (_sg && _sg !== this._viewSigOv) { this._viewSigOv = _sg; this._glOv._interactUntil = performance.now() + 280; } } } catch (_) {}   // V530-exp: overlay twin of the main motion window
         // ── Stage 3: Render overlay when overlay/input changed ──
         if (dirty.check(DirtyFlags.OVERLAY)) {
             ls = this._renderOverlay(vp, l, ls);
@@ -71079,23 +72960,36 @@ class EngineRendering {
         //   overlay canvas — right after the clear, BEFORE object labels and
         //   the crosshair so both stay on top. Each module is a no-op while
         //   its overlay is off; cells position by their own timestamps.
+        // V523-exp: WebGL overlay layer — begin frame + shim-wrapped ctx for
+        //   CoinGlass heatmaps and the drawing-object layer (text/labels and
+        //   tainted paths still land on the real 2D overlay canvas above).
+        let _octxDraw = _octx;
+        if (this._glOv) {
+            try {
+                this._glOv.beginFrame();
+                if (!this._shimOv) this._shimOv = this._glOv.makeShim(_octx);
+                this._shimOv._frameReset();
+                _octxDraw = this._shimOv;
+            } catch (_) { this._glOv = null; _octxDraw = _octx; }
+        }
         try {
             const _cgLh = (typeof window !== 'undefined') ? window.__cgLhV267 : null;
             const _cgLb = (typeof window !== 'undefined') ? window.__cgLbV267 : null;
-            if (_cgLh && _cgLh.isEnabled()) _cgLh.renderOverlay(_octx, sc, ls);
-            if (_cgLb && _cgLb.isEnabled()) _cgLb.renderOverlay(_octx, sc, ls);
+            if (_cgLh && _cgLh.isEnabled()) _cgLh.renderOverlay(_octxDraw, sc, ls);   // V523-exp
+            if (_cgLb && _cgLb.isEnabled()) _cgLb.renderOverlay(_octxDraw, sc, ls);   // V523-exp
         } catch (_) {}
 
         if (sc.valid && this._overlay.visibleCount > 0) {
             this._overlay.render(
-                _octx, ls, sc.xScale, sc.yScales
-            );
+                _octxDraw, ls, sc.xScale, sc.yScales
+            );   // V523-exp
         } else if (this._overlay.actionPanel.visible) {
             // V379-fix: with NO objects left the OverlayManager.render
             // (which hides the action panel) never runs — a deleted
             // drawing left a GHOST popup that still hit-tested buttons.
             this._overlay.actionPanel.hide();
         }
+        if (this._glOv) { try { this._glOv.flushRects(); } catch (_) {} }   // V526-exp: stage-end flush
         // V375-dsl / V380 + V390: strategy trade marks (Strategy Lab) + the
         // on-chart marks chip. renderOverlay runs UNCONDITIONALLY — it syncs
         // the chip on every frame (the chip hides itself when the mode is
@@ -71199,7 +73093,9 @@ _overlayStage_renderToolPreview(vp, l, ls) {
             if (!tool) return;
             if (!(tool.isDrawing() || tool._rulerData || tool._apertureData)) return;
 
-            const octx = this.overlayCanvas.getContext('2d');
+            const octxRaw = this.overlayCanvas.getContext('2d');   // V523-exp
+            const octx = (this._glOv && this._shimOv) ? this._shimOv : octxRaw;
+            if (octx !== octxRaw) { try { octx._frameReset(); } catch (_) {} }
             octx.save();
             const panel = ls.panels[tool._panelId || 'main'];
             if (panel) {
@@ -71237,6 +73133,7 @@ _overlayStage_renderToolPreview(vp, l, ls) {
                 }
             }
             octx.restore();
+            if (this._glOv) { try { this._glOv.flushRects(); } catch (_) {} }   // V526-exp: preview stage-end flush
             this._previewRendered = true;
     }
 
@@ -93411,11 +95308,17 @@ class ChartFactory {
 
         const wrapper = document.createElement('div');
         wrapper.className = 'chart-wrapper';
+        const glCanvas = document.createElement('canvas');   // V522-exp: WebGL2 plot layer (under main 2D)
+        glCanvas.className = 'gl-canvas';
         const mainCanvas = document.createElement('canvas');
         mainCanvas.className = 'main-canvas';
         const overlayCanvas = document.createElement('canvas');
         overlayCanvas.className = 'overlay-canvas';
+        wrapper.appendChild(glCanvas);
         wrapper.appendChild(mainCanvas);
+        const glOverlayCanvas = document.createElement('canvas');   // V523-exp: WebGL2 overlay layer (drawings)
+        glOverlayCanvas.className = 'gl-overlay-canvas';
+        wrapper.appendChild(glOverlayCanvas);
         wrapper.appendChild(overlayCanvas);
         // V37: expose-to-canvas slider overlay
         const sliderOverlay = document.createElement('div');
@@ -115142,7 +117045,7 @@ const NumericKeypad = (() => {
 
     const numberInputFrom = (t) => {
         const inp = (t && t.closest) ? t.closest('input[type="number"]') : null;
-        return (inp && !inp.disabled && !inp.readOnly && !inp.hasAttribute('data-vk-off')) ? inp : null;
+        return (inp && !inp.disabled && (!inp.readOnly || inp === input) && !inp.hasAttribute('data-vk-off')) ? inp : null;   // V531-kb: pad target is readOnly-locked while open
     };
 
     // ── formatting helpers ──
@@ -115350,6 +117253,7 @@ const NumericKeypad = (() => {
         if (!isFinite(st) || st <= 0) st = 1;
         meta = { min, max, step: st, label: labelOf(inp) };
         input = inp;
+        try { inp.readOnly = true; if (document.activeElement === inp) inp.blur(); } catch (_) {}   // V531-kb: a readOnly field never summons the native keyboard (pointerdown preventDefault alone was not enough on mobile)
         orig = String(inp.value != null ? inp.value : '');
         buf = orig;
         dirty = false;
@@ -115380,6 +117284,7 @@ const NumericKeypad = (() => {
         stopHold();          // a held key must not keep firing after close
         if (domObserver) { try { domObserver.disconnect(); } catch (_) {} domObserver = null; }
         if (input && input.classList) input.classList.remove('vk-focus');
+        if (input) { try { input.readOnly = false; } catch (_) {} }   // V531-kb: unlock — the pad owned editing while open
         if (pad) pad.remove();
         pad = null;
         input = null;
@@ -115419,6 +117324,7 @@ const NumericKeypad = (() => {
             const found = document.querySelector(sel);
             if (found && !found.disabled && !found.readOnly && !found.hasAttribute('data-vk-off')) {
                 input = found;
+                try { found.readOnly = true; } catch (_) {}   // V531-kb: lock the replacement field too
                 input.classList.add('vk-focus');
                 return input;
             }
@@ -115511,6 +117417,13 @@ const NumericKeypad = (() => {
         const inp = numberInputFrom(ev.target);
         if (inp) { ev.preventDefault(); if (input !== inp) { if (input) commit(); VK.openFor(inp); } return; }
         if (input) commit();
+    }, true);
+
+    // V531-kb: belt-and-suspenders — if anything (another handler, a label
+    //   tap, a browser focus quirk) focuses the pad's field anyway, blur it
+    //   instantly so the native keyboard never stays up next to the pad.
+    document.addEventListener('focusin', (e) => {
+        if (input && e.target === input) { try { e.target.blur(); } catch (_) {} }
     }, true);
 
     // Esc = cancel, Enter = commit (capture: the modal must not also react).
