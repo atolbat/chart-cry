@@ -1,4 +1,10 @@
 <!DOCTYPE html>
+<!-- V552 — ИНВЕНТ В ФОНЕ ЛАГАЕТ ГРАФИК: hw-1 воркеров на телефоне = 5 шардов на 2P+4E ядрах (E-ядра в счётчике) — перф-ядра забиты поиском, главный поток голодает. Фикс: тех-пул на coarse-pointer капается в 2 (hw>=8 — 3); GESTURE-HOLD — на время пана/зума/колеса шарды паркуются по существующему lab_pause (комбинированно с кнопкой Pause), DOM-обновления борда откладываются до trailing-перерисовки на отпускании. -->
+<!-- V551-exp — GESTURE DPR CAP: во время интеракта весь рендер 2D и упирается в пиксели (x3 на айфонах); на время жеста эффективный DPR капается в 2 (как у GL) переаллокацией бэкингов 2D-канвасов, в покое возвращается родной. Poll в EngineRendering._frame до render. -->
+<!-- V550-exp — (1) Тесселяция: эмиссия квадов/трисов инлайн в цикле сегментов (были вызовы замыканий _quad/_tri на сегмент + 2 аллокации замыканий на каждый _tessellate — били и по segments()); вывод байт-в-байт тот же. (2) beginFrame прячет GL-канвас (visibility) на 2D-роутнутых кадрах (интеракшн/pending/dead) — композитор не блендит пустой полноэкранный слой каждый кадр. -->
+<!-- V549-exp — KHR_parallel_shader_compile: шейдеры компилируются асинхронно (статусы поллятся в beginFrame), нет стартового хича на медленных компиляторах (ANGLE->Metal). До _ready все потребители деградируют в 2D (гейты LR/grid, shim _tainted, linePath=false). Нет расширения — прежний синхронный путь. Заодно dead (context lost) теперь ведёт в 2D, а не в пустоту. -->
+<!-- V548 — PLOT_LEFT 10->0: левый гаттер 10px выглядел как пустая чёрная полоса (сетка/свечи/бэнды клипятся по плоту, а строки/маркеры/первый кандель при дробном пане затекали в гаттер без клипа). Плот начинается от края канваса. -->
+<!-- V546-kb — STRAY-CLICK GUARD (NumericKeypad): pad opens on field pointerdown, finger still down over appearing keys; release-click hit-tests the key beneath (often 8) in WebKit-style browsers. Guard: pad key clicks with detail>0 require a preceding genuine pointerdown inside the pad since open (padDownAt: armed on pad pointerdown/mousedown, disarmed in openFor, consumed on use); detail==0 (keyboard/programmatic) passes. -->
 <!-- V545-exp — ПЕРФ (без смены поведения): (1) _tessellate — дедуп + единичные направления + дуговая длина одним проходом; (2) эмиссия вершин квадов/трисов инлайн (было _emitVert x3-4 + проверка границ на каждую вершину); (3) мягкая граница митра pow->sqrt(sqrt) (та же кривая); (4) stencil-beacon: ref крутится 1..254, полный clear stencil-буфера только на wrap (было clear на каждую полупрозрачную линию; stencil использует только union — безопасно); (5) второй проход union не пере-Upload-ит буфер дисков, dashUniforms считается раз на штрих. Замеры probe_v544b: tess20k miter 4.9ms med. -->
 <!-- V543-exp — ДЫРЫ (продолжение): одно-проходный discard<0.45 недостаточен — фрагменты с cov в [0.45,0.85) штампуют stencil и блокируют солидные (точечные дыры на перекрытиях). Правильный union — ДВА ПРОХОДА: проход 1 (uStencil=1) рисует и штампует только солидные фрагменты cov>=0.85; проход 2 (uStencil=2, stencilMask=0) дорисовывает AA-бахрому по нештампованным пикселям с полной альфой. Диски участвуют в обоих проходах. -->
 <!-- V542-exp — ДЫРЫ ПОСЛЕ СЕКУНДЫ ПРОСТОЯ (новый баг пользователя): замер probe_v542 — дыры только у полупрозрачных линий (1000px vs 0 у непрозрачных). Причина: отравление stencil-union — краеугольный фрагмент с cov~0.05 штампует stencil, поздний солидный фрагмент отбрасывается NOTEQUAL → дыра. В покое включается GL-путь со stencil, в жесте — живой 2D без дыр. Фикс: uStencil в LINE_FS/DISC_FS — при активном stencil-union фрагменты с cov<0.45 discarding ДО записи stencil. Плюс (по «попробуй сам лучше»): мягкий density-bound ТОЛЬКО на внешний тип митера (внутреннее заполнение остаётся точным Skia-rects), и live-кап miterLimit<=3 только в interaction-routing. -->
@@ -12074,7 +12080,7 @@ function pxRoundGen(dpr, align = 0.5) {
  * In a Worker, devicePixelRatio is not available — default to 1.
  */
 let _cachedDpr = (typeof window !== 'undefined' ? window.devicePixelRatio : 1) || 1;
-function updateCachedDpr() { _cachedDpr = (typeof window !== 'undefined' ? window.devicePixelRatio : 1) || 1; }
+function updateCachedDpr() { _cachedDpr = Math.min((typeof window !== 'undefined' ? window.devicePixelRatio : 1) || 1, (typeof window !== 'undefined' && window.__ceDprCap) || Infinity); }   // V551-exp: gesture DPR cap
 
 /**
  * Global convenience wrappers for pxRoundGen — used by drawing code that
@@ -20115,7 +20121,7 @@ class ViewportState {
 // CONSTANTS
 // ═══════════════════════════════════════════════════════════════════════════
 
-const PLOT_LEFT = 10;
+const PLOT_LEFT = 0;   // V548: gutter removed (was 10 — empty black strip at left edge)
 const PLOT_TOP = 10;
 const DEFAULT_Y_COL_W = 60;          // fallback when yColW=0 (auto)
 const PANEL_GAP = 4;                  // vertical gap between adjacent active panels
@@ -21125,6 +21131,16 @@ const CEGL = (() => {
         return { prog: p, uRes: u('uRes'), uDpr: u('uDpr'), uHalfW: u('uHalfW'), uDashA: u('uDashA'), uDashB: u('uDashB'), uStencil: u('uStencil') };   // V542-exp
     }
 
+    function _compileP(gl, vsSrc, fsSrc, pending) {   // V549-exp: parallel-compile variant — no sync status queries; uniforms fetched by _pollPending
+        const mk = (type, src) => { const sh = gl.createShader(type); gl.shaderSource(sh, src); gl.compileShader(sh); return sh; };
+        const vs = mk(gl.VERTEX_SHADER, vsSrc), fs = mk(gl.FRAGMENT_SHADER, fsSrc);
+        const p = gl.createProgram();
+        gl.attachShader(p, vs); gl.attachShader(p, fs); gl.linkProgram(p);
+        const rec = { prog: p, vs, fs, uRes: null, uDpr: null, uHalfW: null, uDashA: null, uDashB: null, uStencil: null };
+        pending.push(rec);
+        return rec;
+    }
+
     const _dashCache = new Map();
     function dashUniforms(dash) {
         if (!dash || !dash.length) return [0, 0, 0, 0, 0, 0, 1, 0];
@@ -21324,6 +21340,7 @@ const CEGL = (() => {
             this._live = true;
         }
         _tainted(forStroke) {
+            if (!this._gl || !this._gl._ready || this._gl.dead) return true;   // V549-exp: shaders pending / context lost -> verbatim 2D
             const style = forStroke ? this._strokeStyle : this._fillStyle;
             if (typeof style !== 'string') return true;
             if (this._shadowBlur > 0) return true;
@@ -21746,10 +21763,22 @@ const CEGL = (() => {
             this._st = new Float32Array(4096); this._ss = new Float32Array(1024); this._stN = 0;
             this._segXY = new Float32Array(1024); this._segSpan = new Int32Array(1024);
             this._lineCache = new Map();   // V524-exp: tessellation cache
-            this._pLine = _compile(gl, LINE_VS, LINE_FS);
-            this._pRect = _compile(gl, RECT_VS, RECT_FS);
-            this._pDisc = _compile(gl, DISC_VS, DISC_FS);
-            this._pTri = _compile(gl, TRI_VS, TRI_FS);
+            this._compileExt = null; this._pending = null; this._pendingSince = 0;   // V549-exp
+            try { this._compileExt = gl.getExtension('KHR_parallel_shader_compile'); } catch (_) {}
+            if (this._compileExt) {   // parallel compile — statuses polled in beginFrame/linePath (no startup hitch)
+                const _pend = [];
+                this._pLine = _compileP(gl, LINE_VS, LINE_FS, _pend);
+                this._pRect = _compileP(gl, RECT_VS, RECT_FS, _pend);
+                this._pDisc = _compileP(gl, DISC_VS, DISC_FS, _pend);
+                this._pTri = _compileP(gl, TRI_VS, TRI_FS, _pend);
+                this._pending = _pend; this._pendingSince = performance.now(); this._ready = false;
+            } else {   // sync path (no ext): _compile throws on failure -> attach() catches -> pure 2D
+                this._pLine = _compile(gl, LINE_VS, LINE_FS);
+                this._pRect = _compile(gl, RECT_VS, RECT_FS);
+                this._pDisc = _compile(gl, DISC_VS, DISC_FS);
+                this._pTri = _compile(gl, TRI_VS, TRI_FS);
+                this._ready = true;
+            }
             this._setupBuffers();
             // V526-exp: bind-state cache + one-time GL state + interaction window
             this._curProg = null; this._curVao = null; this._curArrBuf = null; this._curElemBuf = null;
@@ -21835,7 +21864,49 @@ const CEGL = (() => {
                 this._w = wCss; this._h = hCss;
             }
         }
+        _pollDprCap() {   // V551-exp: cap effective DPR at 2 while interacting (2D raster is pixel-bound); restore at rest
+            const want = this._interactNow() ? 2 : Infinity;
+            if (this._dprCapCur === want) return;
+            this._dprCapCur = want;
+            try {
+                const win = this.cv.ownerDocument && this.cv.ownerDocument.defaultView;
+                if (!win) return;
+                const real = win.devicePixelRatio || 1;
+                if (real <= 2) return;   // nothing to cap
+                if (want === 2) win.__ceDprCap = 2; else delete win.__ceDprCap;
+                const par = this.cv.parentElement;
+                if (!par) return;
+                const d = want === 2 ? 2 : real;
+                for (const c of par.querySelectorAll('canvas')) {
+                    if (c.classList.contains('gl-canvas') || c.classList.contains('gl-overlay-canvas')) continue;
+                    const r = c.getBoundingClientRect();
+                    if (!r.width || !r.height) continue;
+                    const W = Math.round(r.width * d), H = Math.round(r.height * d);
+                    if (c.width !== W || c.height !== H) { c.width = W; c.height = H; const g2 = c.getContext('2d'); if (g2) g2.setTransform(d, 0, 0, d, 0, 0); }
+                }
+            } catch (_) {}
+        }
+        _pollPending() {   // V549-exp: KHR_parallel_shader_compile completion poll (cheap no-op when ready)
+            const pend = this._pending;
+            if (!pend) return;
+            const gl = this.gl, ext = this._compileExt;
+            if (performance.now() - this._pendingSince <= 2500) {
+                for (let i = 0; i < pend.length; i++) if (!gl.getProgramParameter(pend[i].prog, ext.COMPLETION_STATUS_KHR)) return;
+            }   // else: wedged-driver safety — validation queries below block until done
+            for (let i = 0; i < pend.length; i++) {
+                const r = pend[i];
+                if (!gl.getProgramParameter(r.prog, gl.LINK_STATUS) || !gl.getShaderParameter(r.vs, gl.COMPILE_STATUS) || !gl.getShaderParameter(r.fs, gl.COMPILE_STATUS)) { this.dead = true; this._pending = null; return; }
+                r.uRes = gl.getUniformLocation(r.prog, 'uRes'); r.uDpr = gl.getUniformLocation(r.prog, 'uDpr');
+                r.uHalfW = gl.getUniformLocation(r.prog, 'uHalfW'); r.uDashA = gl.getUniformLocation(r.prog, 'uDashA');
+                r.uDashB = gl.getUniformLocation(r.prog, 'uDashB'); r.uStencil = gl.getUniformLocation(r.prog, 'uStencil');
+            }
+            this._pending = null;
+            this._ready = true;
+        }
         beginFrame() {
+            this._pollPending();   // V549-exp
+            { const _hid = (this._interactNow() || !this._ready || this.dead) ? 'hidden' : '';   // V550-exp: skip composite of blank GL layer on 2D-routed frames
+              if (this._visCache !== _hid) { this._visCache = _hid; if (this.cv.style) this.cv.style.visibility = _hid; } }
             const gl = this.gl;
             if (this.cv.width === 0 || this.cv.height === 0) {
                 const r = this.cv.getBoundingClientRect();
@@ -21969,39 +22040,27 @@ const CEGL = (() => {
             // V541-exp: Skia-faithful fill — segment rects (butt ends at vertices realize
             //   HandleInnerJoin's pivot contour) + OUTER join only. No inner plunge.
             const _om = hw + _pad;
-            const _cr = col[0], _cg = col[1], _cb = col[2], _ca = col[3];   // V545-exp: inlined emission (was _emitVert x3-4 + bounds check per vert)
-            const _tri = (x1, y1, sd1, x2, y2, sd2, x3, y3, sd3, sa) => {
-                const o = this._lvN;
-                if (o + 24 > this._lv.length) this._lv = this._ensure(this._lv, (o + 24) * 2);
-                const v = this._lv, b = o >> 3;
-                v[o] = x1; v[o+1] = y1; v[o+2] = sd1; v[o+3] = sa; v[o+4] = _cr; v[o+5] = _cg; v[o+6] = _cb; v[o+7] = _ca;
-                v[o+8] = x2; v[o+9] = y2; v[o+10] = sd2; v[o+11] = sa; v[o+12] = _cr; v[o+13] = _cg; v[o+14] = _cb; v[o+15] = _ca;
-                v[o+16] = x3; v[o+17] = y3; v[o+18] = sd3; v[o+19] = sa; v[o+20] = _cr; v[o+21] = _cg; v[o+22] = _cb; v[o+23] = _ca;
-                this._lvN = o + 24;
-                if (this._ixN + 3 > this._ix.length) this._ix = this._ensure(this._ix, this._ixN + 65536);
-                const ix = this._ix; ix[this._ixN] = b; ix[this._ixN + 1] = b + 1; ix[this._ixN + 2] = b + 2; this._ixN += 3;
-            };
-            const _quad = (x1, y1, sd1, s1, x2, y2, sd2, s2, x3, y3, sd3, s3, x4, y4, sd4, s4) => {
-                const o = this._lvN;
-                if (o + 32 > this._lv.length) this._lv = this._ensure(this._lv, (o + 32) * 2);
-                const v = this._lv, b = o >> 3;
-                v[o] = x1; v[o+1] = y1; v[o+2] = sd1; v[o+3] = s1; v[o+4] = _cr; v[o+5] = _cg; v[o+6] = _cb; v[o+7] = _ca;
-                v[o+8] = x2; v[o+9] = y2; v[o+10] = sd2; v[o+11] = s2; v[o+12] = _cr; v[o+13] = _cg; v[o+14] = _cb; v[o+15] = _ca;
-                v[o+16] = x3; v[o+17] = y3; v[o+18] = sd3; v[o+19] = s3; v[o+20] = _cr; v[o+21] = _cg; v[o+22] = _cb; v[o+23] = _ca;
-                v[o+24] = x4; v[o+25] = y4; v[o+26] = sd4; v[o+27] = s4; v[o+28] = _cr; v[o+29] = _cg; v[o+30] = _cb; v[o+31] = _ca;
-                this._lvN = o + 32;
-                if (this._ixN + 6 > this._ix.length) this._ix = this._ensure(this._ix, this._ixN + 65536);
-                const ix = this._ix;
-                ix[this._ixN] = b; ix[this._ixN + 1] = b + 1; ix[this._ixN + 2] = b + 2;
-                ix[this._ixN + 3] = b + 1; ix[this._ixN + 4] = b + 3; ix[this._ixN + 5] = b + 2;
-                this._ixN += 6;
-            };
+            const _cr = col[0], _cg = col[1], _cb = col[2], _ca = col[3];   // V550-exp: quad/tri emission inlined at call sites below (no closure calls)
             for (let i = 0; i < m - 1; i++) {
                 const ox = -DY[i] * _om, oy = DX[i] * _om;
                 let ax = px[i], ay = py[i], bx = px[i + 1], by = py[i + 1];
                 if (i === 0 && cap === 'square') { ax -= DX[i] * hw; ay -= DY[i] * hw; }
                 if (i === m - 2 && cap === 'square') { bx += DX[i] * hw; by += DY[i] * hw; }
-                _quad(ax + ox, ay + oy, _sv, LN[i], ax - ox, ay - oy, -_sv, LN[i], bx + ox, by + oy, _sv, LN[i + 1], bx - ox, by - oy, -_sv, LN[i + 1]);
+                {   // V550-exp: segment quad (inlined _quad)
+                    const o = this._lvN;
+                    if (o + 32 > this._lv.length) this._lv = this._ensure(this._lv, (o + 32) * 2);
+                    const v = this._lv, b = o >> 3, s0 = LN[i], s1 = LN[i + 1];
+                    v[o] = ax + ox; v[o+1] = ay + oy; v[o+2] = _sv; v[o+3] = s0; v[o+4] = _cr; v[o+5] = _cg; v[o+6] = _cb; v[o+7] = _ca;
+                    v[o+8] = ax - ox; v[o+9] = ay - oy; v[o+10] = -_sv; v[o+11] = s0; v[o+12] = _cr; v[o+13] = _cg; v[o+14] = _cb; v[o+15] = _ca;
+                    v[o+16] = bx + ox; v[o+17] = by + oy; v[o+18] = _sv; v[o+19] = s1; v[o+20] = _cr; v[o+21] = _cg; v[o+22] = _cb; v[o+23] = _ca;
+                    v[o+24] = bx - ox; v[o+25] = by - oy; v[o+26] = -_sv; v[o+27] = s1; v[o+28] = _cr; v[o+29] = _cg; v[o+30] = _cb; v[o+31] = _ca;
+                    this._lvN = o + 32;
+                    if (this._ixN + 6 > this._ix.length) this._ix = this._ensure(this._ix, this._ixN + 65536);
+                    const ix = this._ix;
+                    ix[this._ixN] = b; ix[this._ixN + 1] = b + 1; ix[this._ixN + 2] = b + 2;
+                    ix[this._ixN + 3] = b + 1; ix[this._ixN + 4] = b + 3; ix[this._ixN + 5] = b + 2;
+                    this._ixN += 6;
+                }
                 if (i > 0) {   // outer join at vertex i
                     const crs = DX[i - 1] * DY[i] - DY[i - 1] * DX[i];
                     if (join === 'round') {
@@ -22018,7 +22077,15 @@ const CEGL = (() => {
                             if (_scale > miterLim) _bevel = true;
                         }
                         if (_bevel) {
-                            _tri(Ax, Ay, sgn, Bx, By, sgn, px[i], py[i], 0, LN[i]);
+                            { const o = this._lvN;   // V550-exp: bevel tri (inlined _tri)
+                              if (o + 24 > this._lv.length) this._lv = this._ensure(this._lv, (o + 24) * 2);
+                              const v = this._lv, b = o >> 3, sa = LN[i];
+                              v[o] = Ax; v[o+1] = Ay; v[o+2] = sgn; v[o+3] = sa; v[o+4] = _cr; v[o+5] = _cg; v[o+6] = _cb; v[o+7] = _ca;
+                              v[o+8] = Bx; v[o+9] = By; v[o+10] = sgn; v[o+11] = sa; v[o+12] = _cr; v[o+13] = _cg; v[o+14] = _cb; v[o+15] = _ca;
+                              v[o+16] = px[i]; v[o+17] = py[i]; v[o+18] = 0; v[o+19] = sa; v[o+20] = _cr; v[o+21] = _cg; v[o+22] = _cb; v[o+23] = _ca;
+                              this._lvN = o + 24;
+                              if (this._ixN + 3 > this._ix.length) this._ix = this._ensure(this._ix, this._ixN + 65536);
+                              const ix = this._ix; ix[this._ixN] = b; ix[this._ixN + 1] = b + 1; ix[this._ixN + 2] = b + 2; this._ixN += 3; }
                         } else {
                             // V542-exp: better-than-Skia outer tip — soft density bound (inner fill untouched)
                             const _td = hw * _scale;
@@ -22028,8 +22095,21 @@ const CEGL = (() => {
                             const _rr = _td / _bound, _rr2 = _rr * _rr;
                             const _tdE = _td / Math.sqrt(Math.sqrt(1 + _rr2 * _rr2));   // V545-exp: pow->sqrt^2, same curve
                             const Tx = px[i] + sgn * (mx / ml) * _tdE, Ty = py[i] + sgn * (my / ml) * _tdE;
-                            _tri(Ax, Ay, sgn, Tx, Ty, sgn, px[i], py[i], 0, LN[i]);
-                            _tri(Tx, Ty, sgn, Bx, By, sgn, px[i], py[i], 0, LN[i]);
+                            { const o = this._lvN;   // V550-exp: miter tris (inlined _tri x2)
+                              if (o + 48 > this._lv.length) this._lv = this._ensure(this._lv, (o + 48) * 2);
+                              const v = this._lv, b = o >> 3, sa = LN[i];
+                              v[o] = Ax; v[o+1] = Ay; v[o+2] = sgn; v[o+3] = sa; v[o+4] = _cr; v[o+5] = _cg; v[o+6] = _cb; v[o+7] = _ca;
+                              v[o+8] = Tx; v[o+9] = Ty; v[o+10] = sgn; v[o+11] = sa; v[o+12] = _cr; v[o+13] = _cg; v[o+14] = _cb; v[o+15] = _ca;
+                              v[o+16] = px[i]; v[o+17] = py[i]; v[o+18] = 0; v[o+19] = sa; v[o+20] = _cr; v[o+21] = _cg; v[o+22] = _cb; v[o+23] = _ca;
+                              v[o+24] = Tx; v[o+25] = Ty; v[o+26] = sgn; v[o+27] = sa; v[o+28] = _cr; v[o+29] = _cg; v[o+30] = _cb; v[o+31] = _ca;
+                              v[o+32] = Bx; v[o+33] = By; v[o+34] = sgn; v[o+35] = sa; v[o+36] = _cr; v[o+37] = _cg; v[o+38] = _cb; v[o+39] = _ca;
+                              v[o+40] = px[i]; v[o+41] = py[i]; v[o+42] = 0; v[o+43] = sa; v[o+44] = _cr; v[o+45] = _cg; v[o+46] = _cb; v[o+47] = _ca;
+                              this._lvN = o + 48;
+                              if (this._ixN + 6 > this._ix.length) this._ix = this._ensure(this._ix, this._ixN + 65536);
+                              const ix = this._ix;
+                              ix[this._ixN] = b; ix[this._ixN + 1] = b + 1; ix[this._ixN + 2] = b + 2;
+                              ix[this._ixN + 3] = b + 3; ix[this._ixN + 4] = b + 4; ix[this._ixN + 5] = b + 5;
+                              this._ixN += 6; }
                         }
                     }
                 }
@@ -22047,6 +22127,8 @@ const CEGL = (() => {
          *         alphaMul } → false if color unparsable (caller 2D-fallbacks).
          */
         linePath(xy, spans, spanCount, opts) {
+            this._pollPending();   // V549-exp
+            if (!this._ready || this.dead) return false;   // V549-exp: shaders pending / context lost -> caller 2D-fallbacks
             let col = opts.color;
             if (typeof col === 'string') col = parseColor(col);
             if (!col) return false;
@@ -22511,7 +22593,7 @@ class LineRenderer {
         //   w/ bevel clamp, arc-length dashes). Gaps split subpaths natively
         //   (no clip dance). Falls through to the 2D path on any color miss.
         const _gl = CEGL.fromCtx(ctx);
-        if (_gl && !_gl._interactNow()) {   // V529-exp: mid-gesture dashed/solid series lines go 2D (per-frame split+tessellate juddered)
+        if (_gl && _gl._ready && !_gl._interactNow()) {   // V529-exp: mid-gesture dashed/solid series lines go 2D (per-frame split+tessellate juddered); V549-exp: _ready gate (pending compile -> 2D path below)
             const _col = CEGL.parseColor(color);
             if (_col) {
                 const _ga = ctx.globalAlpha != null ? ctx.globalAlpha : 1;
@@ -49109,7 +49191,7 @@ class MainRenderer {
 
     _grid(ctx, layout, xScale, yScales, ticks, pxRound) {
         // V522-exp: WebGL2 grid — 5 segment batches (incl. dashed day lines).
-        if (this._gl && !this._gl._interactNow()) {   // V529-exp: mid-gesture → 2D grid below
+        if (this._gl && this._gl._ready && !this._gl._interactNow()) {   // V529-exp: mid-gesture → 2D grid below; V549-exp: _ready gate
             const gl = this._gl;
             const segH = [], segV = [], segM = [], segY = [], segD = [];
             for (const pId in layout.panels) {
@@ -72322,7 +72404,7 @@ class CanvasLifecycle {
                 clampedW: w, clampedH: h,
             });
         }
-        const dpr  = window.devicePixelRatio || 1;
+        const dpr  = Math.min(window.devicePixelRatio || 1, (typeof window !== 'undefined' && window.__ceDprCap) || Infinity);   // V551-exp: honor gesture DPR cap
         // Invalidate label cache — canvas context changes on resize may
         // affect measureText results (font rendering, DPR transform)
         labelCache.clear();
@@ -72553,6 +72635,7 @@ class EngineRendering {
         //   Fix: after render(), if dirty flags are still set (meaning
         //   render() skipped some work), request another frame. This ensures
         //   the chart catches up after tab reactivation.
+        try { if (this._gl && this._gl._pollDprCap) this._gl._pollDprCap(); } catch (_) {}   // V551-exp: gesture DPR cap poll (before render)
         try {
             this.render();
         } catch (err) {
@@ -116990,6 +117073,7 @@ const NumericKeypad = (() => {
     let meta = { min: NaN, max: NaN, step: 1, label: 'Value' };
     let ui = {};              // cached sub-elements
     let domObserver = null;   // watches input removal (modal close / rerender)
+    let padDownAt = 0;        // V546-kb: last genuine pointerdown inside the pad (0 = none since open)
 
     // ── CSS (injected once) ──
     const injectCss = (() => {
@@ -117151,6 +117235,10 @@ const NumericKeypad = (() => {
         return (inp.placeholder || 'Value');
     };
 
+    // V546-kb: stray-click predicate — a pointer click is stray when no
+    //   genuine pointerdown inside the pad preceded it since the pad opened.
+    const strayClick = (e) => e.detail > 0 && !(padDownAt && Date.now() - padDownAt < 5000);
+
     // ── DOM ──
     const build = () => {
         injectCss();
@@ -117192,14 +117280,16 @@ const NumericKeypad = (() => {
         ui.hint = pad.querySelector('.vk-hint');
         document.body.appendChild(pad);
 
-        ui.closeBtn.addEventListener('click', () => VK.cancel());   // V338: ✕ undoes the live-mirrored draft
+        ui.closeBtn.addEventListener('click', (e) => { if (strayClick(e)) return; padDownAt = 0; VK.cancel(); });   // V546-kb guard; V338: ✕ undoes the live-mirrored draft
 
         // One click delegation for every key button — grid keys AND the ⌫
         // beside the readout (the ✕ has no data-k and is skipped).
         pad.addEventListener('click', (e) => {
             const b = e.target.closest('button');
             if (!b || !b.dataset.k) return;
-            if (suppressKey === b.dataset.k && Date.now() < suppressUntil) { suppressKey = null; suppressUntil = 0; return; }  // acted on pointerdown already (V495 timestamp window)
+            if (suppressKey === b.dataset.k && Date.now() < suppressUntil) { suppressKey = null; suppressUntil = 0; padDownAt = 0; return; }  // acted on pointerdown already (V495 timestamp window)
+            if (strayClick(e)) return;   // V546-kb: release-click of the press that opened the pad (no genuine pad pointerdown preceded it)
+            padDownAt = 0;               // V546-kb: consume — the next click needs its own pointerdown
             VK.press(b.dataset.k);
         });
 
@@ -117207,6 +117297,7 @@ const NumericKeypad = (() => {
         // auto-repeat while held (long-press); the click that follows the
         // release is suppressed, so a quick tap is exactly one action.
         pad.addEventListener('pointerdown', (e) => {
+            padDownAt = Date.now();   // V546-kb: arm the click guard (genuine press inside the pad)
             const b = e.target.closest('button');
             const k = b && b.dataset.k;
             if (!k || !REPEATABLE[k]) return;
@@ -117214,6 +117305,8 @@ const NumericKeypad = (() => {
             VK.press(k);
             startHold(b);
         });
+
+        pad.addEventListener('mousedown', () => { padDownAt = Date.now(); });   // V546-kb: legacy arming (no Pointer Events)
 
         // Holding a touch key can raise the context menu / callout — kill
         // it inside the pad (CSS sets -webkit-touch-callout: none too).
@@ -117257,6 +117350,7 @@ const NumericKeypad = (() => {
         orig = String(inp.value != null ? inp.value : '');
         buf = orig;
         dirty = false;
+        padDownAt = 0;   // V546-kb: disarmed until a genuine press inside the pad
         build();
         ui.title.textContent = meta.label;
         ui.title.title = meta.label;
@@ -179219,7 +179313,8 @@ window.__dslTabsV376 = (function () {
             //   чейнов». Chains are DISTRIBUTED over shards (_labDistribute-
             //   Chains), so chains=8 still runs 8 chains on hw−1 shards with
             //   the same total eval throughput — the main thread just breathes.
-            const workers = Math.max(1, hw - 1);
+            let workers = Math.max(1, hw - 1);
+            try { if (window.matchMedia && window.matchMedia('(pointer: coarse)').matches) workers = Math.min(workers, hw >= 8 ? 3 : 2); } catch (_) {}   // V552: phones — hw counts E-cores; hw-1 shards saturate the P-cores and starve the chart while Invent runs in background
             return Math.max(1, Math.min(16, workers, byBudget, Math.max(1, chains | 0)));   // V401 — 8 → 16
         }
         function _uindTexts508() {   // V508 — registered composite def texts for lab workers (ships only when custInd is on)
@@ -180092,12 +180187,48 @@ window.__dslTabsV376 = (function () {
             try {
                 RT.paused = !RT.paused;
                 const _job509 = RT.job || pjob;
-                if (_job509 && _job509.pool) _job509.pool.broadcast({ type: 'lab_pause', payload: { paused: RT.paused } });
-                else if (RT.jobSingle && RT.jobSingle.setPaused) RT.jobSingle.setPaused(RT.paused);
+                if (_job509 && _job509.pool) _job509.pool.broadcast({ type: 'lab_pause', payload: { paused: !!(RT.paused || _gestureHold) } });   // V552: combined with gesture-hold
+                else if (RT.jobSingle && RT.jobSingle.setPaused) RT.jobSingle.setPaused(!!(RT.paused || _gestureHold));   // V552
                 _labSetButtons(RT.status === 'running');
                 RT.notify();
             } catch (_) {}
         };
+
+        // V552 — GESTURE-HOLD: while the user drags/pinches/wheels the CHART,
+        //   the shards park on the V509 cooperative pause (zero CPU in the
+        //   park loop) so pan/zoom keeps every core; board/progress DOM
+        //   writes defer (RT keeps aggregating) to one trailing repaint.
+        let _gestureHold = false, _gestureOffT = null;
+        const _gPtrs = new Set();
+        const _gestureBroadcast = () => {
+            const paused = !!(RT.paused || _gestureHold);
+            try {
+                const _job = RT.job || pjob;
+                if (_job && _job.pool) _job.pool.broadcast({ type: 'lab_pause', payload: { paused } });
+                else if (RT.jobSingle && RT.jobSingle.setPaused) RT.jobSingle.setPaused(paused);
+            } catch (_) {}
+        };
+        const _gestureOn = () => {
+            if (_gestureOffT) { clearTimeout(_gestureOffT); _gestureOffT = null; }
+            if (!_gestureHold) { _gestureHold = true; try { window.__ceGestureHold = true; } catch (_) {} _gestureBroadcast(); }
+        };
+        const _gestureOff = () => {
+            if (!_gestureHold || _gPtrs.size > 0) return;
+            if (_gestureOffT) clearTimeout(_gestureOffT);
+            _gestureOffT = setTimeout(() => {
+                _gestureOffT = null; _gestureHold = false;
+                try { window.__ceGestureHold = false; } catch (_) {}
+                _gestureBroadcast();
+                try { _syncFromRT(); } catch (_) {}   // trailing repaint (board + progress)
+            }, 250);
+        };
+        try {
+            window.addEventListener('pointerdown', (e) => { _gPtrs.add(e.pointerId); _gestureOn(); }, { passive: true, capture: true });
+            const _gEnd = (e) => { _gPtrs.delete(e.pointerId); _gestureOff(); };
+            window.addEventListener('pointerup', _gEnd, { passive: true, capture: true });
+            window.addEventListener('pointercancel', _gEnd, { passive: true, capture: true });
+            window.addEventListener('wheel', () => { _gestureOn(); _gestureOff(); }, { passive: true, capture: true });
+        } catch (_) {}
 
         // board row actions (delegation — the board re-renders)
         out.addEventListener('click', (ev) => {
@@ -180186,6 +180317,7 @@ window.__dslTabsV376 = (function () {
             //   tab fires the visibilitychange kick which redraws once from
             //   the fresh RT state.
             if (typeof document !== 'undefined' && document.hidden) return;
+            try { if (window.__ceGestureHold) return; } catch (_) {}   // V552: defer DOM writes during chart gestures (trailing repaint on release)
             // V402: the header line follows the run — locked to the run's
             //   own symbol/tf while it lives, back to the chart when idle.
             try { if (window.__dslLabSyncSrcV402) window.__dslLabSyncSrcV402(); } catch (_) {}
