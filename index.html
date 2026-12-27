@@ -1,4 +1,6 @@
 <!DOCTYPE html>
+<!-- V559 — СГЕНЕРИРОВАННЫЙ MACD НЕ ПОПАДАЛ В ПРЕСЕТ: маппер temp-layout скипал любой вызов индикатора со строковым аргументом, а генератор Лабы эмитит MTF-формы вида macd(12, 26, 9, "1h").line — макд (и любой rsi/ema/… с суффиксом ТФ) молча выпадал из пресета. Кирпичи чарта anchorTimeframe поддерживают (проверено: якорный MACD на 4H рендерится), поэтому TF-строка теперь маппится в cfg.anchorTimeframe; не-TF строки и конфликтующие ТФ по-прежнему честный skip. -->
+<!-- V558 — ЛИНИИ EMA И ЕМУ ПОДОБНЫХ «ЕСТЬ В СПИСКЕ, НО НЕ ВИДНЫ» ПОСЛЕ ПРЕСЕТА ЧЕРЕЗ СТРАТЕГИЮ (иногда; смена ассета не лечит, перезагрузка лечит): MA/Osc-кирпичи читают значения из Derived-последовательности series.js, привязанной к closeSeq стора на момент создания. Derived, созданный на старой/пустой/осиротевшей родительской последовательности (гонка свитча символа/TF или препенда), вечно отдаёт NaN; гард V81 сравнивал только _version+длину — новый DataStore легко даёт те же числа (потолок фетча 1000 баров) → отравленный Derived живёт дальше, а fast-path compute() кэширует NaN-результат по (count, version, mutation). Фикс: гард идентичности родителя (_derivedParent) + sanity-проверка хвоста с фолбэком в batch-математику в самих кирпичах + вотчер-самовосстановление в finally _applySnapshot (покрывает любой путь применения пресета; редакторный ▶+📐 раньше не покрывался вовсе). -->
 <!-- V557-exp — СВЕЧИ+БАРЫ ОБЪЁМА ПРОПАДАЮТ ПРИ ПАНЕ/ЗУМЕ С ПЕРВОГО ДВИЖЕНИЯ, ЛИНИИ ЖИВЫ (реальный корень, V556 был мимо): свечи в покое рисуются напрямую в GL инстансингом (bulk-writer через CEGL.fromCtx), а V550 beginFrame() прячет GL-канвас на 2D-роутнутых кадрах взаимодействия. Шим ведёт линии в 2D — они живут; три bulk-writer'а (CandlestickRenderer, VolumeRenderer, OhlcBarRenderer) гейтились только `if (_gl)` и  во время жеста писали в скрытый канвас, 2D-фолбэк не запускался. Фикс: тот же гейт, что у LineRenderer/_grid — _gl._ready && !_gl._interactNow(); на жесте/pending свечи и бары идут в доказанный 2D-путь. -->
 <!-- V556 — СВЕЧИ+ОБЪЁМЫ ПРОПАДАЮТ ПРИ ПАНЕ/ЗУМЕ, ЛИНИИ ЖИВЫ (возврат V553-класса бага): CanvasLifecycle.resize() безусловно присваивал canvas.width/height — а это стирает канвас даже при ТОМ ЖЕ размере; resize вызывается из ResizeObserver/visualViewport/поллинга высоты ОТДЕЛЬНЫМИ тасками, и на занятом устройстве композит успевает показать стёртую подложку до следующего rAF. GL-resize такой гвард имел — потому линии и жили. Фикс: присваивать размер только при фактическом изменении. -->
 <!-- V555 — СТРАТЕГИЮ НА DONCHIAN НЕ ОТОБРАЗИТЬ: «индикаторы не показываются, остаются старые». Маппер temp-layout знал только написание donchian(n); Lab-форма donchian_break — highest(h[-1],n)/lowest(l[-1],m) в above/below_zone, шаблона и breakout_n — breakout(n)/breakdown(m) — давала НОЛЬ индикаторов → автопубликация молча пропускалась. Фикс 1: маппер строит donchian-кирпич из этих форм (семантика канала та же). Фикс 2: кнопка ▶+📐 грузила любой найденный temp-слот — при пропуске автопубликации применялся СТАРЫЙ пресет; теперь слот доверяется только если опубликован для ЭТОГО кода. -->
@@ -30719,9 +30721,9 @@ function createMABrick(spec) {
                 // V81-derived-fix: also invalidate if derived length doesn't
                 //   match parent length (catches race during prependPoints).
                 const _parentLen = closeSeq.length;
-                if (this._derivedSeq && (this._derivedDataVersion !== dataVersion || this._derivedSeq.length !== _parentLen)) {
+                if (this._derivedSeq && (this._derivedDataVersion !== dataVersion || this._derivedSeq.length !== _parentLen || this._derivedParent !== closeSeq)) {   // V558: parent-identity guard — a Derived bound to a swapped store's closeSeq must never survive (version+length collisions across DataStore instances kept it alive: EMA lines in the list but invisible, asset switch no cure, reload cure)
                     if (this._derivedSeq.dispose) this._derivedSeq.dispose();
-                    this._derivedSeq = null;
+                    this._derivedSeq = null; this._derivedParent = null;
                 }
                 this._derivedDataVersion = dataVersion;
 
@@ -30740,6 +30742,7 @@ function createMABrick(spec) {
                             const parents = volSeq ? [highSeq, lowSeq, closeSeq, volSeq] : [highSeq, lowSeq, closeSeq];
                             this._derivedSeq = derive(closeSeq, parents, indSpec);
                             this._derivedKey = paramKey;
+                            this._derivedParent = closeSeq;   // V558
                         }
                     } catch (e) {
                         if (!spec.__jsSpecFailedOnce) { spec.__jsSpecFailedOnce = true; try { console.warn('[GeneratedMABrick] ' + spec.type + ' seriesJsMultiSpec threw once — batch maFn fallback', e && e.message); } catch (_) {} }
@@ -30750,8 +30753,18 @@ function createMABrick(spec) {
                 if (this._derivedSeq && this._derivedSeq.length >= count) {
                     const line = new Float64Array(count);
                     for (let i = 0; i < count; i++) line[i] = this._derivedSeq.read(i);
-                    this._computed = { line, count, visibleRange };
-                    return this._computed;
+                    {   // V558 sanity: a poisoned Derived (bound to a swapped/empty parent) reads all-NaN while the parent itself has finite closes in the same window — drop it and fall through to the batch math below (identical results, always sane). Legit all-NaN lines (parent data NaN too) take the healthy branch untouched.
+                        let _lf558 = 0, _pf558 = 0;
+                        const _w0558 = Math.max(0, count - 512);
+                        for (let _i558 = _w0558; _i558 < count; _i558++) { if (isFinite(line[_i558])) _lf558++; try { if (isFinite(closeSeq.read(_i558))) _pf558++; } catch (_) {} }
+                        if (count >= 64 && _lf558 === 0 && _pf558 >= 8) {
+                            if (this._derivedSeq.dispose) { try { this._derivedSeq.dispose(); } catch (_) {} }
+                            this._derivedSeq = null; this._derivedKey = null; this._derivedParent = null;
+                        } else {
+                            this._computed = { line, count, visibleRange };
+                            return this._computed;
+                        }
+                    }
                 }
             }
 
@@ -30781,9 +30794,9 @@ function createMABrick(spec) {
                 //   Derived isn't recreated (same _version). Checking length
                 //   mismatch catches this case and forces recreation.
                 const _parentLen = closeSeq.length;
-                if (this._derivedSeq && (this._derivedDataVersion !== dataVersion || this._derivedSeq.length !== _parentLen)) {
+                if (this._derivedSeq && (this._derivedDataVersion !== dataVersion || this._derivedSeq.length !== _parentLen || this._derivedParent !== closeSeq)) {   // V558: parent-identity guard — a Derived bound to a swapped store's closeSeq must never survive (version+length collisions across DataStore instances kept it alive: EMA lines in the list but invisible, asset switch no cure, reload cure)
                     if (this._derivedSeq.dispose) this._derivedSeq.dispose();
-                    this._derivedSeq = null;
+                    this._derivedSeq = null; this._derivedParent = null;
                 }
                 this._derivedDataVersion = dataVersion;
 
@@ -30795,6 +30808,7 @@ function createMABrick(spec) {
                         if (indSpec) {
                             this._derivedSeq = derive(closeSeq, [closeSeq], indSpec);
                             this._derivedKey = paramKey;
+                            this._derivedParent = closeSeq;   // V558
                         }
                     } catch (e) {
                         if (!spec.__jsSpecFailedOnce) { spec.__jsSpecFailedOnce = true; try { console.warn('[GeneratedMABrick] ' + spec.type + ' seriesJsSpec threw once — batch maFn fallback', e && e.message); } catch (_) {} }
@@ -30821,8 +30835,18 @@ function createMABrick(spec) {
                         this._derivedGapLogged = true;
                         setTimeout(() => { this._derivedGapLogged = false; }, 5000);
                     }
-                    this._computed = { line, count, visibleRange };
-                    return this._computed;
+                    {   // V558 sanity: a poisoned Derived (bound to a swapped/empty parent) reads all-NaN while the parent itself has finite closes in the same window — drop it and fall through to the batch math below (identical results, always sane). Legit all-NaN lines (parent data NaN too) take the healthy branch untouched.
+                        let _lf558 = 0, _pf558 = 0;
+                        const _w0558 = Math.max(0, count - 512);
+                        for (let _i558 = _w0558; _i558 < count; _i558++) { if (isFinite(line[_i558])) _lf558++; try { if (isFinite(closeSeq.read(_i558))) _pf558++; } catch (_) {} }
+                        if (count >= 64 && _lf558 === 0 && _pf558 >= 8) {
+                            if (this._derivedSeq.dispose) { try { this._derivedSeq.dispose(); } catch (_) {} }
+                            this._derivedSeq = null; this._derivedKey = null; this._derivedParent = null;
+                        } else {
+                            this._computed = { line, count, visibleRange };
+                            return this._computed;
+                        }
+                    }
                 } else if ((typeof isDevMode === 'function') && isDevMode() && !this._derivedShortLogged) {
                     devLog('[V81-derived-short] ' + spec.type + ' derived too short, falling back to maFn', {
                         indId: this.id, count, derivedLen: this._derivedSeq?.length, dataVersion,
@@ -32316,9 +32340,9 @@ function createOscillatorBrick(spec) {
                 // V81-derived-fix: also invalidate if derived length doesn't
                 //   match parent length (catches race during prependPoints).
                 const _parentLen = closeSeq.length;
-                if (this._derivedSeq && (this._derivedDataVersion !== dataVersion || this._derivedSeq.length !== _parentLen)) {
+                if (this._derivedSeq && (this._derivedDataVersion !== dataVersion || this._derivedSeq.length !== _parentLen || this._derivedParent !== closeSeq)) {   // V558: parent-identity guard — a Derived bound to a swapped store's closeSeq must never survive (version+length collisions across DataStore instances kept it alive: EMA lines in the list but invisible, asset switch no cure, reload cure)
                     if (this._derivedSeq.dispose) this._derivedSeq.dispose();
-                    this._derivedSeq = null;
+                    this._derivedSeq = null; this._derivedParent = null;
                 }
                 this._derivedDataVersion = dataVersion;
 
@@ -32332,6 +32356,7 @@ function createOscillatorBrick(spec) {
                             const parents = volSeq ? [highSeq, lowSeq, closeSeq, volSeq] : [highSeq, lowSeq, closeSeq];
                             this._derivedSeq = derive(closeSeq, parents, indSpec);
                             this._derivedKey = paramKey;
+                            this._derivedParent = closeSeq;   // V558
                         }
                     } catch (e) {
                         if (!spec.__jsSpecFailedOnce) { spec.__jsSpecFailedOnce = true; try { console.warn('[GeneratedOscBrick] ' + spec.type + ' seriesJsMultiSpec threw once — batch fallback', e && e.message); } catch (_) {} }
@@ -32350,8 +32375,18 @@ function createOscillatorBrick(spec) {
                             else line[i] = NaN;
                         }
                     }
-                    this._computed = { line, count, visibleRange };
-                    return this._computed;
+                    {   // V558 sanity: a poisoned Derived (bound to a swapped/empty parent) reads all-NaN while the parent itself has finite closes in the same window — drop it and fall through to the batch math below (identical results, always sane). Legit all-NaN lines (parent data NaN too) take the healthy branch untouched.
+                        let _lf558 = 0, _pf558 = 0;
+                        const _w0558 = Math.max(0, count - 512);
+                        for (let _i558 = _w0558; _i558 < count; _i558++) { if (isFinite(line[_i558])) _lf558++; try { if (isFinite(closeSeq.read(_i558))) _pf558++; } catch (_) {} }
+                        if (count >= 64 && _lf558 === 0 && _pf558 >= 8) {
+                            if (this._derivedSeq.dispose) { try { this._derivedSeq.dispose(); } catch (_) {} }
+                            this._derivedSeq = null; this._derivedKey = null; this._derivedParent = null;
+                        } else {
+                            this._computed = { line, count, visibleRange };
+                            return this._computed;
+                        }
+                    }
                 }
             }
 
@@ -32365,9 +32400,9 @@ function createOscillatorBrick(spec) {
                 // V81-derived-fix: also invalidate if derived length doesn't
                 //   match parent length (catches race during prependPoints).
                 const _parentLen = closeSeq.length;
-                if (this._derivedSeq && (this._derivedDataVersion !== dataVersion || this._derivedSeq.length !== _parentLen)) {
+                if (this._derivedSeq && (this._derivedDataVersion !== dataVersion || this._derivedSeq.length !== _parentLen || this._derivedParent !== closeSeq)) {   // V558: parent-identity guard — a Derived bound to a swapped store's closeSeq must never survive (version+length collisions across DataStore instances kept it alive: EMA lines in the list but invisible, asset switch no cure, reload cure)
                     if (this._derivedSeq.dispose) this._derivedSeq.dispose();
-                    this._derivedSeq = null;
+                    this._derivedSeq = null; this._derivedParent = null;
                 }
                 this._derivedDataVersion = dataVersion;
 
@@ -32378,6 +32413,7 @@ function createOscillatorBrick(spec) {
                         if (indSpec) {
                             this._derivedSeq = derive(closeSeq, [closeSeq], indSpec);
                             this._derivedKey = paramKey;
+                            this._derivedParent = closeSeq;   // V558
                         }
                     } catch (e) {
                         if (!spec.__jsSpecFailedOnce) { spec.__jsSpecFailedOnce = true; try { console.warn('[GeneratedOscBrick] ' + spec.type + ' seriesJsSpec threw once — batch fallback', e && e.message); } catch (_) {} }
@@ -32399,8 +32435,18 @@ function createOscillatorBrick(spec) {
                             else line[i] = NaN;
                         }
                     }
-                    this._computed = { line, count, visibleRange };
-                    return this._computed;
+                    {   // V558 sanity: a poisoned Derived (bound to a swapped/empty parent) reads all-NaN while the parent itself has finite closes in the same window — drop it and fall through to the batch math below (identical results, always sane). Legit all-NaN lines (parent data NaN too) take the healthy branch untouched.
+                        let _lf558 = 0, _pf558 = 0;
+                        const _w0558 = Math.max(0, count - 512);
+                        for (let _i558 = _w0558; _i558 < count; _i558++) { if (isFinite(line[_i558])) _lf558++; try { if (isFinite(closeSeq.read(_i558))) _pf558++; } catch (_) {} }
+                        if (count >= 64 && _lf558 === 0 && _pf558 >= 8) {
+                            if (this._derivedSeq.dispose) { try { this._derivedSeq.dispose(); } catch (_) {} }
+                            this._derivedSeq = null; this._derivedKey = null; this._derivedParent = null;
+                        } else {
+                            this._computed = { line, count, visibleRange };
+                            return this._computed;
+                        }
+                    }
                 }
             }
 
@@ -93110,6 +93156,59 @@ class PresetManager {
             try {
                 const im2 = this._api && this._api._ctx && this._api._ctx.indicatorManager;
                 if (im2 && typeof im2.invalidateCache === 'function') im2.invalidateCache();
+            } catch (_) {}
+            // V558 — line self-heal for EVERY preset apply (the V456 watcher lived only on the board path and stopped after ~5s; the editor run+layout apply had none — EMA-class lines could stay in the preset/list but invisible until reload). Listed+visible bricks whose compute outputs are empty / all-NaN-tailed while the dataset is live get their caches (incl. Derived seqs) dropped and one forced recompute; honest recompute of the same math on the same data. Bounded: first tick at 600ms, every 350ms, at least 3 ticks, continues while sick, hard cap 40 ticks (~15s), max 2 heals per indicator, one watcher at a time.
+            try {
+                if (!this._lineHealArmedV558) {
+                    this._lineHealArmedV558 = true;
+                    const _apiH = this._api;
+                    let _tick558 = 0;
+                    const _healTick = () => {
+                        _tick558++;
+                        let sick = 0;
+                        try {
+                            const engH = (_apiH && _apiH._ctx && _apiH._ctx.engine) || null;
+                            const imH = (engH && engH.indicatorManager) || (_apiH && _apiH._ctx && _apiH._ctx.indicatorManager) || null;
+                            const dsH = engH && engH.dataContext && engH.dataContext.dataStore;
+                            if (imH && dsH && dsH.size >= 30 && typeof imH.getAll === 'function') {
+                                for (const ind of imH.getAll()) {
+                                    if (!ind || ind.visible === false) continue;
+                                    if ((ind._healV558N || 0) >= 2) continue;
+                                    const comp = ind._computed;
+                                    let bad = !comp || comp.count === 0;
+                                    if (!bad && comp.count > 0) {
+                                        for (const _k558 in comp) {
+                                            const arr = comp[_k558];
+                                            if (!arr || !(Array.isArray(arr) || (typeof ArrayBuffer !== 'undefined' && ArrayBuffer.isView(arr)))) continue;
+                                            if (arr.length < 30) continue;
+                                            let fin = false;
+                                            const k0 = Math.max(0, arr.length - 64);
+                                            for (let k = arr.length - 1; k >= k0; k--) { if (isFinite(arr[k])) { fin = true; break; } }
+                                            if (!fin) { bad = true; break; }
+                                        }
+                                    }
+                                    if (bad) {
+                                        sick++;
+                                        ind._healV558N = (ind._healV558N || 0) + 1;
+                                        ind._computed = null;
+                                        ind._computeVersion = -1;
+                                        ind._computeMutation = null;
+                                        ind._computeAnchorVer = null;
+                                        if (ind._derivedSeq) { if (ind._derivedSeq.dispose) { try { ind._derivedSeq.dispose(); } catch (_) {} } ind._derivedSeq = null; ind._derivedKey = null; ind._derivedDataVersion = -1; ind._derivedParent = null; }
+                                        if (ind._zDerived) { if (ind._zDerived.dispose) { try { ind._zDerived.dispose(); } catch (_) {} } ind._zDerived = null; ind._zDataVersion = -1; }
+                                    }
+                                }
+                            }
+                        } catch (_) {}
+                        if (sick > 0) {
+                            try { const im3 = _apiH && _apiH._ctx && _apiH._ctx.indicatorManager; if (im3 && typeof im3.invalidateCache === 'function') im3.invalidateCache(); } catch (_) {}
+                            try { _apiH.markAllDirtyAndRender(); } catch (_) {}
+                        }
+                        if (_tick558 < 40 && (_tick558 < 3 || sick > 0)) setTimeout(_healTick, 350);
+                        else this._lineHealArmedV558 = false;
+                    };
+                    setTimeout(_healTick, 600);
+                }
             } catch (_) {}
             try { this._api.markAllDirtyAndRender(); } catch (_) {}
             try {
@@ -182939,14 +183038,23 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset, ini
                 continue;
             }
             const args = call.args || [];
-            // MTF / mode string argument → the chart brick can't reproduce it
-            // faithfully — EXCEPT avwap, whose string IS the anchor (w/m/y).
-            let hasStr = false;
-            for (const a of args) if (a && a.type === 'String') { hasStr = true; break; }
+            // MTF string argument ("1h" suffix): chart bricks CAN reproduce it
+            // via anchorTimeframe (V559 — macd/rsi/ema (…, "1h") used to be
+            // skipped wholesale, so a generated MACD never reached the preset)
+            // — EXCEPT avwap, whose string IS the anchor (w/m/y). Non-TF
+            // strings (mode words) and conflicting TF strings still skip.
+            let _mtfTf = null, badStr = false;
+            for (const a of args) {
+                if (!a || a.type !== 'String') continue;
+                const _tv = String(a.value || '');
+                if (/^\d{1,4}(s|m|h|d|w|M)$/.test(_tv)) { if (_mtfTf == null) _mtfTf = _tv; else if (_mtfTf !== _tv) badStr = true; }
+                else if (!(_tv === 'w' || _tv === 'm' || _tv === 'y')) badStr = true;
+            }
             const strOk = spec && spec.strArg0 && args[0] && args[0].type === 'String';
-            if (hasStr && !strOk) { addSkip(fname); continue; }
+            if (!strOk && (badStr || (_mtfTf == null && args.some((a) => a && a.type === 'String')))) { addSkip(fname); continue; }
             const cfg = { type: spec ? spec.type : 'candlepatterns' };
             if (spec && spec.fix) { for (const k in spec.fix) cfg[k] = spec.fix[k]; }
+            if (_mtfTf && !strOk && spec) cfg.anchorTimeframe = _mtfTf;   // V559: MTF string arg -> chart-brick anchor TF
             if (isPattern) cfg.pattern = fname;
             if (strOk) cfg[spec.strArg0] = args[0].value;
             let bad = false;
