@@ -1,4 +1,6 @@
 <!DOCTYPE html>
+<!-- V566-exp — УТЕЧКА ПРИ ПЕРЕКЛЮЧЕНИИ ПРЕСЕТА (юзер: «нечто похожее не первый раз пресле переключения»; probe_v566leak замерил: слушатели closeSeq растут с 1 до 18 за 12 применений пресета того же набора индикаторов, индикаторов при этом стабильно 6): Derived-последовательности Bands (_middleSeq/_upperSeq/_lowerSeq + локальный stdSeq), MACD hetero, Stoch, Gap не диспозились при удалении индикатора: подписки push/pop/prepend/evict/rebuild на DataStore-последовательностях жили вечно, каждое переключение пресета добавляло O(N)-зомби-пересчётов на prepend/rebuild; stdSeq в Bands т0тёк в локальной переменной — течь на каждый тик живого фида. Фикс: dispose всех Derived-полей во всех путях (remove / version-change / paramKey-recreate). Математика без изменений. -->
+<!-- V565-exp — ЗАВИСАНИЕ НАМЕРТВО ПРИ ПАНЕ НА ВСЕЙ ИСТОРИИ Gate.io BTC 1d (юзер; probe_v565b замерил): HistoricalPocBrick в log-биннинге (auto при ratio>10 — весь дейли-диапазон) считал Math.log краёв бинов для каждого бара каждого окна (~1.5М логов на пересчёт @3000 баров), пересчёт на каждый тик живого фида — на устройстве это секунды блока главного потока. Фикс: логи краёв бинов раз на окно, логи баров раз на compute, мемо по закрытым данным (count + выборки close + параметры + log-режим). Математика бит-в-бит та же. -->
 <!-- V564-exp — ГРАФИК ЗАЛИПАЕТ НА 1/3 СВЕРХУ СЛЕВА ПОСЛЕ ДОЛГОГО ПРЕБЫВАНИЯ В ДРУГОЙ ВКЛАДКЕ (юзер; лечилось только перезагрузкой; probe_v564size воспроизвел): устаревшие innerWidth/innerHeight (~1/3, bfcache-востановка без resize-события) травили min()-клампы CanvasLifecycle, а 1с-полл считал цель из тех же врущих значений, соглашался с отравьленным лейаутом и не самоизлечивался; полл кроме только высоту — поражения только шириры залипали навсегда. Фикс: полл смотрит обе оси; на dvh-браузерах wrapper-rect авторитетен при абсурдном урезе (> 20% — настоящее V51-переполнение — единицы %); visibilitychange → ресайз при возврате. -->
 <!-- V563-exp — МЫЛО СВЕЧЕЙ/ФИТИЛЕЙ ПРИ НАЖАТИИ ОСТАЛОСЬ ПОСЛЕ V561 (probe_v563b замерил профили): 2D-фолбэк на жесте рисует фитили на дробных координатах без дисайн-снапа и минимума (~2.4 dev px, мягко), GL bulk-writer в idle — снап центров к device-сетке + мин 1 dev px (V527, ~1.7). Фикс: та же обработка в 2D-фоллбэке CandlestickRenderer (webgl-файл, прод не тронут): _snapC центров фитилей/тел/orming, min-width фитиля 1 dev px. -->
 <!-- V562-exp — УДАЛёННЫЕ ИНСТРУМЕНТЫ ВОЗВРАЩАЮТСЯ (юзер: «рогда я их удаляю он все рравно периодически возвращаются»): удаление доходило в хранилище только через 800мс-дебаунс save() + pagehide-флаш. Рёзкая смерть вкладки/процесса внутри этого окна (мобайльный свайп-килл, краш, тердоун превью-ифрейма — pagehide не запускается) оставляла оба хранилища (глобальное + бакет) старыми, и boot-union-merge (глобаль ∪ бакет) восстанавливал удалённое (probe_v562kill2 воспроизведено). Фикс: в _dirty-воронке V177 структурное изменение (objects.size) флашит saveNow() коалесцированно в микротаск; драги/стили на дебаунсе как раньше. -->
@@ -23713,6 +23715,35 @@ class IndicatorBase {
             this._zDerived = null;
             this._zDataVersion = null;
         }
+        // V566: Derived sequences held by specific bricks (Bands
+        //   middle/upper/lower/std, MACD hetero, Stoch, Gap) were never
+        //   disposed on removal — their subscriptions on the DataStore
+        //   sequences (push/pop/prepend/evict/rebuild) lived forever, so
+        //   every preset switch added permanent O(N) zombie recomputes on
+        //   the next prepend/rebuild (probe_v566leak: closeSeq listeners
+        //   1 -> 18 over 12 applies). Dispose them all: explicit fields,
+        //   then a sweep for any Derived-shaped own property (incl. plain
+        //   object containers like RelPerf's bundle).
+        try {
+            const _disp566 = (o) => { try { if (o && typeof o.dispose === 'function') o.dispose(); } catch (_) {} };
+            _disp566(this._macdHetero); this._macdHetero = null;
+            _disp566(this._stochDerived); this._stochDerived = null;
+            _disp566(this._gapDerived); this._gapDerived = null;
+            _disp566(this._middleSeq); this._middleSeq = null;
+            _disp566(this._upperSeq); this._upperSeq = null;
+            _disp566(this._lowerSeq); this._lowerSeq = null;
+            _disp566(this._bandsStdSeq); this._bandsStdSeq = null;
+            const _isDerived566 = (o) => o && typeof o === 'object' && typeof o.dispose === 'function'
+                && Array.isArray(o._unsubs) && Array.isArray(o._parents) && typeof o._step === 'function';
+            for (const _k566 in this) {
+                const _v566 = this[_k566];
+                if (!_v566 || typeof _v566 !== 'object' || Array.isArray(_v566)) continue;
+                if (_isDerived566(_v566)) { _disp566(_v566); this[_k566] = null; }
+                else if (_v566.constructor === Object) {
+                    for (const _k2 in _v566) { if (_isDerived566(_v566[_k2])) _disp566(_v566[_k2]); }
+                }
+            }
+        } catch (_) {}
         // V51-cleanup: other per-brick caches.
         this._knnCache = null;
         this._knnCacheKey = null;
@@ -30729,6 +30760,7 @@ function createMABrick(spec) {
                         const indSpec = spec.seriesJsMultiSpec(n, this.params);
                         if (indSpec) {
                             const parents = volSeq ? [highSeq, lowSeq, closeSeq, volSeq] : [highSeq, lowSeq, closeSeq];
+                            if (this._derivedSeq && this._derivedSeq.dispose) { try { this._derivedSeq.dispose(); } catch (_) {} }   // V566
                             this._derivedSeq = derive(closeSeq, parents, indSpec);
                             this._derivedKey = paramKey;
                             this._derivedParent = closeSeq;   // V558
@@ -30795,6 +30827,7 @@ function createMABrick(spec) {
                     try {
                         const indSpec = spec.seriesJsSpec(n, this.params);
                         if (indSpec) {
+                            if (this._derivedSeq && this._derivedSeq.dispose) { try { this._derivedSeq.dispose(); } catch (_) {} }   // V566
                             this._derivedSeq = derive(closeSeq, [closeSeq], indSpec);
                             this._derivedKey = paramKey;
                             this._derivedParent = closeSeq;   // V558
@@ -31016,6 +31049,7 @@ class MACDBrick extends IndicatorBrick {
                 const slowAlpha = 2 / (this.params.slow + 1);
                 const signalAlpha = 2 / (this.params.signal + 1);
 
+                if (this._macdHetero && this._macdHetero.dispose) this._macdHetero.dispose();   // V566
                 this._macdHetero = derive(closeSeq, [closeSeq], {
                     init: () => ({
                         fast: NaN, slow: NaN, signal: NaN,
@@ -31229,6 +31263,7 @@ class StochasticBrick extends IndicatorBrick {
                 const smooth = !!this.params.smooth;
                 const smoothAlpha = 2 / (dp + 1);
 
+                if (this._stochDerived && this._stochDerived.dispose) this._stochDerived.dispose();   // V566
                 this._stochDerived = derive(closeSeq, [highSeq, lowSeq, closeSeq], {
                     init: () => ({
                         hhBuf: new Float64Array(kp),  // rolling highs
@@ -31404,7 +31439,8 @@ class BandsBrick extends IndicatorBrick {
                 if (this._middleSeq.dispose) this._middleSeq.dispose();
                 if (this._upperSeq && this._upperSeq.dispose) this._upperSeq.dispose();
                 if (this._lowerSeq && this._lowerSeq.dispose) this._lowerSeq.dispose();
-                this._middleSeq = null; this._upperSeq = null; this._lowerSeq = null;
+                if (this._bandsStdSeq && this._bandsStdSeq.dispose) this._bandsStdSeq.dispose();   // V566: stdSeq leaked one-per-tick before
+                this._middleSeq = null; this._upperSeq = null; this._lowerSeq = null; this._bandsStdSeq = null;
             }
             this._bandsDataVersion = dataVersion;
             
@@ -31416,11 +31452,20 @@ class BandsBrick extends IndicatorBrick {
                 const maSpec = this.params.maType === 'ema' 
                     ? Indicators.ema(2 / (maN + 1))
                     : Indicators.sma(maN);
+                // V566: dispose live Deriveds before recreating (a paramKey
+                //   change without a version bump used to overwrite them —
+                //   permanent parent subscriptions / zombie recomputes).
+                if (this._middleSeq && this._middleSeq.dispose) this._middleSeq.dispose();
+                if (this._upperSeq && this._upperSeq.dispose) this._upperSeq.dispose();
+                if (this._lowerSeq && this._lowerSeq.dispose) this._lowerSeq.dispose();
+                if (this._bandsStdSeq && this._bandsStdSeq.dispose) this._bandsStdSeq.dispose();
+                this._middleSeq = null; this._upperSeq = null; this._lowerSeq = null; this._bandsStdSeq = null;
                 this._middleSeq = derive(closeSeq, [closeSeq], maSpec);
                 
                 // STD for band width (only for stdev mode)
                 if (this.params.bandType === 'stdev') {
-                    const stdSeq = derive(closeSeq, [closeSeq], Indicators.std(maN));
+                    this._bandsStdSeq = derive(closeSeq, [closeSeq], Indicators.std(maN));   // V566: stored (was a local const — leaked per version bump)
+                    const stdSeq = this._bandsStdSeq;
                     this._upperSeq = derive(this._middleSeq, [this._middleSeq, stdSeq], {
                         init: () => ({}),
                         step: (s, [m, sd]) => m + mult * sd,
@@ -32343,6 +32388,7 @@ function createOscillatorBrick(spec) {
                         const indSpec = spec.seriesJsMultiSpec(this.params);
                         if (indSpec) {
                             const parents = volSeq ? [highSeq, lowSeq, closeSeq, volSeq] : [highSeq, lowSeq, closeSeq];
+                            if (this._derivedSeq && this._derivedSeq.dispose) { try { this._derivedSeq.dispose(); } catch (_) {} }   // V566
                             this._derivedSeq = derive(closeSeq, parents, indSpec);
                             this._derivedKey = paramKey;
                             this._derivedParent = closeSeq;   // V558
@@ -32400,6 +32446,7 @@ function createOscillatorBrick(spec) {
                     try {
                         const indSpec = spec.seriesJsSpec(this.params);
                         if (indSpec) {
+                            if (this._derivedSeq && this._derivedSeq.dispose) { try { this._derivedSeq.dispose(); } catch (_) {} }   // V566
                             this._derivedSeq = derive(closeSeq, [closeSeq], indSpec);
                             this._derivedKey = paramKey;
                             this._derivedParent = closeSeq;   // V558
@@ -34076,6 +34123,7 @@ class GapDetectorBrick extends IndicatorBrick {
                 // (step writes to it on every push, so brick can read latest snapshot)
                 brickRef._gapState = { gaps: [], prevHigh: NaN, prevLow: NaN };
 
+                if (this._gapDerived && this._gapDerived.dispose) this._gapDerived.dispose();   // V566
                 this._gapDerived = derive(closeSeq, [highSeq, lowSeq, closeSeq, openSeq], {
                     init: () => brickRef._gapState,  // shared ref
                     // 4 parents → step receives [h, l, c, o] array
@@ -36094,6 +36142,29 @@ class HistoricalPocBrick extends IndicatorBrick {
 
         const O = ohlc.open, H = ohlc.high, L = ohlc.low, C = ohlc.close, V = ohlc.vol;
 
+        // V565: closed-data memo — HPOC zones depend only on CLOSED candles
+        //   (the window loop ends at lastClosedIdx = count-1), so live ticks
+        //   (forming-candle updates bumping the ds version) must not recompute
+        //   the full-history scan. Key: count + sampled closes (first / middle /
+        //   last-closed — a new candle or a rewrite of those moves the key) +
+        //   every param this compute reads + the chart log-mode resolution.
+        const _hpocKey565 = [count, lookback, windowBars, stepBars, nodeCount, clusterMult, maxZones, minVolume, useLogBinsCfg, chartIsLog, C[0], C[count - 2], C[(count - 2) >> 1], this.params.showProb, this.params.probHorizon, this.params.probPaths, this.params.probVolLookback, this.params.probDriftMode, this.params.probJumps, this.params.probJumpLambda, this.params.probJumpMean, this.params.probJumpVol, this.params.probMagnetK].join('|');
+        if (this._hpocMemo565 && this._hpocMemo565.key === _hpocKey565) {
+            return { ...this._hpocMemo565.result, visibleRange };
+        }
+        // V565: per-bar logs once per compute. Each bar sits in ~windowBars/stepBars
+        //   windows; Math.log(barLo/barHi) per window*bar in log mode was the
+        //   full-history freeze. min/max of logs == log of min/max (monotonic),
+        //   so values are bit-identical to the per-window computation.
+        const _logO = new Float64Array(count), _logH = new Float64Array(count);
+        const _logL = new Float64Array(count), _logC = new Float64Array(count);
+        for (let i = 0; i < count; i++) {
+            _logO[i] = O[i] > 0 ? Math.log(O[i]) : NaN;
+            _logH[i] = H[i] > 0 ? Math.log(H[i]) : NaN;
+            _logL[i] = L[i] > 0 ? Math.log(L[i]) : NaN;
+            _logC[i] = C[i] > 0 ? Math.log(C[i]) : NaN;
+        }
+
         // ── Slide the window and collect POC levels ──
         // V52-hpoc-fix: stop when remaining bars < windowBars. Previously the
         //   loop condition `winStart + windowBars <= count` already prevented
@@ -36145,6 +36216,13 @@ class HistoricalPocBrick extends IndicatorBrick {
                 }
             }
 
+            // V565: bin-edge logs once per window (were recomputed for every bar)
+            let _logBinLo = null, _logBinHi = null;
+            if (useLog) {
+                _logBinLo = new Float64Array(nodeCount); _logBinHi = new Float64Array(nodeCount);
+                for (let li = 0; li < nodeCount; li++) { _logBinLo[li] = Math.log(binLo[li]); _logBinHi[li] = Math.log(binHi[li]); }
+            }
+
             // Accumulate volume per bin (market-profile overlap method).
             // V55-hpoc-logbins: when useLog, weight overlap by LOG-space
             //   coverage (not linear). Otherwise wide candles dump all their
@@ -36157,12 +36235,12 @@ class HistoricalPocBrick extends IndicatorBrick {
                 const barHi = Math.max(o, c, h);
                 if (barHi <= barLo || barLo <= 0) continue;
                 if (useLog) {
-                    const logBarLo = Math.log(barLo);
-                    const logBarHi = Math.log(barHi);
+                    const logBarLo = Math.min(_logO[i], _logC[i], _logL[i]);   // V565: precomputed per-bar logs (identical values)
+                    const logBarHi = Math.max(_logO[i], _logC[i], _logH[i]);   // V565
                     const logBarRange = logBarHi - logBarLo;
                     for (let li = 0; li < nodeCount; li++) {
-                        const logBinLo = Math.log(binLo[li]);
-                        const logBinHi = Math.log(binHi[li]);
+                        const logBinLo = _logBinLo[li];   // V565: hoisted per window
+                        const logBinHi = _logBinHi[li];   // V565
                         const ovLo = Math.max(logBarLo, logBinLo);
                         const ovHi = Math.min(logBarHi, logBinHi);
                         if (ovHi > ovLo) {
@@ -36431,6 +36509,7 @@ class HistoricalPocBrick extends IndicatorBrick {
             probResults,
             count, visibleRange,
         };
+        this._hpocMemo565 = { key: _hpocKey565, result: this._computed };   // V565: closed-data memo store
         return this._computed;
     }
 
