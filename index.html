@@ -1,4 +1,6 @@
 <!DOCTYPE html>
+<!-- V557-exp — СВЕЧИ+БАРЫ ОБЪЁМА ПРОПАДАЮТ ПРИ ПАНЕ/ЗУМЕ С ПЕРВОГО ДВИЖЕНИЯ, ЛИНИИ ЖИВЫ (реальный корень, V556 был мимо): свечи в покое рисуются напрямую в GL инстансингом (bulk-writer через CEGL.fromCtx), а V550 beginFrame() прячет GL-канвас на 2D-роутнутых кадрах взаимодействия. Шим ведёт линии в 2D — они живут; три bulk-writer'а (CandlestickRenderer, VolumeRenderer, OhlcBarRenderer) гейтились только `if (_gl)` и  во время жеста писали в скрытый канвас, 2D-фолбэк не запускался. Фикс: тот же гейт, что у LineRenderer/_grid — _gl._ready && !_gl._interactNow(); на жесте/pending свечи и бары идут в доказанный 2D-путь. -->
+<!-- V556 — СВЕЧИ+ОБЪЁМЫ ПРОПАДАЮТ ПРИ ПАНЕ/ЗУМЕ, ЛИНИИ ЖИВЫ (возврат V553-класса бага): CanvasLifecycle.resize() безусловно присваивал canvas.width/height — а это стирает канвас даже при ТОМ ЖЕ размере; resize вызывается из ResizeObserver/visualViewport/поллинга высоты ОТДЕЛЬНЫМИ тасками, и на занятом устройстве композит успевает показать стёртую подложку до следующего rAF. GL-resize такой гвард имел — потому линии и жили. Фикс: присваивать размер только при фактическом изменении. -->
 <!-- V555 — СТРАТЕГИЮ НА DONCHIAN НЕ ОТОБРАЗИТЬ: «индикаторы не показываются, остаются старые». Маппер temp-layout знал только написание donchian(n); Lab-форма donchian_break — highest(h[-1],n)/lowest(l[-1],m) в above/below_zone, шаблона и breakout_n — breakout(n)/breakdown(m) — давала НОЛЬ индикаторов → автопубликация молча пропускалась. Фикс 1: маппер строит donchian-кирпич из этих форм (семантика канала та же). Фикс 2: кнопка ▶+📐 грузила любой найденный temp-слот — при пропуске автопубликации применялся СТАРЫЙ пресет; теперь слот доверяется только если опубликован для ЭТОГО кода. -->
 <!-- V554 — ИНВЕНТ В ФОНЕ ЛАГАЕТ ПРИ ПАНЕ, НЕСМОТЯ НА GESTURE-HOLD: парковка V509 проверялась только вверху while-цикла поиска — итерация = шаг каждого чейна, латентность до секунды+. Теперь общий _parkWait() проверяется и между шагами чейнов (латентность ~ одна оценка); чекпоинт-сейвы откладываются на время жеста. Чистая тайминг-правка: порядок оценок и RNG не тронуты, результаты детерминированы. -->
 <!-- V553-exp — СВЕЧИ/ЛИНИИ ПО ОЧЕРЕДИ ИСЧЕЗАЮТ ПРИ ПАНЕ/ЗУМЕ: переаллокация канваса по капирующему DPR (V551) стирает бэкинг, а стадии рендера dirty-gated (Stage2 свечи — только по VIEWPORT) → в тик-кадре без VIEWPORT перерисовки нет, пустота живёт до случайного грязного события; видимость GL-слоя (V550) залипает так же → цикл «свечи есть/линий нет». Фикс: гистерезис отпускания капа 900мс + _frame форсит полную перерисовку (setAll) в том же кадре, что и переаллокация, и на границах жеста. -->
@@ -22854,7 +22856,7 @@ class BarRenderer {
         // V524-exp: bulk-written into GL staging (no rectPush per bar).
         const _gl = CEGL.fromCtx(ctx);
         let _glUsed = false;
-        if (_gl) {
+        if (_gl && _gl._ready && !_gl._interactNow()) {   // V557-exp: same hidden-GL bulk-write bug as candles — volume bars vanished on pan
             const _ga = ctx.globalAlpha != null ? ctx.globalAlpha : 1;
             const _cols = [];
             let _okAll = true;
@@ -23036,7 +23038,7 @@ class OhlcBarRenderer {
 
         // V522-exp: WebGL2 branch — segment batches (down first, up on top).
         const _gl = CEGL.fromCtx(ctx);
-        if (_gl && CEGL.parseColor(upColor) && CEGL.parseColor(downColor)) {
+        if (_gl && _gl._ready && !_gl._interactNow() && CEGL.parseColor(upColor) && CEGL.parseColor(downColor)) {   // V557-exp: same hidden-GL bulk-write bug (priceStyle:'bars')
             const _ga = ctx.globalAlpha != null ? ctx.globalAlpha : 1;
             const _segsD = [], _segsU = [];
             for (let i = iMin; i <= iMax; i++) {
@@ -23306,7 +23308,7 @@ class CandlestickRenderer {
         //   Forming-candle glyphs + renko outlines stay on the 2D top canvas.
         const _gl = CEGL.fromCtx(ctx);
         let _glUsed = false;
-        if (_gl) {
+        if (_gl && _gl._ready && !_gl._interactNow()) {   // V557-exp: V550 hides GL canvas mid-gesture — bulk GL writes would land in a hidden layer (candles vanished on pan); fall through to the 2D batched path
             const _ga = ctx.globalAlpha != null ? ctx.globalAlpha : 1;
             const cUp = CEGL.parseColor(upColor), cDown = CEGL.parseColor(downColor);
             const wUp = CEGL.parseColor(wickUp), wDown = CEGL.parseColor(wickDown);
@@ -72423,9 +72425,18 @@ class CanvasLifecycle {
         //   (for DPR scaling) and the transform — the element's rendered size
         //   is controlled by CSS.
         [this.mainCanvas, this.overlayCanvas].forEach(cv => {
-            cv.width        = Math.round(w * dpr);
-            cv.height       = Math.round(h * dpr);
-            cv.getContext('2d').setTransform(dpr, 0, 0, dpr, 0, 0);
+            const _W = Math.round(w * dpr), _H = Math.round(h * dpr);
+            // V556 — assigning canvas.width/height CLEARS the backing store even when the
+            //   value is unchanged, and this resize runs from ResizeObserver/visualViewport/
+            //   height-poll tasks (separate from the rAF render task): a same-size assign
+            //   erased candles+volumes+axes and the compositor presented the blank until
+            //   the queued repaint landed — on a busy device (Invent running) that gap
+            //   stretches into visible strobing during pan/zoom, while GL lines survived
+            //   (GL resize already equality-guards). Skip the assign when unchanged.
+            if (cv.width !== _W || cv.height !== _H) {
+                cv.width = _W; cv.height = _H;
+                cv.getContext('2d').setTransform(dpr, 0, 0, dpr, 0, 0);
+            }
         });
         // V522-exp: keep the WebGL layer sized in lockstep (its DPR capped at 2)
         try { const _gi = (typeof window !== 'undefined' && window.CEGL) ? window.CEGL._byCanvas.get(this.mainCanvas) : null; if (_gi) _gi.resize(w, h); const _gi2 = (typeof window !== 'undefined' && window.CEGL) ? window.CEGL._byCanvas.get(this.overlayCanvas) : null; if (_gi2) _gi2.resize(w, h); } catch (_) {}   // V523-exp: +overlay GL
@@ -188929,6 +188940,6 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset, ini
     };
 })();
 </script>
-<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a70614e2185e9912',t:'MTc5ODM1MDk4MQ=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a70614e2185e9912',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script><script type="module" src="https://static.cloudflareinsights.com/beacon.min.js/vce701823e78c4301a35b7e07294d87301792088814092" integrity="sha512-UKNk8GbxkABxKcXYuLkO16EleLGUkcvJWtpSNmExE0Too3ZaFAxTscNWEc1OdAv5/BikHawapSCaiD2XCmp+Bw==" data-cf-beacon='{"version":"2024.11.0","token":"1954b47c125f43f8b4338b3c4f804e4f","spa":2}' crossorigin="anonymous"></script>
+<script type="module" src="https://static.cloudflareinsights.com/beacon.min.js/vce701823e78c4301a35b7e07294d87301792088814092" integrity="sha512-UKNk8GbxkABxKcXYuLkO16EleLGUkcvJWtpSNmExE0Too3ZaFAxTscNWEc1OdAv5/BikHawapSCaiD2XCmp+Bw==" data-cf-beacon='{"version":"2024.11.0","token":"1954b47c125f43f8b4338b3c4f804e4f","spa":2}' crossorigin="anonymous"></script>
 </body>
 </html>
