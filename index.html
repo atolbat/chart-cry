@@ -1,4 +1,6 @@
 <!DOCTYPE html>
+<!-- V574 - lag + menu-tap fix: VolNorm tail-only recompute on ticks (structure key split from version); heavy bricks coalesce recomputes (META._heavyRecomputeMs); action-panel taps no longer leak into double-tap maximize. -->
+<!-- V573 - tab-return + idle-lag: paint before sync cache saves; gapfill waits out rate-limit window instead of abandoning fills; catch-up skips duplicate pass; debounced state saves defer while touching. -->
 <!-- V572 - relative-drag marker: crosshair ring removed (covered the point); small center dot only, native handle erased under it. -->
 <!-- V571 - user bundle: V570 banner cleanup (literal escapes in head); tiny active placement point; experimental relative point drag (tap=activate+crosshair ring, tap-anywhere=deactivate, hold=direct navigation); Y-axis menu: copy-price item (enabled only with visible crosshair); picker mini/spark charts follow main log scale. -->
 <!-- V570 — ТУЛЗА ПРОФИЛЯ: «смена тикера туда-обратно — профиль пропадает; фикс: _vpSlotSymOk-гейт в _vpCacheFind/_vpApplyFromCache/_vpFlowCacheFind (+ pair-штамп flow-слотов). Плюс: подсввеченная граненная граница профиля при драге края; fat-endpoints фиб/zone/grid/range точечные точки 24px. -->
@@ -27618,12 +27620,29 @@ class IndicatorBrick extends IndicatorBase {
         //   the shared cache is keyed by data version only and would serve
         //   a stale (wrongly-sized) candle on a quiet symbol; see the
         //   _vnForming comment at the top of compute().
+        // V574-heavy-coalesce: bricks whose _computeRaw is a full-series
+        // recompute (META._heavyRecomputeMs) must not pay it on every tick
+        // version bump — measured cold @10k bars even on desktop V8:
+        // zscore_ensemble 152ms, knnanomaly/ou_zscore ~40ms, hpresidual
+        // ~13ms; on iOS each is a visible hitch landing on the first frame
+        // after a gesture. Serve the previous result while the last full
+        // compute is younger than the floor; structural changes still force
+        // a recompute (count check + bulk-mutation demotion). Only the
+        // forming-bar values lag, by at most the floor.
+        const _heavyMs574 = (this.constructor && this.constructor.META && +this.constructor.META._heavyRecomputeMs) || 0;
+        if (_heavyMs574 > 0 && mutation !== 'bulk' && this._computed && !this._computed._anchorPending &&
+            this._computed.count === count &&
+            (!manager || !this._computed._mkt || this._computed._mkt === manager._marketStamp) &&
+            this._lastHeavyComputeAt && (Date.now() - this._lastHeavyComputeAt) < _heavyMs574) {
+            return this._computed;
+        }
         if (manager && typeof manager.getCached === 'function' && !_vnForming) {
             const key = this._cacheKey(sourceData, count, version);
             // V292-defensive: a null/undefined from _computeRaw never enters
             // the shared cache nor reaches the _ohlcClose reads below.
             let result = manager.getCached(key, version, () => {
                 const r0 = this._computeRaw(sourceData, count, version, visibleRange, emaPool, mutation, ohlc, manager);
+                this._lastHeavyComputeAt = Date.now();
                 return (r0 && typeof r0 === 'object') ? r0 : this._emptyComputeResult(count, visibleRange);
             });
             if (!result || typeof result !== 'object') result = this._emptyComputeResult(count, visibleRange);
@@ -27640,6 +27659,7 @@ class IndicatorBrick extends IndicatorBase {
             return result;
         }
         const raw1 = this._computeRaw(sourceData, count, version, visibleRange, emaPool, mutation, ohlc, manager);
+        this._lastHeavyComputeAt = Date.now();
         // V292-defensive: same null guard on the uncached path
         const result = (raw1 && typeof raw1 === 'object') ? raw1 : this._emptyComputeResult(count, visibleRange);
         this._applyBandOverlay(result, sourceData, count, ohlc);
@@ -35403,6 +35423,7 @@ brickRegistry.register('zscore', ZScoreBrick);
 class ZScoreEnsembleBrick extends ZScoreBrick {
     static META = {
         type: 'zscore_ensemble',
+        _heavyRecomputeMs: 500,   // V574: full-series recompute coalescing floor
         label: 'Z-Score Ensemble',
         shortLabel: 'ZEns',
         description: 'Combines up to 6 Z-score methods on one chart. Each slot has its own mode/period/threshold. Shows all anomaly dots at price level — see where methods agree (clusters) and differ (isolated). Consensus band highlights bars where ≥N methods agree.',
@@ -36754,6 +36775,7 @@ brickRegistry.register('hpoc', HistoricalPocBrick);
 class HPResidualBrick extends IndicatorBrick {
     static META = {
         type: 'hpresidual',
+        _heavyRecomputeMs: 400,   // V574: full-series recompute coalescing floor
         label: 'HP Residual',
         shortLabel: 'HPRes',
         description: 'Hodrick-Prescott filter residual (cycle component). Large |residual| = price detached from long-term trend. Lambda controls smoothness (higher = smoother trend). V105 filter modes: two-sided (lookahead), one-sided, Kalman, Rolling-Window HP, EWMA Trend, Savitzky-Golay (causal), Christiano-Fitzgerald BP (causal), Henderson (causal), Local Linear Trend Kalman. Plus: robust HP (IRLS), adaptive lambda (ATR), endpoint correction, forecast augmentation, z-score, decay weighting.',
@@ -37558,6 +37580,7 @@ brickRegistry.register('hpresidual', HPResidualBrick);
 class KNNAnomalyBrick extends IndicatorBrick {
     static META = {
         type: 'knnanomaly',
+        _heavyRecomputeMs: 500,   // V574: full-series recompute coalescing floor
         label: 'KNN Anomaly',
         shortLabel: 'KNN',
         description: 'k-Nearest-Neighbors distance anomaly. For each bar, computes avg distance to k nearest neighbors in (return, volume-ratio) feature space. Z-scores the result. High score = unusual bar.',
@@ -37795,6 +37818,7 @@ brickRegistry.register('knnanomaly', KNNAnomalyBrick);
 class OUZScoreBrick extends IndicatorBrick {
     static META = {
         type: 'ou_zscore',
+        _heavyRecomputeMs: 400,   // V574: full-series recompute coalescing floor
         label: 'OU Z-Score + Half-Life',
         shortLabel: 'OUZ',
         description: 'Ornstein-Uhlenbeck Z-score + half-life. Z = (price − μ_OU) / σ_eq, HL = ln(2)/θ. Both normalized to 0..1. Mathematically continuous — no plateaus, OU always applies (b→1 gives Z→0, HL→max).',
@@ -39850,6 +39874,56 @@ class VolNormCandlesBrick extends IndicatorBrick {
         this._vnCvdPending = false;   // V333-cvd-norm: flow series still loading
     }
 
+    /** V574-vntail: trailing closed-bar stats for the forming-bar anchor
+     *  (V139/V140) — extracted verbatim from _computeRaw. jMin bounds the
+     *  backward scan (tail mode with CVD denominators); returns null when
+     *  the scan hits jMin with fewer than 20 valid bars (caller falls back
+     *  to a full compute). denAt(i) reads the denominator for bar i. */
+    _vnTrailingStats(denAt, openArr, highArr, lowArr, closeArr, count, scale, lambda, volUnit, normSrc, jMin) {
+        let avgClosedVol = 0, avgAbsBodyNorm = 0, avgRangeNorm = 0;
+        let _sv = 0, _nv = 0, _sb = 0, _sr = 0, _nb = 0;
+        for (let j = count - 2; j >= jMin && _nv < 20; j--) {
+            const _vv = denAt(j);
+            if (!(isFinite(_vv) && _vv > 0)) continue;
+            _sv += _vv; _nv++;
+            // V140: the closed bars' own normalized body/range use the
+            //   SAME denominator formula as the loop below (their final
+            //   volume, no extrapolation) — the family reference must
+            //   match what the loop will actually produce for them.
+            const _o = openArr[j], _h = highArr[j], _l = lowArr[j], _c = closeArr[j];
+            if (!isFinite(_o) || !isFinite(_h) || !isFinite(_l) || !isFinite(_c)) continue;
+            let _d = _vv;
+            if (normSrc === 'volume' && volUnit === 'dollar') _d *= Math.abs(_c);
+            if (lambda !== 1 && _d > 0) _d = Math.pow(_d, lambda);
+            if (_d > 0) {
+                _sb += Math.abs(_c - _o) / _d * scale;
+                _sr += (Math.abs(_c - _o) + _h - _l) / _d * scale;
+                _nb++;
+            }
+        }
+        if (_nv < 20 && jMin > 0) return null;
+        if (_nv >= 5) avgClosedVol = _sv / _nv;
+        if (_nb >= 5) { avgAbsBodyNorm = _sb / _nb; avgRangeNorm = _sr / _nb; }
+        return [avgClosedVol, avgAbsBodyNorm, avgRangeNorm];
+    }
+
+    /** V574-vntail: bucket the CVD flow denominator for bars [fromIdx, count)
+     *  only — grid-anchored exactly like _vnFlowPerBar's full pass (same
+     *  startBarX), with raw points pre-filtered to the window the tail (plus
+     *  the flowWin pad) can touch. Returns null when the raw series is not
+     *  timestamp-sorted (caller falls back to the full bucketing). */
+    _vnDenTail574(raw, count, ivMs, startBarX, flowWin, fromIdx) {
+        if (!raw || raw.length <= 1 || raw[0].timestamp > raw[1].timestamp) return null;
+        const tailStartX = startBarX + fromIdx * ivMs;
+        const needFrom = tailStartX - (flowWin + 2) * ivMs;
+        let lo = 0, hi = raw.length;
+        while (lo < hi) {
+            const mid = (lo + hi) >> 1;
+            if (raw[mid].timestamp < needFrom) lo = mid + 1; else hi = mid;
+        }
+        return this._vnFlowPerBar(raw.slice(lo), count - fromIdx, ivMs, tailStartX, flowWin);
+    }
+
     _computeRaw(sourceData, count, version, visibleRange, emaPool, mutation, ohlc, manager) {
         const period = Math.max(10, Math.floor(this.params.period || 50));
         const mult = this.params.mult || 2.0;
@@ -39888,10 +39962,49 @@ class VolNormCandlesBrick extends IndicatorBrick {
             const _age = Date.now() - _lastX;
             _forming = isFinite(_lastX) && _age >= 0 && _age < ohlc._intervalMs;
         }
-        const cacheKey = `${version}:${count}:${period}:${mult}:${scale}:${lambda}:${volUnit}:${heikinAshi ? 1 : 0}:${normSrc}:${flowWin}${cvdInfo ? ':' + cvdInfo.fp : ''}${_forming ? ':t' + Math.floor(Date.now() / 60000) : ''}`;
-        if (this._vncCacheKey === cacheKey && this._vncCache) {
-            this._computed = { ...this._vncCache, count, visibleRange };
-            return this._computed;
+        // V574-vntail: the old key embedded `version`, which bumps on EVERY
+        // tick — so VolNorm paid a full-series recompute per tick, settled
+        // synchronously on the first frame after a gesture (the release
+        // hitch). Split the key: structKey (market/firstX/count/params/CVD
+        // fp — structural changes force a full recompute) vs version/minute
+        // (tick or forming-clock changes only). Same structure + new version
+        // re-runs ONLY the tail (period+160 bars) over the cached prefix,
+        // guarded by an exact snapshot compare of the prefix inputs; the
+        // chain/HA/z-state seeding below makes it bit-identical to a full
+        // recompute.
+        const _minute574 = Math.floor(Date.now() / 60000);
+        const _mkt574 = (manager && manager._marketStamp) || '';
+        const _fx574 = (ohlc && ohlc._x && ohlc._x.length) ? ohlc._x[0] : 0;
+        const structKey = `${_mkt574}:${_fx574}:${count}:${period}:${mult}:${scale}:${lambda}:${volUnit}:${heikinAshi ? 1 : 0}:${normSrc}:${flowWin}${cvdInfo ? ':' + cvdInfo.fp : ''}`;
+        const _K574 = count - (period + 160);
+        const _tailOk574 = _K574 > period + 64 && count > 2000;
+        let _iStart574 = 0, _seedPrevClose574 = NaN, _haSeedPO574 = NaN, _haSeedPC574 = NaN, _synReuse = null, _snapState574 = null, _synTainted574 = false;
+        const _C574 = this._vncCache, _M574 = this._vncMeta;
+        if (_C574 && _M574 && _M574.structKey === structKey) {
+            if (_M574.version === version && (_M574.minute === _minute574 || !_forming)) {
+                this._computed = { ..._C574, count, visibleRange };
+                return this._computed;
+            }
+            if (_tailOk574 && _M574.K === _K574 && _M574.snap) {
+                const _S574 = this._vncSnapIn;
+                const _oA = ohlc?.open, _hA = ohlc?.high, _lA = ohlc?.low, _cA = ohlc?.close || sourceData;
+                const _vA = ohlc?.vol || ohlc?.volume;
+                let _same = !!(_S574 && _oA && _hA && _lA && _cA && _S574.open.length === _K574);
+                if (_same) {
+                    const _eq = (a, b) => (a === b) || (a !== a && b !== b);
+                    for (let _i = 0; _i < _K574; _i++) {
+                        if (!_eq(_oA[_i], _S574.open[_i]) || !_eq(_hA[_i], _S574.high[_i]) || !_eq(_lA[_i], _S574.low[_i]) || !_eq(_cA[_i], _S574.close[_i]) || (_S574.vol && !_eq(_vA ? _vA[_i] : NaN, _S574.vol[_i]))) { _same = false; break; }
+                    }
+                }
+                if (_same) {
+                    _iStart574 = _K574;
+                    _synReuse = _C574;
+                    _snapState574 = _M574.snap;
+                    _seedPrevClose574 = heikinAshi ? _M574.preHaCloseK : _C574.synClose[_K574 - 1];
+                    _haSeedPO574 = _C574.synOpen[_K574 - 1];
+                    _haSeedPC574 = _C574.synClose[_K574 - 1];
+                }
+            }
         }
 
         const openArr = ohlc?.open;
@@ -39906,6 +40019,7 @@ class VolNormCandlesBrick extends IndicatorBrick {
         //   stats, λ, dollar unit, caps) is source-agnostic: dollar scaling
         //   applies to volume only, and a zero-magnitude flow bar skips
         //   exactly like a zero-volume bar always did.
+        let _vnHasFlow574 = true;
         let denArr = volArr;
         if (normSrc !== 'volume') {
             denArr = null;
@@ -39916,7 +40030,21 @@ class VolNormCandlesBrick extends IndicatorBrick {
                 // anchor must match the arrays being read.
                 const ivMs = ohlc._intervalMs;
                 const startBarX = Math.round(ohlc._x[count - 1] - (count - 1) * ivMs);
-                denArr = this._vnFlowPerBar(cvdInfo.raw, count, ivMs, startBarX, flowWin);
+                if (_iStart574 > 0) {
+                    // V574-vntail: bucket only the tail window (grid-anchored
+                    // exactly like the full pass); the NaN prefix is never
+                    // read (the trailing-stats scan is tail-bounded and
+                    // falls back to a full compute if it runs dry).
+                    const _denTail574 = this._vnDenTail574(cvdInfo.raw, count, ivMs, startBarX, flowWin, _iStart574);
+                    if (_denTail574) {
+                        denArr = new Float64Array(count).fill(NaN);
+                        denArr.set(_denTail574, _iStart574);
+                    } else {
+                        denArr = this._vnFlowPerBar(cvdInfo.raw, count, ivMs, startBarX, flowWin);
+                    }
+                } else {
+                    denArr = this._vnFlowPerBar(cvdInfo.raw, count, ivMs, startBarX, flowWin);
+                }
             }
             if (!denArr) denArr = new Float64Array(count).fill(NaN);
             let _hasFlow = false;
@@ -39924,20 +40052,22 @@ class VolNormCandlesBrick extends IndicatorBrick {
                 if (isFinite(denArr[i]) && denArr[i] > 0) { _hasFlow = true; break; }
             }
             this._vnCvdPending = !_hasFlow;
+            _vnHasFlow574 = (_iStart574 > 0 && _M574) ? (_M574.hasFlow || _hasFlow) : _hasFlow;
         }
 
         // Synthesized gapless OHLC for rendering
-        const synOpen = new Float64Array(count).fill(NaN);
-        const synHigh = new Float64Array(count).fill(NaN);
-        const synLow = new Float64Array(count).fill(NaN);
-        const synClose = new Float64Array(count).fill(NaN);
+        const synOpen = _synReuse ? _synReuse.synOpen : new Float64Array(count).fill(NaN);
+        const synHigh = _synReuse ? _synReuse.synHigh : new Float64Array(count).fill(NaN);
+        const synLow = _synReuse ? _synReuse.synLow : new Float64Array(count).fill(NaN);
+        const synClose = _synReuse ? _synReuse.synClose : new Float64Array(count).fill(NaN);
 
         if (!openArr || !highArr || !lowArr || (normSrc === 'volume' && !volArr)) {
             // No OHLC (or no volume in the classic mode) — can't compute. Return all-NaN.
             const empty = this._rollingZ(synClose, count, period, mult);
             const result = { ...empty, synOpen, synHigh, synLow, synClose, count, visibleRange, _ohlcClose: sourceData };
             this._vncCache = result;
-            this._vncCacheKey = cacheKey;
+            this._vncMeta = { structKey, version, minute: _minute574, K: 0, preHaCloseK: NaN, hasFlow: _vnHasFlow574, snap: null };
+            this._vncSnapIn = null;
             this._computed = result;
             return result;
         }
@@ -39953,40 +40083,42 @@ class VolNormCandlesBrick extends IndicatorBrick {
         //   divided by a partial-volume estimate can't dwarf the family
         //   and squash the panel's auto-fit. The last bar is excluded
         //   because its volume is partial by definition.
-        let avgClosedVol = 0, avgAbsBodyNorm = 0, avgRangeNorm = 0;
-        {
-            let _sv = 0, _nv = 0, _sb = 0, _sr = 0, _nb = 0;
-            for (let j = count - 2; j >= 0 && _nv < 20; j--) {
-                const _vv = denArr[j];
-                if (!(isFinite(_vv) && _vv > 0)) continue;
-                _sv += _vv; _nv++;
-                // V140: the closed bars' own normalized body/range use the
-                //   SAME denominator formula as the loop below (their final
-                //   volume, no extrapolation) — the family reference must
-                //   match what the loop will actually produce for them.
-                const _o = openArr[j], _h = highArr[j], _l = lowArr[j], _c = closeArr[j];
-                if (!isFinite(_o) || !isFinite(_h) || !isFinite(_l) || !isFinite(_c)) continue;
-                let _d = _vv;
-                if (normSrc === 'volume' && volUnit === 'dollar') _d *= Math.abs(_c);
-                if (lambda !== 1 && _d > 0) _d = Math.pow(_d, lambda);
-                if (_d > 0) {
-                    _sb += Math.abs(_c - _o) / _d * scale;
-                    _sr += (Math.abs(_c - _o) + _h - _l) / _d * scale;
-                    _nb++;
-                }
+        const _denAt574 = (i) => denArr[i];
+        let _stats574 = this._vnTrailingStats(_denAt574, openArr, highArr, lowArr, closeArr, count, scale, lambda, volUnit, normSrc, normSrc === 'volume' ? 0 : _iStart574);
+        if (_stats574 === null) {
+            // V574-vntail: the tail-bounded stats scan ran dry (illiquid CVD
+            // tail) — redo as a full compute: full denominator bucketing and
+            // the chain from bar 0 (syn arrays are still untouched here).
+            _iStart574 = 0; _synReuse = null; _synTainted574 = true;
+            _seedPrevClose574 = NaN; _haSeedPO574 = NaN; _haSeedPC574 = NaN; _snapState574 = null;
+            if (normSrc !== 'volume' && cvdInfo && cvdInfo.raw && ohlc._x && ohlc._x.length >= count && ohlc._intervalMs > 0) {
+                const _iv574 = ohlc._intervalMs;
+                const _sb574 = Math.round(ohlc._x[count - 1] - (count - 1) * _iv574);
+                denArr = this._vnFlowPerBar(cvdInfo.raw, count, _iv574, _sb574, flowWin);
             }
-            if (_nv >= 5) avgClosedVol = _sv / _nv;
-            if (_nb >= 5) { avgAbsBodyNorm = _sb / _nb; avgRangeNorm = _sr / _nb; }
+            _stats574 = this._vnTrailingStats(_denAt574, openArr, highArr, lowArr, closeArr, count, scale, lambda, volUnit, normSrc, 0);
         }
+        const avgClosedVol = _stats574[0], avgAbsBodyNorm = _stats574[1], avgRangeNorm = _stats574[2];
 
         // Single pass: build the gapless chain. (V127: the rolling Z-score
         // part was extracted verbatim into _rollingZ(); V128: the
         // Delta/ATRNorm/Heikin-Ashi subclasses were removed — the helper
         // stays, it is reused by the heikinAshi post-transform below.)
-        for (let i = 0; i < count; i++) {
+        // V574-vntail: _iStart574 > 0 resumes the chain mid-series over the
+        // cached prefix (_prevClose574 seeds from the pre-HA close of bar
+        // K-1). Reused syn arrays are NaN-cleared from the resume point so
+        // invalid tail bars cannot leak stale values. Full-pass semantics
+        // are unchanged (_prevClose574 tracks synClose[i-1] exactly).
+        let _prevClose574 = _iStart574 > 0 ? _seedPrevClose574 : NaN;
+        if (_synReuse || _synTainted574) {
+            synOpen.fill(NaN, _iStart574); synHigh.fill(NaN, _iStart574);
+            synLow.fill(NaN, _iStart574); synClose.fill(NaN, _iStart574);
+        }
+        for (let i = _iStart574; i < count; i++) {
             const o = openArr[i], h = highArr[i], l = lowArr[i], c = closeArr[i], v = denArr[i];
             // Skip invalid bars (NaN, zero volume / zero |flow|) — leave their outputs NaN
             if (!isFinite(o) || !isFinite(h) || !isFinite(l) || !isFinite(c) || !isFinite(v) || v <= 0) {
+                _prevClose574 = NaN;   // V574: seed tracks synClose[i-1] (NaN -> next syn_o = 0)
                 continue;
             }
             // V139-forming-volume / V140-forming-floor: the LAST bar is
@@ -40066,7 +40198,7 @@ class VolNormCandlesBrick extends IndicatorBrick {
                 if (_s < 1) { body *= _s; upperWick *= _s; lowerWick *= _s; }
             }
             // Gapless chain: open[i] = close[i-1]
-            const syn_o = (i === 0 || !isFinite(synClose[i - 1])) ? 0 : synClose[i - 1];
+            const syn_o = (i === 0 || !isFinite(_prevClose574)) ? 0 : _prevClose574;
             const syn_c = syn_o + body;
             const syn_h = Math.max(syn_o, syn_c) + Math.max(0, upperWick);
             const syn_l = Math.min(syn_o, syn_c) - Math.max(0, lowerWick);
@@ -40074,6 +40206,7 @@ class VolNormCandlesBrick extends IndicatorBrick {
             synHigh[i] = syn_h;
             synLow[i] = syn_l;
             synClose[i] = syn_c;
+            _prevClose574 = syn_c;
         }
 
         // ── V128-heikin-ashi: POST-transform — smooth the synthesized candles
@@ -40083,9 +40216,10 @@ class VolNormCandlesBrick extends IndicatorBrick {
         //   run on the SMOOTHED close: a halo = a smoothed move outside the
         //   regime's ±kσ. The exposed synOpen..synClose outputs become the HA
         //   values (Source chaining follows the setting).
+        const _preHaClose574 = (_iStart574 === 0 && _K574 >= 1) ? synClose[_K574 - 1] : NaN;
         if (heikinAshi) {
-            let pO = NaN, pC = NaN;
-            for (let i = 0; i < count; i++) {
+            let pO = _haSeedPO574, pC = _haSeedPC574;
+            for (let i = _iStart574; i < count; i++) {
                 const o = synOpen[i], h = synHigh[i], l = synLow[i], c = synClose[i];
                 if (!isFinite(o) || !isFinite(h) || !isFinite(l) || !isFinite(c)) {
                     pO = NaN; pC = NaN;   // outputs stay NaN — invalid bar
@@ -40102,11 +40236,32 @@ class VolNormCandlesBrick extends IndicatorBrick {
         }
 
         // Rolling mean/σ/Z of the synthesized close (V127 helper).
-        const { mean, upper, lower, zscore } = this._rollingZ(synClose, count, period, mult);
+        const _rzSnap574 = {};
+        const { mean, upper, lower, zscore } = this._rollingZ(synClose, count, period, mult, {
+            fromIdx: _iStart574,
+            snap: _iStart574 > 0 ? _snapState574 : null,
+            snapAt: _iStart574 === 0 ? _K574 : 0,
+            snapOut: _rzSnap574,
+            outArrays: _synReuse ? { mean: _synReuse.mean, upper: _synReuse.upper, lower: _synReuse.lower, zscore: _synReuse.zscore } : null
+        });
 
         const result = { mean, upper, lower, synOpen, synHigh, synLow, synClose, zscore, count, visibleRange, _ohlcClose: sourceData };
         this._vncCache = result;
-        this._vncCacheKey = cacheKey;
+        if (_iStart574 === 0) {
+            let _snapIn574 = null;
+            if (_tailOk574 && _K574 >= 1) {
+                _snapIn574 = {
+                    open: openArr.slice(0, _K574), high: highArr.slice(0, _K574),
+                    low: lowArr.slice(0, _K574), close: closeArr.slice(0, _K574),
+                    vol: (normSrc === 'volume' && volArr) ? volArr.slice(0, _K574) : null
+                };
+            }
+            this._vncMeta = { structKey, version, minute: _minute574, K: _K574, preHaCloseK: _preHaClose574, hasFlow: _vnHasFlow574, snap: (_rzSnap574 && _rzSnap574.buf) ? _rzSnap574 : null };
+            this._vncSnapIn = _snapIn574;
+        } else if (this._vncMeta) {
+            this._vncMeta.version = version;
+            this._vncMeta.minute = _minute574;
+        }
         this._computed = result;
         return result;
     }
@@ -40117,14 +40272,31 @@ class VolNormCandlesBrick extends IndicatorBrick {
     //   is bit-identical to the pre-refactor computation. (V128: the
     //   Delta/ATRNorm/Heikin-Ashi subclass bricks were removed; the helper
     //   remains — the HA post-transform feeds it the smoothed walk.)
-    _rollingZ(synClose, count, period, mult) {
-        const mean = new Float64Array(count).fill(NaN);
-        const upper = new Float64Array(count).fill(NaN);
-        const lower = new Float64Array(count).fill(NaN);
-        const zscore = new Float64Array(count).fill(NaN);
+    _rollingZ(synClose, count, period, mult, opts) {
+        // V574-vntail: opts {fromIdx, snap, snapAt, snapOut, outArrays} resume
+        // the rolling state mid-series (tail recompute) and/or snapshot it.
+        // The per-bar math below is untouched, so resumed windows are
+        // bit-identical to a full run. No opts = legacy full pass.
+        const _rzOut = (opts && opts.outArrays) || null;
+        const mean = _rzOut ? _rzOut.mean : new Float64Array(count).fill(NaN);
+        const upper = _rzOut ? _rzOut.upper : new Float64Array(count).fill(NaN);
+        const lower = _rzOut ? _rzOut.lower : new Float64Array(count).fill(NaN);
+        const zscore = _rzOut ? _rzOut.zscore : new Float64Array(count).fill(NaN);
+        const _rzFrom = (opts && opts.fromIdx) || 0;
+        if (_rzOut) { mean.fill(NaN, _rzFrom); upper.fill(NaN, _rzFrom); lower.fill(NaN, _rzFrom); zscore.fill(NaN, _rzFrom); }
         const buf = new RingBuffer(period, { bounded: true });
         let sum = 0, sumSq = 0;
-        for (let i = 0; i < count; i++) {
+        if (_rzFrom > 0 && opts && opts.snap) {
+            const _sb574 = opts.snap.buf || [];
+            for (let _j = 0; _j < _sb574.length; _j++) buf.push(_sb574[_j]);
+            sum = opts.snap.sum || 0; sumSq = opts.snap.sumSq || 0;
+        }
+        for (let i = _rzFrom; i < count; i++) {
+            if (opts && opts.snapAt > 0 && i === opts.snapAt && opts.snapOut) {
+                const _arr574 = [];
+                for (let _j = 0; _j < buf.length; _j++) _arr574.push(buf.at(_j));
+                opts.snapOut.buf = _arr574; opts.snapOut.sum = sum; opts.snapOut.sumSq = sumSq;
+            }
             const v = synClose[i];
             if (!isFinite(v)) continue;
             if (buf.length >= period) {
@@ -69642,6 +69814,13 @@ class PointerController {
             }
         }
         const [x, y] = this._xy(e);
+        // V574-menu-tap: double-clicks landing on the floating action panel
+        // must not toggle panel maximize / autofit (the button action
+        // already fired via mousedown/mouseup).
+        try {
+            const _ovAP574 = this.api.overlay;
+            if (_ovAP574 && _ovAP574.actionPanel && _ovAP574.actionPanel.visible && _ovAP574.hitTestActionPanel(x, y)) return;
+        } catch (_) {}
         const zone = this.api.getZone(x, y);
         if (zone === 'plot') {
             const maximizer = this.api.getPanelMaximizer();
@@ -69790,6 +69969,7 @@ class PointerController {
 
     _onTouchStart(e) {
         e.preventDefault();
+        this._actionPanelTouch = false;   // V574-menu-tap (re-armed below on panel hits)
 
         // clear it on the next tap (touch).
         // V49n-ruler-v3: when trendLine is active and mode is ruler, SKIP the
@@ -69848,6 +70028,15 @@ class PointerController {
             const [x, y]        = this._xy(e.touches[0]);
             this.touchStartTime = Date.now();
             this.touchStartX    = x; this.touchStartY = y;
+            // V574-menu-tap: remember touches that BEGIN on the floating
+            // action panel (ToolActionPanel) — their lift must not arm or
+            // trigger chart double-tap (panel maximize). The button action
+            // itself dispatches through the recognizer routing as before.
+            this._actionPanelTouch = false;
+            try {
+                const _ovAP574 = this.api.overlay;
+                if (_ovAP574 && _ovAP574.actionPanel && _ovAP574.actionPanel.visible && _ovAP574.hitTestActionPanel(x, y)) this._actionPanelTouch = true;
+            } catch (_) {}
             this.startZone      = this.api.getZone(x, y);
             this.doubleTapZone  = this.startZone;
             this.api.activeController = 'touch';
@@ -70104,6 +70293,22 @@ class PointerController {
                 return;
             }
 
+            // V574-menu-tap: a lift that began on the floating action panel
+            // is a button press, not a chart tap — arm no double-tap pairing
+            // and never maximize (mirrors the panel-delete exemption above;
+            // the button action already dispatched via handleEnd).
+            if (this._actionPanelTouch) {
+                this._actionPanelTouch = false;
+                this.lastTapTime = 0;
+                this.lastTapDuration = Infinity;
+                this.lastTapImpulse5Count = -1;
+                this.activeRecognizer = null;
+                this.api.activeController = null;
+                this.lastTouches = [...e.touches];
+                this.api.requestRender();
+                return;
+            }
+
             const lifted      = e.changedTouches[0];
             const [ex, ey]    = this._xy(lifted);
             const now         = Date.now();
@@ -70226,6 +70431,7 @@ class PointerController {
             if (lr) lr.setDeletePressed(null);
             this._panelDeletePendingTouch = null;
         }
+        this._actionPanelTouch = false;   // V574-menu-tap
         this.api.activeController = null;
     }
 
@@ -78299,7 +78505,7 @@ class WebSocketExchangeAdapter extends DataSourceAdapter {
             // V92-catchup-fix: pass expectedMissing as lookbackBars so
             //   _refreshRecentCandles requests from far enough back to
             //   capture ALL missed candles (not just the latest one).
-            await this._refreshRecentCandles(intervalMs, { lookbackBars: expectedMissing + 2 });
+            await this._refreshRecentCandles(intervalMs, { lookbackBars: expectedMissing + 2, skipGapFill: true });
 
             // Stale guard after the first await
             if (this._switchGen !== catchGen) return;
@@ -79005,12 +79211,25 @@ class WebSocketExchangeAdapter extends DataSourceAdapter {
                 // Update kline start time to the latest candle
                 this._klineStartTime = recentCandles[recentCandles.length - 1]._x;
 
-                // Update cache with the full chart data (preserves lazy-loaded history)
+                // V573-tab-return: paint BEFORE persisting. The old order
+                // (await _saveCacheFromChart, then requestRender) parked the
+                // freshly merged tail behind a full-history export +
+                // stringify + synchronous setItem - seconds on iOS with
+                // lazy-loaded history ("last candle loads forever" after a
+                // tab switch). The cache write now lands a beat later and
+                // never while the user is touching the chart.
+                try { this.chartApi.requestRender(); } catch (_) {}
                 if (applied > 0) {
-                    await this._saveCacheFromChart(intervalMs);
+                    const _iv573 = intervalMs;
+                    const _deferSave573 = () => {
+                        try {
+                            const _li = (typeof window !== 'undefined') ? (+window.__ceLastInteractV573 || 0) : 0;
+                            if (_li && (Date.now() - _li) < 500) { setTimeout(_deferSave573, 400); return; }
+                        } catch (_) {}
+                        try { this._saveCacheFromChart(_iv573).catch(() => {}); } catch (_) {}
+                    };
+                    setTimeout(_deferSave573, 80);
                 }
-
-                this.chartApi.requestRender();
             }
 
             // V121-gap-fix: check if we still have a gap between the old lastX
@@ -79018,13 +79237,21 @@ class WebSocketExchangeAdapter extends DataSourceAdapter {
             //   expected (gap > 1000 candles), we need paginated fetch.
             //   _detectAndFillGaps handles this by scanning for internal gaps
             //   and filling them one at a time.
-            await this._detectAndFillGaps(intervalMs);
+            // V573-tab-return: when the tab-return catch-up drives the
+            // recovery it runs its own wider (scope 'all') pass right after
+            // this refresh - skip the duplicate visible-scope pass there.
+            if (!opts.skipGapFill) await this._detectAndFillGaps(intervalMs);
 
             // Stale guard after gap fills
             if (this._switchGen !== refreshGen) return;
 
             // Final cache save — ensures gap-filled data is persisted
-            await this._saveCacheFromChart(intervalMs);
+            // V573-tab-return: deferred fire-and-forget - the merges above
+            // already rendered, and _saveCacheFromChart reads the store's
+            // own symbol/tf, so a switch in between still saves correctly.
+            try { this.chartApi.requestRender(); } catch (_) {}
+            const _fv573 = intervalMs;
+            setTimeout(() => { try { this._saveCacheFromChart(_fv573).catch(() => {}); } catch (_) {} }, 80);
 
             this._updateStatus('WS live');
         } catch (err) {
@@ -79050,6 +79277,21 @@ class WebSocketExchangeAdapter extends DataSourceAdapter {
      * @param {number} [options.maxFills=5] — max gap-fill REST requests per call
      *   (prevents flooding the exchange with requests when switching from 1d→1m).
      */
+    /** V573-tab-return: wait until the rate-limit slot frees (bounded),
+     *  instead of the caller abandoning the whole job on the first
+     *  throttled check. Resolves false if the generation moved on (caller
+     *  must stop) or the hard bound was hit (caller proceeds anyway). */
+    async _ceWaitRequestSlotV573(gen) {
+        const _t0 = Date.now();
+        while (!this._canRequest()) {
+            if (gen !== undefined && this._switchGen !== gen) return false;
+            if (Date.now() - _t0 > 10000) return false;
+            const _rem = (this.minRequestInterval || 250) - (Date.now() - (this._lastRequestTime || 0)) + 10;
+            await new Promise(r => setTimeout(r, Math.min(Math.max(20, _rem), 1000)));
+        }
+        return true;
+    }
+
     async _detectAndFillGaps(intervalMs, options = {}) {
         const { scope = 'visible', maxFills = 5 } = options;
         const myGen = this._switchGen;  // capture for stale guard
@@ -79073,7 +79315,15 @@ class WebSocketExchangeAdapter extends DataSourceAdapter {
             let fillCount = 0;
             let anyApplied = false;
             for (const gap of gaps) {
-                if (!this._canRequest()) break;
+                // V573-tab-return: wait out the rate-limit window instead
+                // of abandoning the whole fill on the first throttled
+                // check. The old `break` filled ~one page per call and
+                // left large absences (overnight tab-switch) half-loaded
+                // indefinitely.
+                if (!this._canRequest()) {
+                    await this._ceWaitRequestSlotV573(myGen);
+                    if (this._switchGen !== myGen) break;
+                }
                 if (fillCount >= maxFills) break;
 
                 // V121-gap-fix: for large gaps, fetch in PAGES of 1000 candles.
@@ -79087,7 +79337,10 @@ class WebSocketExchangeAdapter extends DataSourceAdapter {
                 const MAX_PAGES_PER_GAP = 50;  // safety limit: 50 × 1000 = 50k candles
 
                 while (gapRemaining > 0 && pageRequestsForThisGap < MAX_PAGES_PER_GAP && fillCount < maxFills) {
-                    if (!this._canRequest()) break;
+                    if (!this._canRequest()) {
+                        await this._ceWaitRequestSlotV573(myGen);
+                        if (this._switchGen !== myGen) break;
+                    }
                     if (this._switchGen !== myGen) break;
 
                     this._markRequest();
@@ -79141,8 +79394,9 @@ class WebSocketExchangeAdapter extends DataSourceAdapter {
             // Save cache once after all gap fills (instead of per-gap) — avoids
             // repeated exportAllCandles() calls inside the loop.
             if (anyApplied) {
+                // V573-tab-return: paint before the synchronous cache export.
+                try { this.chartApi.requestRender(); } catch (_) {}
                 await this._saveCacheFromChart(intervalMs);
-                this.chartApi.requestRender();
             }
         } catch (err) {
             // Non-critical: gap filling is best-effort
@@ -111315,6 +111569,22 @@ const ChartStatePersistence = (() => {
     /**
      * Save current state to localStorage (debounced).
      */
+    // V573-idle-lag: last user-interaction timestamp (capture-phase,
+    // passive). The debounced state save below postpones itself while the
+    // user is actively touching the chart - the synchronous multi-hundred-KB
+    // localStorage write otherwise lands ~0.8-2.3s after a gesture ends,
+    // exactly when the next grab happens, stalling its first frames.
+    try {
+        if (typeof window !== 'undefined' && !window.__ceInteractGuardV573) {
+            window.__ceInteractGuardV573 = true;
+            window.__ceLastInteractV573 = 0;
+            const _ceUpdV573 = () => { try { window.__ceLastInteractV573 = Date.now(); } catch (_) {} };
+            ['touchstart', 'touchend', 'touchmove', 'mousedown', 'mouseup', 'mousemove', 'wheel', 'keydown'].forEach(_ev => {
+                try { window.addEventListener(_ev, _ceUpdV573, { passive: true, capture: true }); } catch (_) {}
+            });
+        }
+    } catch (_) {}
+
     function save() {
         if (!_chart) return;
         if (!_restoreDone) {
@@ -111332,6 +111602,17 @@ const ChartStatePersistence = (() => {
         if (_saveTimer) clearTimeout(_saveTimer);
         _saveTimer = setTimeout(() => {
             _saveTimer = null;
+            // V573-idle-lag: never run the synchronous serialize+setItem
+            // while the user is mid-touch (or within 600ms after) - re-arm
+            // and retry once things are quiet. The pagehide saveNow() net
+            // stays armed, so deferring here can never lose state.
+            try {
+                const _li573 = (typeof window !== 'undefined') ? (+window.__ceLastInteractV573 || 0) : 0;
+                if (_li573 && (Date.now() - _li573) < 600) {
+                    _saveTimer = setTimeout(save, 300);
+                    return;
+                }
+            } catch (_) {}
             try {
                 const state = serialize();
                 if (state) {
