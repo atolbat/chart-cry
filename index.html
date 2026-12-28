@@ -1,4 +1,5 @@
 <!DOCTYPE html>
+<!-- V576 - always-GL: interaction route switch removed (shim never routes to 2D on gestures; bulk/line/grid/separator GL branches ungated from _interactNow). The switch itself was the post-gesture period-2 jump; one rasterizer now draws every frame. -->
 <!-- V575 - post-gesture period-2 glitch + renko pan clamp + deleted-shape resurrection: analytic AA coverage for GL rects (dense-candle color moire at route resume); split-dash end extension (1-device-px phase jump at GL resume); renko toggle syncs engine.lastDataX to the current store axis and lands the range right edge at the last brick real end time; deleted-overlay tombstones consulted at boot merge and bucket load. -->
 <!-- V574 - lag + menu-tap fix: VolNorm tail-only recompute on ticks (structure key split from version); heavy bricks coalesce recomputes (META._heavyRecomputeMs); action-panel taps no longer leak into double-tap maximize. -->
 <!-- V573 - tab-return + idle-lag: paint before sync cache saves; gapfill waits out rate-limit window instead of abandoning fills; catch-up skips duplicate pass; debounced state saves defer while touching. -->
@@ -21333,10 +21334,11 @@ const CEGL = (() => {
             } catch (_) {}
             if (this._gl) { this._gl._rn = 0; }   // V526-exp: never leak unflushed rects across frames
             if (this._gl) { try { this._gl.setClip(null); } catch (_) {} }
-            // V526-exp: during pan/zoom/pinch draw straight to 2D (Skia) — per-frame GL
-            // tessellation+upload is what juddered; geometry identical, GL resumes after idle.
-            this._route2D = !!(this._gl && this._gl._interactNow && this._gl._interactNow());
-            this._live = this._route2D;
+            // V576-alwaysgl: NO interaction routing — the GL<->2D switch itself was the user-visible
+            // post-gesture jump (period-2 glow/shift/redden at GL resume). GL records every frame
+            // now, gestures included; _route2D stays false (per-path _live taints still work).
+            this._route2D = false;
+            this._live = false;
         }
         _mag() {
             const m = this._m;
@@ -22633,7 +22635,7 @@ class LineRenderer {
         //   w/ bevel clamp, arc-length dashes). Gaps split subpaths natively
         //   (no clip dance). Falls through to the 2D path on any color miss.
         const _gl = CEGL.fromCtx(ctx);
-        if (_gl && _gl._ready && !_gl._interactNow()) {   // V529-exp: mid-gesture dashed/solid series lines go 2D (per-frame split+tessellate juddered); V549-exp: _ready gate (pending compile -> 2D path below)
+        if (_gl && _gl._ready) {   // V576-alwaysgl (pending compile -> 2D path below)
             const _col = CEGL.parseColor(color);
             if (_col) {
                 const _ga = ctx.globalAlpha != null ? ctx.globalAlpha : 1;
@@ -22887,7 +22889,7 @@ class BarRenderer {
         // V524-exp: bulk-written into GL staging (no rectPush per bar).
         const _gl = CEGL.fromCtx(ctx);
         let _glUsed = false;
-        if (_gl && _gl._ready && !_gl._interactNow()) {   // V557-exp: same hidden-GL bulk-write bug as candles — volume bars vanished on pan
+        if (_gl && _gl._ready) {   // V576-alwaysgl
             const _ga = ctx.globalAlpha != null ? ctx.globalAlpha : 1;
             const _cols = [];
             let _okAll = true;
@@ -23069,7 +23071,7 @@ class OhlcBarRenderer {
 
         // V522-exp: WebGL2 branch — segment batches (down first, up on top).
         const _gl = CEGL.fromCtx(ctx);
-        if (_gl && _gl._ready && !_gl._interactNow() && CEGL.parseColor(upColor) && CEGL.parseColor(downColor)) {   // V557-exp: same hidden-GL bulk-write bug (priceStyle:'bars')
+        if (_gl && _gl._ready && CEGL.parseColor(upColor) && CEGL.parseColor(downColor)) {   // V576-alwaysgl
             const _ga = ctx.globalAlpha != null ? ctx.globalAlpha : 1;
             const _segsD = [], _segsU = [];
             for (let i = iMin; i <= iMax; i++) {
@@ -23339,7 +23341,7 @@ class CandlestickRenderer {
         //   Forming-candle glyphs + renko outlines stay on the 2D top canvas.
         const _gl = CEGL.fromCtx(ctx);
         let _glUsed = false;
-        if (_gl && _gl._ready && !_gl._interactNow()) {   // V557-exp: V550 hides GL canvas mid-gesture — bulk GL writes would land in a hidden layer (candles vanished on pan); fall through to the 2D batched path
+        if (_gl && _gl._ready) {   // V576-alwaysgl: GL bulk-write every frame; the 2D batched path below remains the fallback when GL is not ready
             const _ga = ctx.globalAlpha != null ? ctx.globalAlpha : 1;
             const cUp = CEGL.parseColor(upColor), cDown = CEGL.parseColor(downColor);
             const wUp = CEGL.parseColor(wickUp), wDown = CEGL.parseColor(wickDown);
@@ -49528,7 +49530,7 @@ class MainRenderer {
 
     _grid(ctx, layout, xScale, yScales, ticks, pxRound) {
         // V522-exp: WebGL2 grid — 5 segment batches (incl. dashed day lines).
-        if (this._gl && this._gl._ready && !this._gl._interactNow()) {   // V529-exp: mid-gesture → 2D grid below; V549-exp: _ready gate
+        if (this._gl && this._gl._ready) {   // V576-alwaysgl
             const gl = this._gl;
             const segH = [], segV = [], segM = [], segY = [], segD = [];
             for (const pId in layout.panels) {
@@ -49642,7 +49644,7 @@ class MainRenderer {
 
     _separator(ctx, layout, pxRound) {
         // V522-exp: WebGL2 separator lines.
-        if (this._gl && this._gl._ready && !this._gl._interactNow()) {   // V560-exp: ungated GL segments landed in the V550-hidden canvas mid-gesture — panel separators vanished on any press
+        if (this._gl && this._gl._ready) {   // V576-alwaysgl
             const seps = layout.separatorYs || (layout.separatorY != null ? [layout.separatorY] : []);
             const segs = [];
             for (const sy of seps) { const y = pxRound(sy); segs.push(layout.plotLeft, y, layout.width, y); }
@@ -189906,6 +189908,6 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset, ini
     };
 })();
 </script>
-<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a711ca38cf90761a',t:'MTc5ODQ3Mzc1Mg=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a711ca38cf90761a',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script><script type="module" src="https://static.cloudflareinsights.com/beacon.min.js/vce701823e78c4301a35b7e07294d87301792088814092" integrity="sha512-UKNk8GbxkABxKcXYuLkO16EleLGUkcvJWtpSNmExE0Too3ZaFAxTscNWEc1OdAv5/BikHawapSCaiD2XCmp+Bw==" data-cf-beacon='{"version":"2024.11.0","token":"1954b47c125f43f8b4338b3c4f804e4f","spa":2}' crossorigin="anonymous"></script>
+<script type="module" src="https://static.cloudflareinsights.com/beacon.min.js/vce701823e78c4301a35b7e07294d87301792088814092" integrity="sha512-UKNk8GbxkABxKcXYuLkO16EleLGUkcvJWtpSNmExE0Too3ZaFAxTscNWEc1OdAv5/BikHawapSCaiD2XCmp+Bw==" data-cf-beacon='{"version":"2024.11.0","token":"1954b47c125f43f8b4338b3c4f804e4f","spa":2}' crossorigin="anonymous"></script>
 </body>
 </html>
