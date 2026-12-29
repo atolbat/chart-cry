@@ -1,4 +1,6 @@
 <!DOCTYPE html>
+<!-- V584 - MAxMA PAIR CROSSES (user: «нет возможности проверять пересечение разных линий? Нужно сделать. С чекбоксом. Но первым проверять между одними линиями»): new generic template gen_ma_pair_cross — cross_up(MA_a(c,f), MA_b(c,s)) over a curated 17-MA list (equal picks rotate to stay heterogeneous), gated by the new «MA×MA» settings checkbox (cfg.pairCross, off by default, expInd-pattern gate in _applyForceFns). Same-line crosses untouched. -->
+<!-- V583 - PROFILE GRID vs SCALE (user: «бары профиля не уважают логскейл, снизу баров больше чем вверху»): a restored snapshot kept its birth grid — linear bricks on a log axis shrink upward (measured hBot/hTop 2.24). cacheOnly warm-up landings now reapply a grid-stale snapshot (0-network, only when caches cover + rangeKey match); scale-flip recompute resolves covering slots and warms silently when none is resident. probe_vp583 prod+webgl. -->
 <!-- V579 - simplification (user: «Мне не нужно 4 параметра там — слишком много и путает»): Invent mama/fama templates back to TWO tunable knobs (MAMA fast + FAMA fast; slows fixed at defaults); gen_mama_cross/side back to the single fast knob. MamaX preset exposes only fFast (FAMA slow reuses slow unless fSlow explicitly passed); chart MAMA brick has a single FAMA fast param. Engine fSlow arg kept but defaults to the MAMA slow limit. -->
 <!-- V580 - FAMA BACK IN INVENT (user: «в инвенте перестала фама появляться, и кросс мама фама вообще нет»): two measured root causes. ① V579 template body carried a hardcoded 0.05 slow literal (mama(f, 0.05, ff).fama): in parametric genome code f/ff are @param names but 0.05 is a body literal charged +2 by codeComplexity — under the user's profile (flip + signal exits + maxComplexity 5) the ×FAMA cross died at the cap (live A/B: cap5 → absent, cap0 → everywhere). Slow is now a PINNED template param s [0.05,0.05,0.05] (always 0.05): body mama(f, s, ff).fama has no literal. ② 'fama' was unforceable: .fama is a pack prop, never a fama( call, so 'Use fns: fama' matched no template, disabled the mama generics and force-killed every candidate (restart storm, 0 evals). labCallTokens now also extracts .prop tokens; generic force steps are token-aware. -->
 <!-- V581 - ff=0 LEGACY POINT (user: «кроссы мама фама если попадают в сложность высокую, то это ок, но ведь для сложности минус один можно сделать так что ff=0, то есть старый мод, что фактически может включить пересечение в комплексити 5»): ff spec now includes 0; at ff=0 the mama/fama templates emit the short legacy form mama(f).fama (engine: fFast=0 == omitted, bit-identical classic 0.5*alpha), at ff>0 the V580 tuned form mama(f, s, ff).fama. Classic behaviour becomes an explicit searchable point instead of the ff~f/2 accident. -->
@@ -162372,6 +162374,11 @@ const LAB_FILTERS = [
 // forced names. Call-strings mirror runner.js argument orders exactly.
 // ============================================================
 
+// V584 — MA pair-cross curated lines: 1 = emit fn(c, p) (source-arg
+// form), 0 = emit fn(p) (close-only form) — mirrors the emission form
+// the existing templates use per fn.
+const LAB_MA_PAIR_FORMS = { ema: 1, sma: 1, wma: 1, vwma: 1, hma: 1, dema: 1, tema: 1, zlema: 1, t3: 1, kama: 1, alma: 1, trima: 0, fibwma: 0, evwma: 0, sinwma: 0, vidya: 0, frama: 0 };
+
 const LAB_GENERIC_SIGNALS = [
   // ---- price-like: cross against the close / stack against siblings ----
   {
@@ -162535,6 +162542,33 @@ const LAB_GENERIC_SIGNALS = [
       const up = `cross_up(c, ${s})`, dn = `cross_down(c, ${s})`;
       return side === 'long' ? { entry: up, exit: dn } : { entry: dn, exit: up };
     } },
+  {
+    // V584 — PAIR CROSS between two DIFFERENT moving-average lines (first
+    // step: same class — price-scale averages, comparable by
+    // construction). fa/fb are CHOICE params (fn names); equal picks
+    // rotate fb to the next curated MA so the emitted pair is always
+    // heterogeneous. pairCross:true — the _applyForceFns gate keeps it
+    // out of the pool unless the run opted in via cfg.pairCross.
+    id: 'gen_ma_pair_cross', label: 'MA pair cross', family: 'trend', fn: 'ema', generic: true, pairCross: true,
+    params: {
+      fa: ['ema', 'sma', 'wma', 'vwma', 'hma', 'dema', 'tema', 'zlema', 't3', 'kama', 'alma', 'trima', 'fibwma', 'evwma', 'sinwma', 'vidya', 'frama'],
+      fb: ['ema', 'sma', 'wma', 'vwma', 'hma', 'dema', 'tema', 'zlema', 't3', 'kama', 'alma', 'trima', 'fibwma', 'evwma', 'sinwma', 'vidya', 'frama'],
+      fast: [4, 30, 1], slow: [8, 80, 1],
+    },
+    gen(p, side, hp) {
+      const H = hp || ((k, v) => v);
+      const f = H('fast', Math.min(p.fast, p.slow - 1));
+      const s = p.slow;
+      let A = (p.fa in LAB_MA_PAIR_FORMS) ? p.fa : 'ema';
+      let B = (p.fb in LAB_MA_PAIR_FORMS) ? p.fb : 'wma';
+      if (A === B) { const ks = Object.keys(LAB_MA_PAIR_FORMS); B = ks[(ks.indexOf(A) + 1) % ks.length]; }
+      const LA = LAB_MA_PAIR_FORMS[A] ? `${A}(c, ${f})` : `${A}(${f})`;
+      const LB = LAB_MA_PAIR_FORMS[B] ? `${B}(c, ${s})` : `${B}(${s})`;
+      const up   = `cross_up(${LA}, ${LB})`;
+      const down = `cross_down(${LA}, ${LB})`;
+      return side === 'long' ? { entry: up, exit: down } : { entry: down, exit: up };
+    },
+  },
   { id: 'gen_fibwma_cross', label: 'Fibonacci MA cross', family: 'trend', fn: 'fibwma', generic: true,
     params: { p: [8, 34, 2] },
     gen(p, side) {
@@ -163950,6 +163984,10 @@ function labFnTokensOf(item) {
       }
     } catch (_e) { /* a template that cannot sample stays tokenless */ }
   }
+  // V584 — the pair-cross template's fa/fb are CHOICE params: sampling
+  // only the first option would token-report just {ema}; the template
+  // can emit ANY curated MA on either side, so every MA name is a token.
+  if (item.pairCross) for (const n in LAB_MA_PAIR_FORMS) set.add(n);
   return set;
 }
 
@@ -166874,6 +166912,7 @@ class StrategyLab {
       maxEvals:     Math.max(10, options.maxEvals || 300),
       expInd:       options.expInd === true,   // V457 — experimental indicators gate
       custInd:      options.custInd === true,   // V508 — custom composite indicators gate (INVENT experiment)
+      pairCross:    options.pairCross === true,   // V584 — MA×MA pair-cross gate (checkbox)
       // Time cap. 0 / null / undefined = NO time limit — the eval
       // budget is the only stop. A huge budget ("300 000 evals") used
       // to be cut off by a fixed 5-minute cap after a few thousand
@@ -167675,8 +167714,9 @@ class StrategyLab {
     // the gate only affects what the search may INVENT.
     const allowExp = this.options.expInd === true;
     const allowCust508 = this.options.custInd === true;   // V508 — user composites (customInd adapters) join only on opt-in
+    const allowPairCross = this.options.pairCross === true;   // V584 — MA×MA pair-cross gate (checkbox)
     for (const item of [...LAB_SIGNALS, ...LAB_FILTERS]) {
-      item.disabled = resetDisabled(item) || (item.experimental === true && !allowExp) || (item.customInd === true && !allowCust508);   // V508
+      item.disabled = resetDisabled(item) || (item.experimental === true && !allowExp) || (item.customInd === true && !allowCust508) || (item.pairCross === true && !allowPairCross);   // V508/V584
     }
 
     const names = this.options.onlyFns || [];
@@ -167774,6 +167814,7 @@ class StrategyLab {
         if (!ahit) continue;
       }
       if (item.customInd && this.options.custInd !== true) continue;   // V508 — Use-fns forcing must not bypass the custom-ind experiment gate
+      if (item.pairCross && this.options.pairCross !== true) continue;   // V584 — Use-fns forcing must not bypass the MA×MA checkbox gate
       item.disabled = false;
     }
     // Reporting coverage: every surviving item (signals + freely restored
@@ -167794,6 +167835,7 @@ class StrategyLab {
         // V508 — the safety valve must not smuggle gated pools back in
         if (item.customInd === true && !allowCust508) item.disabled = true;
         if (item.experimental === true && !allowExp) item.disabled = true;
+        if (item.pairCross === true && !allowPairCross) item.disabled = true;   // V584
       }
       this._forceInfo = { ...preview, exclude: [...exclude], rejected: true };
       this.noteEvent('force',
@@ -177635,6 +177677,7 @@ window.__dslTabsV376 = (function () {
             warmSeen: false,   // V438 — continue the previous search instead of a fresh one
             expInd: false,   // V457 — allow EXPERIMENTAL indicators (AlbaMA) in the invention pool
             custInd: false,   // V508 — allow CUSTOM composite indicators in the invention pool (experiment)
+            pairCross: false,   // V584 — allow DIFFERENT-line MA crosses (gen_ma_pair_cross) in the invention pool
             retMode: 'inherit',   // V439 — lev retarget mode for the search
         });
         const page = root.querySelector('#tab-lab');
@@ -177687,6 +177730,7 @@ window.__dslTabsV376 = (function () {
                 // research-grade templates (AlbaMA) out of the invention pool.
                 '<label class="ind-dsl-chip' + (cfg.expInd ? ' on' : '') + '" title="Allow EXPERIMENTAL indicators (AlbaMA — bagged-tree adaptive MA) in the invention pool. Heavier to compute, research-grade; off by default"><input type="checkbox" id="dsl-lab-expind"' + (cfg.expInd ? ' checked' : '') + ' /><span>Experimental</span></label>' +
                 '<label class="ind-dsl-chip' + (cfg.custInd ? ' on' : '') + '" title="V508 — allow your CUSTOM composite indicators (Custom tab) in the invention pool: definitions are shipped to the lab workers and every output becomes price-cross / zero-cross signal templates. Heavier to compute — off by default"><input type="checkbox" id="dsl-lab-custind"' + (cfg.custInd ? ' checked' : '') + ' /><span>Custom ind</span></label>' +
+                '<label class="ind-dsl-chip' + (cfg.pairCross ? ' on' : '') + '" title="V584 — allow crosses between DIFFERENT moving-average lines in the invention pool (ema/sma/wma/vwma/hma/… — e.g. cross_up(wma(c,f), vwma(c,s))). Same-line crosses unaffected; off by default"><input type="checkbox" id="dsl-lab-paircross"' + (cfg.pairCross ? ' checked' : '') + ' /><span>MA×MA</span></label>' +
             '</div></details>' +
             '</details>' +
             '<div class="ind-dsl-runrow">' +
@@ -177962,10 +178006,11 @@ window.__dslTabsV376 = (function () {
             cfg.warmSeen = q('#dsl-lab-warm') ? q('#dsl-lab-warm').checked : false;   // V438
             cfg.expInd = q('#dsl-lab-expind') ? q('#dsl-lab-expind').checked : false;   // V457
             cfg.custInd = q('#dsl-lab-custind') ? q('#dsl-lab-custind').checked : false;   // V508 — custom composites experiment toggle
+            cfg.pairCross = q('#dsl-lab-paircross') ? q('#dsl-lab-paircross').checked : false;   // V584 — MA×MA pair-cross toggle
             cfg.retMode = q('#dsl-lab-ret') ? q('#dsl-lab-ret').value : 'inherit';   // V439
             cfg.sizeLock = Math.max(0, Math.min(100, Math.round(Number(q('#dsl-lab-size') ? q('#dsl-lab-size').value : 0) || 0)));   // V442
             _lsSave(LS.lab, cfg);
-            for (const [id, chipSel] of [['dsl-lab-explore', '#dsl-lab-explore'], ['dsl-lab-flip', '#dsl-lab-flip'], ['dsl-lab-warm', '#dsl-lab-warm'], ['dsl-lab-expind', '#dsl-lab-expind'], ['dsl-lab-custind', '#dsl-lab-custind']]) {
+            for (const [id, chipSel] of [['dsl-lab-explore', '#dsl-lab-explore'], ['dsl-lab-flip', '#dsl-lab-flip'], ['dsl-lab-warm', '#dsl-lab-warm'], ['dsl-lab-expind', '#dsl-lab-expind'], ['dsl-lab-custind', '#dsl-lab-custind'], ['dsl-lab-paircross', '#dsl-lab-paircross']]) {
                 const inp = q(chipSel);
                 if (inp && inp.parentElement) inp.parentElement.classList.toggle('on', inp.checked);
             }
@@ -178557,6 +178602,7 @@ window.__dslTabsV376 = (function () {
                 warmSeen: !!cfg.warmSeen,   // V438 — opt-in continuation
                 expInd: !!cfg.expInd,   // V457 — experimental indicators gate
                 custInd: !!cfg.custInd,   // V508 — custom composites gate + defs for workers
+                pairCross: !!cfg.pairCross,   // V584 — MA×MA pair-cross gate
                 userIndTexts: cfg.custInd ? _uindTexts508() : [],
                 // V439 — retarget mode for the whole single-thread run
                 // (the parallel path splits «Both» across shards; a single
@@ -178755,6 +178801,7 @@ window.__dslTabsV376 = (function () {
                         warmSeen: !!cfg.warmSeen,   // V438 — opt-in continuation
                 expInd: !!cfg.expInd,   // V457 — experimental indicators gate
                 custInd: !!cfg.custInd,   // V508 — custom composites gate + defs for workers
+                pairCross: !!cfg.pairCross,   // V584 — MA×MA pair-cross gate
                 userIndTexts: cfg.custInd ? _uindTexts508() : [],
                         chains: chainCounts[i] || 0,
                         maxEvals: evalsPer,
@@ -186773,7 +186820,13 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset, ini
                 // escalation coexists with the fine slot instead of
                 // destroying it), carrying raw0 for the exactness gate.
                 land(rawEff, ivEff, winStart, raw0);
-                if (opts.cacheOnly || staleMode) return;   // V445: a stale mode's landing caches, never paints
+                if (staleMode) return;   // V445: a stale mode's landing caches, never paints
+                // V583: a cacheOnly warm-up normally never paints — but a
+                // snapshot whose bin grid predates the chart's current
+                // scale (restored linear bricks on a log chart) is
+                // recomputed now that this mode's flow cache is resident,
+                // or it keeps the wrong grid until the next drag/flip.
+                if (opts.cacheOnly) { _vpReapplyIfGridStale(obj, api, obj._cache); return; }
                 if (!opts.silent) { obj._err = null; }
                 _vpApplyFromCache(obj, api, opts, obj._cache);
             }).catch(function () {
@@ -186893,6 +186946,42 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset, ini
         obj._err = null;
         if (!opts || !opts.live) _vpRepaint(api);
         return true;
+    }
+
+    /** V583: true when the painted snapshot's bin grid does not follow the
+     *  chart's CURRENT price scale — a snapshot computed on linear (or a
+     *  pre-V445 snapshot with NO logBins flag at all) restored onto a log
+     *  chart (or vice versa) renders equal-PRICE bricks on a log axis:
+     *  pixel heights shrink toward the top («снизу баров больше чем
+     *  вверху» — live-measured hBottom/hTop = 2.24 at pHi/pLo = 2.26). */
+    function _vpGridStale(obj, api) {
+        try {
+            var p = obj && obj.profile;
+            if (!p || !isFinite(p.pLo) || !isFinite(p.pHi) || !(p.pHi > p.pLo)) return false;
+            var want = _vpChartLog(api) && p.pLo > 0;
+            return !!p.logBins !== want;
+        } catch (_) { return false; }
+    }
+
+    /** V583: if the snapshot's grid is stale for the current scale AND the
+     *  resident caches cover the CURRENT range, recompute it in place
+     *  (0 network). The snapshot must still be the band's current-range
+     *  identity (_vpRangeKey 'match' — same symbol/mode/range) so a band
+     *  that MOVED during a warm-up is never repainted from a window that
+     *  no longer covers it. Returns true when it repainted. */
+    function _vpReapplyIfGridStale(obj, api, c) {
+        try {
+            if (!obj || !_vpGridStale(obj, api)) return false;
+            if (_vpRangeKey(obj) !== 'match') return false;
+            var x1 = Math.min(obj.x1, obj.x2), x2 = Math.max(obj.x1, obj.x2);
+            if (!isFinite(x1) || !isFinite(x2) || !(x2 > x1)) return false;
+            var slot = (c && c.n) ? c : _vpCacheFind(obj, x1, x2);
+            if (!slot || !slot.n) return false;
+            if (!_vpCovers(slot, x1, x2)) return false;
+            if (obj.kind === 'flow' && _vpModeKey(obj) !== 'volume'
+                && !_vpFlowCacheFind(obj, x1, x2, slot.tfMs)) return false;
+            return _vpApplyFromCache(obj, api, {}, slot);
+        } catch (_) { return false; }
     }
 
     /** V414: instant coarse approximation while the band is dragged outside
@@ -187139,8 +187228,13 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset, ini
                 if (obj.kind === 'flow' && _vpModeKey(obj) !== 'volume') {
                     _vpRunFlow(obj, api, opts, tf, tfMs, winStart, reqEnd,
                         Math.min(obj.x1, obj.x2));
+                } else {
+                    // V583: volume modes have no flow stage to defer to —
+                    // a grid-stale snapshot is recomputed from the
+                    // just-landed window (see _vpReapplyIfGridStale).
+                    _vpReapplyIfGridStale(obj, api, obj._cache);
                 }
-                return;   // restore warm-up: snapshot untouched
+                return;   // restore warm-up: snapshot untouched (unless grid-stale, above)
             }
             // V417: the band may have MOVED while the fetch was in flight —
             // a window that no longer covers the current range must not
@@ -187600,7 +187694,16 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset, ini
             sym: sym, exchange: w.exchange, approx: w.approx,
             fetchedAt: Date.now(),
         });
-        if (opts && opts.cacheOnly) return true;
+        if (opts && opts.cacheOnly) {
+            // V583: adopting into a cacheOnly warm-up leaves the snapshot
+            // untouched — except a grid-stale VOLUME snapshot (flow modes
+            // reapply at their flow-stage landing / the flow-found apply
+            // in _vpRun, both against the current scale).
+            if (obj.kind !== 'flow' || _vpModeKey(obj) === 'volume') {
+                _vpReapplyIfGridStale(obj, api, obj._cache);
+            }
+            return true;
+        }
         _vpApplyFromCache(obj, api, opts, obj._cache);
         return true;
     }
@@ -187642,6 +187745,7 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset, ini
             if (!isFinite(obj.x1) || !isFinite(obj.x2) || obj.x1 === obj.x2) return;
             if (_vpRangeKey(obj) === 'match') {
                 obj._vpTransTries = 0;
+                _vpReapplyIfGridStale(obj, api, null);   // V583: grid-stale snapshot + resident cache -> recompute now
                 // V423: only a FLOW mode warms the CoinGlass stage.
                 if (!obj._cache || (obj.kind === 'flow' && _vpModeKey(obj) !== 'volume'
                     && !_vpFlowCacheFind(obj, Math.min(obj.x1, obj.x2), Math.max(obj.x1, obj.x2),
@@ -187756,7 +187860,17 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset, ini
             for (var i = 0; i < objs.length; i++) {
                 var o = objs[i];
                 if (!o || o.type !== 'volprofile') continue;
-                _vpApplyFromCache(o, a, {}, o._cache);
+                var sx1 = Math.min(o.x1, o.x2), sx2 = Math.max(o.x1, o.x2);
+                var slot = (isFinite(sx1) && isFinite(sx2) && sx2 > sx1) ? _vpCacheFind(o, sx1, sx2) : null;
+                if (slot) {
+                    _vpApplyFromCache(o, a, {}, slot);
+                } else if (_vpGridStale(o, a)) {
+                    // V583: no resident covering window yet (e.g. a flip
+                    // DURING the restore warm-up) — warm it silently; the
+                    // cacheOnly landings reapply a grid-stale snapshot
+                    // against the scale current at LANDING time.
+                    _vpRun(o, a, { silent: true, cacheOnly: true });
+                }
             }
             _vpRepaint(a);
         } catch (_) {}
@@ -187767,6 +187881,11 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset, ini
             _vpHookBus();
             if (!obj || !isFinite(obj.x1) || !isFinite(obj.x2) || !(obj.x2 > obj.x1)) return;
             if (_vpRangeKey(obj) === 'match') {
+                // V583: a resident cache may already cover the range — if
+                // the snapshot's bin grid predates the chart's current
+                // scale, recompute it right here (0 network); otherwise
+                // the cacheOnly warm-up landing below does it.
+                _vpReapplyIfGridStale(obj, api, null);
                 // Restored: the stored snapshot fits — draw with 0 network
                 // AND silently warm the drag cache in the background so the
                 // FIRST drag after a reload already recomputes from fine
@@ -187986,6 +188105,6 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset, ini
     };
 })();
 </script>
-<script type="module" src="https://static.cloudflareinsights.com/beacon.min.js/vce701823e78c4301a35b7e07294d87301792088814092" integrity="sha512-UKNk8GbxkABxKcXYuLkO16EleLGUkcvJWtpSNmExE0Too3ZaFAxTscNWEc1OdAv5/BikHawapSCaiD2XCmp+Bw==" data-cf-beacon='{"version":"2024.11.0","token":"1954b47c125f43f8b4338b3c4f804e4f","spa":2}' crossorigin="anonymous"></script>
+<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a716b0df8973feec',t:'MTc5ODUyNTE0Mg=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a716b0df8973feec',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script><script type="module" src="https://static.cloudflareinsights.com/beacon.min.js/vce701823e78c4301a35b7e07294d87301792088814092" integrity="sha512-UKNk8GbxkABxKcXYuLkO16EleLGUkcvJWtpSNmExE0Too3ZaFAxTscNWEc1OdAv5/BikHawapSCaiD2XCmp+Bw==" data-cf-beacon='{"version":"2024.11.0","token":"1954b47c125f43f8b4338b3c4f804e4f","spa":2}' crossorigin="anonymous"></script>
 </body>
 </html>
