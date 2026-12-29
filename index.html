@@ -1,5 +1,8 @@
 <!DOCTYPE html>
 <!-- V579 - simplification (user: «Мне не нужно 4 параметра там — слишком много и путает»): Invent mama/fama templates back to TWO tunable knobs (MAMA fast + FAMA fast; slows fixed at defaults); gen_mama_cross/side back to the single fast knob. MamaX preset exposes only fFast (FAMA slow reuses slow unless fSlow explicitly passed); chart MAMA brick has a single FAMA fast param. Engine fSlow arg kept but defaults to the MAMA slow limit. -->
+<!-- V580 - FAMA BACK IN INVENT (user: «в инвенте перестала фама появляться, и кросс мама фама вообще нет»): two measured root causes. ① V579 template body carried a hardcoded 0.05 slow literal (mama(f, 0.05, ff).fama): in parametric genome code f/ff are @param names but 0.05 is a body literal charged +2 by codeComplexity — under the user's profile (flip + signal exits + maxComplexity 5) the ×FAMA cross died at the cap (live A/B: cap5 → absent, cap0 → everywhere). Slow is now a PINNED template param s [0.05,0.05,0.05] (always 0.05): body mama(f, s, ff).fama has no literal. ② 'fama' was unforceable: .fama is a pack prop, never a fama( call, so 'Use fns: fama' matched no template, disabled the mama generics and force-killed every candidate (restart storm, 0 evals). labCallTokens now also extracts .prop tokens; generic force steps are token-aware. -->
+<!-- V581 - ff=0 LEGACY POINT (user: «кроссы мама фама если попадают в сложность высокую, то это ок, но ведь для сложности минус один можно сделать так что ff=0, то есть старый мод, что фактически может включить пересечение в комплексити 5»): ff spec now includes 0; at ff=0 the mama/fama templates emit the short legacy form mama(f).fama (engine: fFast=0 == omitted, bit-identical classic 0.5*alpha), at ff>0 the V580 tuned form mama(f, s, ff).fama. Classic behaviour becomes an explicit searchable point instead of the ff~f/2 accident. -->
+<!-- V582 - ff REMOVED FROM INVENT (user: «убери просто ff. Fl и sl достаточно пока что»): gen_mama_fama_cross/side back to the classic form mama(f, s) vs mama(f, s).fama — knobs are fast limit (f) + slow limit (s) only, FAMA is the legacy 0.5*alpha line; gen_mama_cross/side gain the s knob and emit mama(f, s). Supersedes the V581 ff=0 branch. Engine/DSL fFast/fSlow (V578), chart brick fFast and the MamaX preset stay untouched. -->
 <!-- V578 - MAMA/FAMA independent limits (user: «мама и фама имеют разный параметр, а в дсл это не отражено; инвент должен подстраивать оба» + «там же не только mamax, а и просто мама»): plain DSL mama(fast, slow, fFast, fSlow) and mamax(..., fFast, fSlow) gain FAMA's OWN fast/slow alpha limits on the same phase/period clock (absent/0 fFast = legacy 0.5*alpha resp. alpha/div, bit-identical; MAMA line unaffected). Chart MAMA brick gains FAMA fast/slow params; MamaX preset gains fFast/fSlow. Invent: gen_mama_fama_cross/side tune all four limits (mama(f,s) vs mama(f,s,ff,fs).fama), gen_mama_cross/side tune slow too. -->
 <!-- V577 - GL REMOVED COMPLETELY (user direction): the experimental GL backend (GL canvases, ctx shim, interaction route switch) is stripped; a single Canvas2D path draws every frame, as before the experiment. Kept from the experimental build: device-crisp candle parts (snapped centers, quantized widths, filled wick/thin rects), CtxStateCache parity accessors (lineCap/miterLimit/lineDashOffset/getLineDash), lineWidth params widened to 10. All shared fixes unchanged (V575 tombstones + renko viewport sync, V574 VolNorm coalesce, ...). -->
 <!-- V575 - post-gesture period-2 glitch + renko pan clamp + deleted-shape resurrection: analytic AA coverage for GL rects (dense-candle color moire at route resume); split-dash end extension (1-device-px phase jump at GL resume); renko toggle syncs engine.lastDataX to the current store axis and lands the range right edge at the last brick real end time; deleted-overlay tombstones consulted at boot merge and bucket load. -->
@@ -162727,19 +162730,19 @@ const LAB_GENERIC_SIGNALS = [
   // ── V454 — academic overlays join the generic adapter pool ──
   {
     id: 'gen_mama_cross', label: 'Price × MESA Adaptive', family: 'trend', fn: 'mama', generic: true,
-    params: { f: [0.1, 0.9, 0.05] },
+    params: { f: [0.1, 0.9, 0.05], s: [0.01, 0.2, 0.01] },   // V582: fast limit (f) + slow limit (s) — the whole mama family tunes fl+sl only
     gen(p, side) {
-      const up   = `cross_up(c, mama(${p.f}))`;
-      const down = `cross_down(c, mama(${p.f}))`;
+      const up   = `cross_up(c, mama(${p.f}, ${p.s}))`;
+      const down = `cross_down(c, mama(${p.f}, ${p.s}))`;
       return side === 'long' ? { entry: up, exit: down } : { entry: down, exit: up };
     },
   },
   {
     id: 'gen_mama_fama_cross', label: 'MAMA \u00d7 FAMA cross', family: 'trend', fn: 'mama', generic: true,
-    params: { f: [0.1, 0.9, 0.05], ff: [0.05, 0.9, 0.05] },   // V579: TWO knobs only — MAMA fast (f) + FAMA fast (ff); slows at defaults
+    params: { f: [0.1, 0.9, 0.05], s: [0.01, 0.2, 0.01] },   // V582: ff REMOVED from Invent (user: fl+sl enough for now) — fast limit (f) + slow limit (s); FAMA = classic 0.5*alpha line. Engine fFast untouched.
     gen(p, side) {
-      const up   = `cross_up(mama(${p.f}), mama(${p.f}, 0.05, ${p.ff}).fama)`;
-      const down = `cross_down(mama(${p.f}), mama(${p.f}, 0.05, ${p.ff}).fama)`;
+      const up   = `cross_up(mama(${p.f}, ${p.s}), mama(${p.f}, ${p.s}).fama)`;
+      const down = `cross_down(mama(${p.f}, ${p.s}), mama(${p.f}, ${p.s}).fama)`;
       return side === 'long' ? { entry: up, exit: down } : { entry: down, exit: up };
     },
   },
@@ -163282,14 +163285,14 @@ const LAB_GENERIC_FILTERS
     } },
   // ── V454 — academic overlays, side/filter adapters ──
   { id: 'gen_mama_side', label: 'MESA Adaptive side', family: 'trend', fn: 'mama', generic: true,
-    params: { f: [0.1, 0.9, 0.05] },
+    params: { f: [0.1, 0.9, 0.05], s: [0.01, 0.2, 0.01] },   // V582: fl (f) + sl (s)
     cond(p, side) {
-      return side === 'long' ? `c > mama(${p.f})` : `c < mama(${p.f})`;
+      return side === 'long' ? `c > mama(${p.f}, ${p.s})` : `c < mama(${p.f}, ${p.s})`;
     } },
   { id: 'gen_mama_fama_side', label: 'MAMA \u00d7 FAMA side', family: 'trend', fn: 'mama', generic: true,
-    params: { f: [0.1, 0.9, 0.05], ff: [0.05, 0.9, 0.05] },   // V579: TWO knobs only — MAMA fast (f) + FAMA fast (ff); slows at defaults
+    params: { f: [0.1, 0.9, 0.05], s: [0.01, 0.2, 0.01] },   // V582: ff removed, fl+sl only (see gen_mama_fama_cross)
     cond(p, side) {
-      return side === 'long' ? `mama(${p.f}) > mama(${p.f}, 0.05, ${p.ff}).fama` : `mama(${p.f}) < mama(${p.f}, 0.05, ${p.ff}).fama`;
+      return side === 'long' ? `mama(${p.f}, ${p.s}) > mama(${p.f}, ${p.s}).fama` : `mama(${p.f}, ${p.s}) < mama(${p.f}, ${p.s}).fama`;
     } },
   { id: 'gen_btr_side', label: 'Butterworth side', family: 'trend', fn: 'btr', generic: true,
     params: { p: [4, 60, 2] },
@@ -163917,6 +163920,16 @@ function labCallTokens(str) {
   let m;
   const s = String(str || '');
   while ((m = re.exec(s))) set.add(m[1]);
+  // V580 — PACK-PROPS are forceable names too. Templates emit
+  // mama(...).fama — never a fama( call — so 'fama' in "Use fns"
+  // matched nothing: the mama generics got disabled (fn ∉ want) and
+  // the include gate force-killed every candidate (restart storm,
+  // 0 evals, measured live). A `.prop` access now counts as calling
+  // the prop's name; comments are stripped so comment prose cannot
+  // mint tokens.
+  const s2 = s.replace(/\/\/[^\n]*/g, '');
+  const re3 = /\.([a-z_][a-z0-9_]*)/g;
+  while ((m = re3.exec(s2))) set.add(m[1]);
   return set;
 }
 
@@ -167686,7 +167699,13 @@ class StrategyLab {
       for (const item of [...LAB_SIGNALS, ...LAB_FILTERS]) {
         if (item.disabled) continue;
         if (item.generic) {
-          if (item.fn && exclude.has(item.fn)) item.disabled = true;
+          if (item.fn && exclude.has(item.fn)) { item.disabled = true; continue; }
+          // V580 — token-aware exclusion too: '!fama' must also catch
+          // mama(...).fama adapters (fn 'mama' alone slips past).
+          const gtoks = labFnTokensOf(item);
+          let ghit = false;
+          for (const n of exclude) { if (gtoks.has(n)) { ghit = true; break; } }
+          if (ghit) item.disabled = true;
           continue;
         }
         const xfns = labFnTokensOf(item);
@@ -167724,7 +167743,14 @@ class StrategyLab {
     if (want.size) {
       for (const item of LAB_SIGNALS) {
         if (!item.generic || item.disabled) continue;
-        if (item.fn && !want.has(item.fn)) { item.disabled = true; genericSignalsOff++; }
+        if (item.fn && !want.has(item.fn)) {
+          // V580 — token-aware: a generic whose fn is not forced may
+          // still serve a forced PROP ('fama' via mama(...).fama).
+          const gtoks = labFnTokensOf(item);
+          let ghit = false;
+          for (const n of want) { if (gtoks.has(n)) { ghit = true; break; } }
+          if (!ghit) { item.disabled = true; genericSignalsOff++; }
+        }
       }
     }
 
@@ -167739,7 +167765,14 @@ class StrategyLab {
     }
     const uncoveredSet = new Set([...want].filter((n) => !sigCovered.has(n)));
     for (const item of [...LAB_SIGNALS, ...LAB_FILTERS]) {
-      if (!item.generic || !item.fn || !uncoveredSet.has(item.fn)) continue;
+      if (!item.generic || !item.fn) continue;
+      if (!uncoveredSet.has(item.fn)) {
+        // V580 — token-aware activation (forced props like 'fama').
+        const atoks = labFnTokensOf(item);
+        let ahit = false;
+        for (const n of uncoveredSet) { if (atoks.has(n)) { ahit = true; break; } }
+        if (!ahit) continue;
+      }
       if (item.customInd && this.options.custInd !== true) continue;   // V508 — Use-fns forcing must not bypass the custom-ind experiment gate
       item.disabled = false;
     }
@@ -187954,5 +187987,5 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset, ini
 })();
 </script>
 <script type="module" src="https://static.cloudflareinsights.com/beacon.min.js/vce701823e78c4301a35b7e07294d87301792088814092" integrity="sha512-UKNk8GbxkABxKcXYuLkO16EleLGUkcvJWtpSNmExE0Too3ZaFAxTscNWEc1OdAv5/BikHawapSCaiD2XCmp+Bw==" data-cf-beacon='{"version":"2024.11.0","token":"1954b47c125f43f8b4338b3c4f804e4f","spa":2}' crossorigin="anonymous"></script>
-<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a715b3e8381b142b',t:'MTc5ODUxNDc4MQ=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a715b3e8381b142b',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
+</body>
 </html>
