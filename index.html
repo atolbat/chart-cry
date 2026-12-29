@@ -1,4 +1,5 @@
 <!DOCTYPE html>
+<!-- V579 - simplification (user: «Мне не нужно 4 параметра там — слишком много и путает»): Invent mama/fama templates back to TWO tunable knobs (MAMA fast + FAMA fast; slows fixed at defaults); gen_mama_cross/side back to the single fast knob. MamaX preset exposes only fFast (FAMA slow reuses slow unless fSlow explicitly passed); chart MAMA brick has a single FAMA fast param. Engine fSlow arg kept but defaults to the MAMA slow limit. -->
 <!-- V578 - MAMA/FAMA independent limits (user: «мама и фама имеют разный параметр, а в дсл это не отражено; инвент должен подстраивать оба» + «там же не только mamax, а и просто мама»): plain DSL mama(fast, slow, fFast, fSlow) and mamax(..., fFast, fSlow) gain FAMA's OWN fast/slow alpha limits on the same phase/period clock (absent/0 fFast = legacy 0.5*alpha resp. alpha/div, bit-identical; MAMA line unaffected). Chart MAMA brick gains FAMA fast/slow params; MamaX preset gains fFast/fSlow. Invent: gen_mama_fama_cross/side tune all four limits (mama(f,s) vs mama(f,s,ff,fs).fama), gen_mama_cross/side tune slow too. -->
 <!-- V577 - GL REMOVED COMPLETELY (user direction): the experimental GL backend (GL canvases, ctx shim, interaction route switch) is stripped; a single Canvas2D path draws every frame, as before the experiment. Kept from the experimental build: device-crisp candle parts (snapped centers, quantized widths, filled wick/thin rects), CtxStateCache parity accessors (lineCap/miterLimit/lineDashOffset/getLineDash), lineWidth params widened to 10. All shared fixes unchanged (V575 tombstones + renko viewport sync, V574 VolNorm coalesce, ...). -->
 <!-- V575 - post-gesture period-2 glitch + renko pan clamp + deleted-shape resurrection: analytic AA coverage for GL rects (dense-candle color moire at route resume); split-dash end extension (1-device-px phase jump at GL resume); renko toggle syncs engine.lastDataX to the current store axis and lands the range right edge at the last brick real end time; deleted-overlay tombstones consulted at boot merge and bucket load. -->
@@ -96881,7 +96882,7 @@ class ChartFactory {
             sinwma: 'Sine Weighted MA — smooth bell weights',
             // V454 — academic overlays
             mama: 'Ehlers MESA Adaptive — Hilbert homodyne alpha (Rocket Science for Traders, 1998)',
-            mamax: 'MAMA/FAMA with knobs (DSL composite primitive): mamax(fast, slow, div, aSmooth, mode, fftWin, fFast, fSlow) — div = FAMA slow divisor (2 = classic; ignored when fFast>0), fFast/fSlow = FAMA OWN fast/slow alpha limits (0/omitted = legacy alpha/div); plain mama(fast, slow, fFast, fSlow) likewise (0/omitted = legacy 0.5*alpha), aSmooth = SuperSmoother on alpha (0 = off), mode 0 homodyne delta-phase / 1 homodyne period-law / 2 FFT Hilbert window (.mama/.fama/.alpha)',
+            mamax: 'MAMA/FAMA with knobs (DSL composite primitive): mamax(fast, slow, div, aSmooth, mode, fftWin, fFast, fSlow) — div = FAMA slow divisor (2 = classic; ignored when fFast>0), fFast = FAMA OWN fast alpha limit (0/omitted = legacy alpha/div; FAMA slow reuses slow unless fSlow given); plain mama(fast, slow, fFast[, fSlow]) likewise (0/omitted = legacy 0.5*alpha), aSmooth = SuperSmoother on alpha (0 = off), mode 0 homodyne delta-phase / 1 homodyne period-law / 2 FFT Hilbert window (.mama/.fama/.alpha)',
             itr: 'Ehlers Instantaneous Trendline — alpha = 2/(dominant cycle+1)',
             btr: 'Ehlers 2-pole Butterworth — maximally flat low-pass (1930/2013)',
             bde: 'Brown linear smoothing — double exponential, one alpha (1963)',
@@ -97042,11 +97043,10 @@ class ChartFactory {
                    '@param aSmooth = 0 [0, 40, 1] Alpha SuperSmoother length (0 = off)',
                    '@param hMode = 0:"homodyne delta-phase"|1:"homodyne period-law"|2:"FFT Hilbert window" Alpha engine | 0 = homodyne delta-phase\\n1 = homodyne period-law\\n2 = FFT Hilbert window — needs fftWin (@requires)',
                    '@param fftWin = 128 [32, 512, 32] FFT window (engine 2 only)',
-                   '@param fFast = 0 [0, 1, 0.05] FAMA fast limit (own; 0 = off, use div)',
-                   '@param fSlow = 0.05 [0.01, 0.5, 0.01] FAMA slow limit (own)',
+                   '@param fFast = 0 [0, 1, 0.05] FAMA fast limit (own; 0 = off, use div; slow reuses Slow limit)',
                    '@requires fftWin when hMode == 2',
-                   'out mama = mamax(fast, slow, div, aSmooth, hMode, fftWin, fFast, fSlow).mama',
-                   'out fama = mamax(fast, slow, div, aSmooth, hMode, fftWin, fFast, fSlow).fama',
+                   'out mama = mamax(fast, slow, div, aSmooth, hMode, fftWin, fFast).mama',
+                   'out fama = mamax(fast, slow, div, aSmooth, hMode, fftWin, fFast).fama',
                    ].join('\n');   // V503: alpha out dropped (always ~1 — useless as a chart line)
             let initial = '';
             if (initialName) {
@@ -118187,14 +118187,13 @@ CE.registerModule('chart-engine-app', ['ce-engine', 'chart-engine-adapters', 'ce
             tags: ['ehlers', 'mesa', 'mama', 'fama', 'adaptive', 'hilbert'],
             params: [P('fast', 'Fast limit', 0.5, 0.05, 1, 0.05, 'Calculation'),
                      P('slow', 'Slow limit', 0.05, 0.01, 0.5, 0.01, 'Calculation'),
-                     P('fFast', 'FAMA fast limit (own; 0 = legacy)', 0, 0, 1, 0.05, 'Calculation'),   // V578
-                     P('fSlow', 'FAMA slow limit (own)', 0.05, 0.01, 0.5, 0.01, 'Calculation')],   // V578
+                     P('fFast', 'FAMA fast limit (own; 0 = legacy)', 0, 0, 1, 0.05, 'Calculation')],   // V578/V579: single FAMA knob (slow reuses Slow limit)
             inputs: [new _BI({ name: 'source', label: 'Source', default: 'close' })],
             outputs: [new _BO({ name: 'mama', label: 'MAMA', type: 'line', color: '#ff9800' }),
                       new _BO({ name: 'fama', label: 'FAMA', type: 'line', color: '#bf6a00' })],
             compute(params, inputs, count, ohlc) {
                 const pk = DSLB.getter(ohlc, count, 'getMamaSeries',
-                    [_clampF(params.fast, 0.01, 1), _clampF(params.slow, 0.001, 1), _clampF(params.fFast, 0, 1), _clampF(params.fSlow, 0.001, 1)]);   // V578: FAMA own limits (fFast 0 = legacy)
+                    [_clampF(params.fast, 0.01, 1), _clampF(params.slow, 0.001, 1), _clampF(params.fFast, 0, 1), 0]);   // V578/V579: FAMA own fast only (slow = Slow limit)
                 if (!pk) return null;
                 return { mama: DSLB.mapArr(pk.mama, count), fama: DSLB.mapArr(pk.fama, count) };
             },
@@ -119959,11 +119958,10 @@ CE.registerModule('chart-engine-app', ['ce-engine', 'chart-engine-adapters', 'ce
                 '@param aSmooth = 0 [0, 40, 1] Alpha SuperSmoother length (0 = off) | Smooths the alpha curve itself',
                 '@param hMode = 0:"homodyne delta-phase"|1:"homodyne period-law"|2:"FFT Hilbert window" Alpha engine | 0 = homodyne delta-phase\\n1 = homodyne period-law\\n2 = FFT Hilbert window — needs fftWin (@requires)',
                 '@param fftWin = 128 [32, 512, 32] FFT window (engine 2 only) | Window length for the FFT Hilbert mode',
-                '@param fFast = 0 [0, 1, 0.05] FAMA fast limit (own) | 0 = off (FAMA alpha = mama alpha / div); >0 = FAMA own fast limit',
-                '@param fSlow = 0.05 [0.01, 0.5, 0.01] FAMA slow limit (own) | FAMA own alpha slow limit (used when fFast > 0)',
+                '@param fFast = 0 [0, 1, 0.05] FAMA fast limit (own) | 0 = off (FAMA alpha = mama alpha / div); >0 = own fast limit, slow reuses Slow limit',
                 '@requires fftWin when hMode == 2',
-                'out mama = mamax(fast, slow, div, aSmooth, hMode, fftWin, fFast, fSlow).mama',
-                'out fama = mamax(fast, slow, div, aSmooth, hMode, fftWin, fFast, fSlow).fama',
+                'out mama = mamax(fast, slow, div, aSmooth, hMode, fftWin, fFast).mama',
+                'out fama = mamax(fast, slow, div, aSmooth, hMode, fftWin, fFast).fama',
 
             ].join('\n'));
             if (_preset494) { try { _B494.addSpec(_preset494); } catch (_) {} }
@@ -138246,11 +138244,10 @@ const USER_IND_PRESET_MAMAX_V494 = [
   '@param aSmooth = 0 [0, 40, 1] Alpha SuperSmoother length (0 = off) | Smooths the alpha curve itself',
   '@param hMode = 0:"homodyne delta-phase"|1:"homodyne period-law"|2:"FFT Hilbert window" Alpha engine | 0 = homodyne delta-phase\\n1 = homodyne period-law\\n2 = FFT Hilbert window — needs fftWin (@requires)',
   '@param fftWin = 128 [32, 512, 32] FFT window (engine 2 only) | Window length for the FFT Hilbert mode',
-  '@param fFast = 0 [0, 1, 0.05] FAMA fast limit (own) | 0 = off (FAMA alpha = mama alpha / div); >0 = FAMA own fast limit',
-  '@param fSlow = 0.05 [0.01, 0.5, 0.01] FAMA slow limit (own) | FAMA own alpha slow limit (used when fFast > 0)',
+  '@param fFast = 0 [0, 1, 0.05] FAMA fast limit (own) | 0 = off (FAMA alpha = mama alpha / div); >0 = own fast limit, slow reuses Slow limit',
   '@requires fftWin when hMode == 2',
-  'out mama = mamax(fast, slow, div, aSmooth, hMode, fftWin, fFast, fSlow).mama',
-  'out fama = mamax(fast, slow, div, aSmooth, hMode, fftWin, fFast, fSlow).fama',
+  'out mama = mamax(fast, slow, div, aSmooth, hMode, fftWin, fFast).mama',
+  'out fama = mamax(fast, slow, div, aSmooth, hMode, fftWin, fFast).fama',
 
 ].join('\n');
 
@@ -141454,7 +141451,7 @@ class StrategyRunner {
     //   line itself never depends on the FAMA limits.
     const ownF = Number.isFinite(fFastIn) && fFastIn > 0;
     const fFl = ownF ? Math.min(1, Math.max(0.01, fFastIn)) : NaN;
-    const fSl = ownF ? (Number.isFinite(fSlowIn) ? Math.min(fFl, Math.max(0.001, fSlowIn)) : Math.min(fFl, 0.05)) : NaN;
+    const fSl = ownF ? (Number.isFinite(fSlowIn) && fSlowIn > 0 ? Math.min(fFl, Math.max(0.001, fSlowIn)) : Math.min(fFl, sl)) : NaN;   // V579: FAMA slow defaults to the MAMA slow limit
     const key = `mama_${fl}_${sl}_${ownF ? fFl : 0}_${ownF ? fSl : 0}`;
     if (this._u28Series[key]) return this._u28Series[key];
     { const _xc = this._xsTake('mama', key); if (_xc) { this._u28Series[key] = _xc; return _xc; } }
@@ -141512,7 +141509,7 @@ class StrategyRunner {
     //   tune independently; the MAMA line is unaffected.
     const ownF = Number.isFinite(fFastIn) && fFastIn > 0;
     const fFl = ownF ? Math.min(1, Math.max(0.01, fFastIn)) : NaN;
-    const fSl = ownF ? (Number.isFinite(fSlowIn) ? Math.min(fFl, Math.max(0.001, fSlowIn)) : Math.min(fFl, 0.05)) : NaN;
+    const fSl = ownF ? (Number.isFinite(fSlowIn) && fSlowIn > 0 ? Math.min(fFl, Math.max(0.001, fSlowIn)) : Math.min(fFl, sl)) : NaN;   // V579: FAMA slow defaults to the MAMA slow limit
     const key = `mamax_${fl}_${sl}_${div}_${aSm}_${mode}_${fftW}_${ownF ? fFl : 0}_${ownF ? fSl : 0}`;
     if (this._u28Series[key]) return this._u28Series[key];
     { const _xc = this._xsTake('mamax', key); if (_xc) { this._u28Series[key] = _xc; return _xc; } }
@@ -162730,19 +162727,19 @@ const LAB_GENERIC_SIGNALS = [
   // ── V454 — academic overlays join the generic adapter pool ──
   {
     id: 'gen_mama_cross', label: 'Price × MESA Adaptive', family: 'trend', fn: 'mama', generic: true,
-    params: { f: [0.1, 0.9, 0.05], s: [0.01, 0.4, 0.01] },   // V578: slow tunable too
+    params: { f: [0.1, 0.9, 0.05] },
     gen(p, side) {
-      const up   = `cross_up(c, mama(${p.f}, ${p.s}))`;
-      const down = `cross_down(c, mama(${p.f}, ${p.s}))`;
+      const up   = `cross_up(c, mama(${p.f}))`;
+      const down = `cross_down(c, mama(${p.f}))`;
       return side === 'long' ? { entry: up, exit: down } : { entry: down, exit: up };
     },
   },
   {
     id: 'gen_mama_fama_cross', label: 'MAMA \u00d7 FAMA cross', family: 'trend', fn: 'mama', generic: true,
-    params: { f: [0.1, 0.9, 0.05], s: [0.01, 0.4, 0.01], ff: [0.05, 0.9, 0.05], fs: [0.01, 0.4, 0.01] },   // V578: FAMA own limits (ff/fs) independent of MAMA (f/s)
+    params: { f: [0.1, 0.9, 0.05], ff: [0.05, 0.9, 0.05] },   // V579: TWO knobs only — MAMA fast (f) + FAMA fast (ff); slows at defaults
     gen(p, side) {
-      const up   = `cross_up(mama(${p.f}, ${p.s}), mama(${p.f}, ${p.s}, ${p.ff}, ${p.fs}).fama)`;
-      const down = `cross_down(mama(${p.f}, ${p.s}), mama(${p.f}, ${p.s}, ${p.ff}, ${p.fs}).fama)`;
+      const up   = `cross_up(mama(${p.f}), mama(${p.f}, 0.05, ${p.ff}).fama)`;
+      const down = `cross_down(mama(${p.f}), mama(${p.f}, 0.05, ${p.ff}).fama)`;
       return side === 'long' ? { entry: up, exit: down } : { entry: down, exit: up };
     },
   },
@@ -163285,14 +163282,14 @@ const LAB_GENERIC_FILTERS
     } },
   // ── V454 — academic overlays, side/filter adapters ──
   { id: 'gen_mama_side', label: 'MESA Adaptive side', family: 'trend', fn: 'mama', generic: true,
-    params: { f: [0.1, 0.9, 0.05], s: [0.01, 0.4, 0.01] },   // V578: slow tunable too
+    params: { f: [0.1, 0.9, 0.05] },
     cond(p, side) {
-      return side === 'long' ? `c > mama(${p.f}, ${p.s})` : `c < mama(${p.f}, ${p.s})`;
+      return side === 'long' ? `c > mama(${p.f})` : `c < mama(${p.f})`;
     } },
   { id: 'gen_mama_fama_side', label: 'MAMA \u00d7 FAMA side', family: 'trend', fn: 'mama', generic: true,
-    params: { f: [0.1, 0.9, 0.05], s: [0.01, 0.4, 0.01], ff: [0.05, 0.9, 0.05], fs: [0.01, 0.4, 0.01] },   // V578: FAMA own limits (ff/fs) independent of MAMA (f/s)
+    params: { f: [0.1, 0.9, 0.05], ff: [0.05, 0.9, 0.05] },   // V579: TWO knobs only — MAMA fast (f) + FAMA fast (ff); slows at defaults
     cond(p, side) {
-      return side === 'long' ? `mama(${p.f}, ${p.s}) > mama(${p.f}, ${p.s}, ${p.ff}, ${p.fs}).fama` : `mama(${p.f}, ${p.s}) < mama(${p.f}, ${p.s}, ${p.ff}, ${p.fs}).fama`;
+      return side === 'long' ? `mama(${p.f}) > mama(${p.f}, 0.05, ${p.ff}).fama` : `mama(${p.f}) < mama(${p.f}, 0.05, ${p.ff}).fama`;
     } },
   { id: 'gen_btr_side', label: 'Butterworth side', family: 'trend', fn: 'btr', generic: true,
     params: { p: [4, 60, 2] },
@@ -181735,7 +181732,7 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset, ini
         ssf:       { type: 'ssf',       srcArg: 0, args: { 1: ['length', 'p'] }, norm: { length: 10 } },
         sinwma:    { type: 'sinwma',    srcArg: 0, args: { 1: ['length', 'p'] }, norm: { length: 20 } },
         // — V454: academic overlays —
-        mama:      { type: 'mama',      args: { 0: ['fast', 'f'], 1: ['slow', 's'], 2: ['fFast', 'ff'], 3: ['fSlow', 'fs'] }, norm: { fast: 0.5, slow: 0.05, fFast: 0, fSlow: 0.05 } },   // V578: FAMA own limits reflected
+        mama:      { type: 'mama',      args: { 0: ['fast', 'f'], 1: ['slow', 's'], 2: ['fFast', 'ff'] }, norm: { fast: 0.5, slow: 0.05, fFast: 0 } },   // V578/V579: FAMA fast reflected (slow shared)
         mamax:     { type: 'mama',      args: { 0: ['fast', 'f'], 1: ['slow', 's'] }, norm: { fast: 0.5, slow: 0.05 } },   // V578: reflects onto the mama brick (extra mamax knobs dropped)
         itr:       { type: 'itr' },
         btr:       { type: 'btr',       args: { 0: ['length', 'p'] }, norm: { length: 10 } },
@@ -187957,5 +187954,5 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset, ini
 })();
 </script>
 <script type="module" src="https://static.cloudflareinsights.com/beacon.min.js/vce701823e78c4301a35b7e07294d87301792088814092" integrity="sha512-UKNk8GbxkABxKcXYuLkO16EleLGUkcvJWtpSNmExE0Too3ZaFAxTscNWEc1OdAv5/BikHawapSCaiD2XCmp+Bw==" data-cf-beacon='{"version":"2024.11.0","token":"1954b47c125f43f8b4338b3c4f804e4f","spa":2}' crossorigin="anonymous"></script>
-</body>
+<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a715b3e8381b142b',t:'MTc5ODUxNDc4MQ=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a715b3e8381b142b',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
 </html>
