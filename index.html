@@ -1,4 +1,5 @@
 <!DOCTYPE html>
+<!-- V585 - PAIR-CROSS PRESENCE + HONEST LIVE PnL + DYNAMIC PAIR NAME (user: «в инвенте берёт same-line кроссы, оптимизирует долго, потом только думает про different-line; в выдаче нет pair crosses; почти у всех стратегий приблизительный PnL, точные только у топа; в названии просто MA cross — писать какие кроссят»). Measured: pair template = 1/215 pool signals, its enum probe ranked 325/430, used 4x per 3000-budget run, 0 board rows. Fix (pool-gated, checkbox off = untouched): pair presence guarantee at chain seeding, enum-queue front placement, 10% fresh-genome bias, 8% swap_signal bias. Live full-stats sweep extended from the 12-row leaderboard into the niche reservoir the live board actually shows; parallel Stop watchdog 4s -> 30s so the shards finish their full-history rescore instead of the board freezing on live snapshots. genomeDesc names the pair (WMA×VWMA cross); drawBoard rewrites restored rows from their code. -->
 <!-- V584 - MAxMA PAIR CROSSES (user: «нет возможности проверять пересечение разных линий? Нужно сделать. С чекбоксом. Но первым проверять между одними линиями»): new generic template gen_ma_pair_cross — cross_up(MA_a(c,f), MA_b(c,s)) over a curated 17-MA list (equal picks rotate to stay heterogeneous), gated by the new «MA×MA» settings checkbox (cfg.pairCross, off by default, expInd-pattern gate in _applyForceFns). Same-line crosses untouched. -->
 <!-- V583 - PROFILE GRID vs SCALE (user: «бары профиля не уважают логскейл, снизу баров больше чем вверху»): a restored snapshot kept its birth grid — linear bricks on a log axis shrink upward (measured hBot/hTop 2.24). cacheOnly warm-up landings now reapply a grid-stale snapshot (0-network, only when caches cover + rangeKey match); scale-flip recompute resolves covering slots and warms silently when none is resident. probe_vp583 prod+webgl. -->
 <!-- V579 - simplification (user: «Мне не нужно 4 параметра там — слишком много и путает»): Invent mama/fama templates back to TWO tunable knobs (MAMA fast + FAMA fast; slows fixed at defaults); gen_mama_cross/side back to the single fast knob. MamaX preset exposes only fFast (FAMA slow reuses slow unless fSlow explicitly passed); chart MAMA brick has a single FAMA fast param. Engine fSlow arg kept but defaults to the MAMA slow limit. -->
@@ -164430,7 +164431,7 @@ function runLabOp(name, rng, g, sidesMode = 'both', specs = null, prof = null, c
       child.signal.params[k] = spec && typeof spec[0] === 'string'
         ? randChoice(rng, spec)
         : tweakInSpec(rng, spec, g.signal.params[k], jumpP);
-      return { genome: child, desc: `${sig.label}: ${k} → ${child.signal.params[k]}` };
+      return { genome: child, desc: `${sig.id === 'gen_ma_pair_cross' ? labPairCrossLabel(child.signal.params) : sig.label}: ${k} → ${child.signal.params[k]}` };
     }
 
     case 'tweak_exit': {
@@ -164472,10 +164473,20 @@ function runLabOp(name, rng, g, sidesMode = 'both', specs = null, prof = null, c
         const mtfPool = labSignalPool().filter((s) => s.params?.tf);
         if (mtfPool.length) sig = randChoice(rng, mtfPool);
       }
+      // V585 — pair-cross presence bias: uniform sampling over ~215
+      //   signals gives the opt-in pair template a sliver of swap mass;
+      //   when it is in the live pool (MA×MA checkbox on) ~8% of swaps
+      //   reach for it deliberately, so pair genomes enter hill-climbs
+      //   mid-run instead of only via seeds. Checkbox off → the find
+      //   fails and the uniform pick stands (trajectory untouched).
+      if (!sig && ctx?.lab?.options?.pairCross === true && rng() < 0.08) {
+        const pc585 = labSignalPool().find((s) => s.id === 'gen_ma_pair_cross');
+        if (pc585) sig = pc585;
+      }
       if (!sig) sig = randChoice(rng, labSignalPool());
       const child = cloneGenome(g);
       child.signal = { id: sig.id, params: randomParams(rng, specsSig?.[sig.id] || sig.params) };
-      return { genome: child, desc: `signal → ${sig.label}` };
+      return { genome: child, desc: `signal → ${sig.id === 'gen_ma_pair_cross' ? labPairCrossLabel(child.signal.params) : sig.label}` };
     }
 
     case 'swap_exit': {
@@ -166324,13 +166335,28 @@ function genomeToCodeDualBody(g) {
   return lines.join('\n');
 }
 
+// V585 — dynamic label for the pair-cross template: which two lines
+// actually cross ("WMA×VWMA cross"), applying the same equal-pick
+// rotation the emitter uses, so the name always matches the code.
+function labPairCrossLabel(params) {
+  const p = params || {};
+  let A = (p.fa in LAB_MA_PAIR_FORMS) ? p.fa : 'ema';
+  let B = (p.fb in LAB_MA_PAIR_FORMS) ? p.fb : 'wma';
+  if (A === B) { const ks = Object.keys(LAB_MA_PAIR_FORMS); B = ks[(ks.indexOf(A) + 1) % ks.length]; }
+  return `${String(A).toUpperCase()}×${String(B).toUpperCase()} cross`;
+}
+
 function genomeDesc(g) {
   const sig = labSignalById(g.signal.id);
   const ex  = labExitById(g.exit.id);
   const f   = g.filters.map((x) => labFilterById(x.id).label).join(' + ');
+  // V585 — the pair template's static label ("MA pair cross") does not say
+  // WHICH lines cross; render the actual pair from the genome params.
+  const sigLabel = sig.id === 'gen_ma_pair_cross' ? labPairCrossLabel(g.signal.params) : sig.label;
   // U14 — combo signal in the description ("… · RSI reversion + MFI flow (or) · …")
+  const comboSig = g.combo ? labSignalById(g.combo.id) : null;
   const comboLbl = g.combo
-    ? ` + ${labSignalById(g.combo.id)?.label || g.combo.id} (${g.combo.mode === 'or' ? 'or' : 'and'})`
+    ? ` + ${comboSig && comboSig.id === 'gen_ma_pair_cross' ? labPairCrossLabel(g.combo.params) : (comboSig?.label || g.combo.id)} (${g.combo.mode === 'or' ? 'or' : 'and'})`
     : '';
   const sideTag = g.dual ? 'DUAL' : (g.side === 'long' ? 'LONG' : 'SHORT');
   // U15 — flip flag in the description ("… · SHORT · RSI reversion · Opposite signal · flip · …")
@@ -166352,7 +166378,7 @@ function genomeDesc(g) {
   const capTag = g.levCap ? ` · cap${g.levCap.cap}×` : '';
   const levTag = g.levNone ? 'no lev'
     : (g.levVol ? `vol ${g.levVol}%${g.levVol2 ? `×strat ${g.levVol2.t2}%` : ''}` : (g.lev > 1 ? `${g.lev}×` : ''));
-  return `${sideTag} · ${sig.label}${comboLbl}${voteTag} · ${ex.label}${flipTag}${adaptTag}${lockTag}${pyrTag}${stormTag}${fdTag}${capTag}` +
+  return `${sideTag} · ${sigLabel}${comboLbl}${voteTag} · ${ex.label}${flipTag}${adaptTag}${lockTag}${pyrTag}${stormTag}${fdTag}${capTag}` +
     (f ? ` · ${f}` : '') + ` · ${g.size}%${levTag ? ` · ${levTag}` : ''}`;
 }
 
@@ -167893,9 +167919,24 @@ class StrategyLab {
     const rng = this.rng;
     const pool = labSignalPool();
     let sig = null;
+    // V585 — pair-cross presence bias for fresh genomes: the opt-in pair
+    //   template is 1 of ~215 pool signals, so uniform/novelty sampling
+    //   reaches it ~0.4% of the time (measured: 4 uses per 3000-budget
+    //   run, 2 of them the enum probes). When it is in the live pool
+    //   (MA×MA checkbox on; pool filters disabled templates) and the
+    //   caller's family hint does not exclude trend, ~10% of fresh
+    //   genomes are born as pair crosses so seeds/restarts/hints give
+    //   the different-line space real hill-climb time. Explore runs are
+    //   exempt (region stickiness); an explicit non-trend family hint
+    //   or the MTF guarantee still wins.
+    const pairCand585 = (!this._exploreGenome && !mtfHint && (!familyHint || familyHint === 'trend'))
+      ? pool.find((s) => s.id === 'gen_ma_pair_cross') || null
+      : null;
     if (mtfHint) {
       const mtfPool = pool.filter((s) => s.params?.tf);
       sig = mtfPool.length ? randChoice(rng, mtfPool) : randChoice(rng, pool);
+    } else if (pairCand585 && rng() < 0.10) {
+      sig = pairCand585;
     } else if (familyHint) {
       const famPool = pool.filter((s) => s.family === familyHint);
       sig = famPool.length ? randChoice(rng, famPool) : randChoice(rng, pool);
@@ -169748,6 +169789,23 @@ class StrategyLab {
       }
     }
     entries.sort((a, b) => b.train - a.train);
+    // V585 — pair-cross front placement: restarts cycle this queue
+    //   best-first, and the pair template's single midpoint probe
+    //   (t3×kama) ranked ~325/430 in the measured run — effectively
+    //   never reached within budget. When the template is enabled,
+    //   its probe entries move to position 3 so the first restarts
+    //   draw pair genomes (with FRESH random fa/fb/periods per
+    //   _nextEnumSeed, not the midpoint point) and the different-line
+    //   space gets hill-climbs early, not after thousands of evals.
+    if (this.options.pairCross === true) {
+      const _pairPos = [];
+      entries.forEach((en, i) => { if (en.genome && en.genome.signal && en.genome.signal.id === 'gen_ma_pair_cross') _pairPos.push(i); });
+      if (_pairPos.length) {
+        const _pairEntries = _pairPos.map((i) => entries[i]);
+        for (let i = _pairPos.length - 1; i >= 0; i--) entries.splice(_pairPos[i], 1);
+        entries.splice(Math.min(2, entries.length), 0, ..._pairEntries);
+      }
+    }
     const alive = entries.filter((e) => e.train > -Infinity).length;
     this.noteEvent('enum',
       `catalog map: ${alive}/${entries.length} signal×side probes ran — restarts now cycle the best structures`);
@@ -170228,6 +170286,20 @@ class StrategyLab {
       for (const e of this.leaderboard) {
         if (e && e.code && !e.full && !e.fullTried && !e.seedRow && !e.reference) { tgt = e; break; }
       }
+      // V585 — the sweep used to stop at the 12-row leaderboard, but the
+      //   LIVE board also shows the MAP-Elites niche reservoir
+      //   (labLivePoolBoard: <=40 rows/shard) — those rows kept
+      //   search-window stats (PnL ≈) for the entire run while only the
+      //   leaderboard top carried exact full-period numbers. Once the
+      //   leaderboard is fully swept, continue into the reservoir
+      //   (best rank first, champs not already on the leaderboard).
+      if (!tgt && this.niches && this.niches.size) {
+        const _lbCodes585 = new Set(this.leaderboard.filter((e) => e && e.code).map((e) => e.code));
+        const _niches585 = [...this.niches.values()]
+          .filter((e) => e && e.code && !_lbCodes585.has(e.code) && !e.full && !e.fullTried && !e.seedRow && !e.reference)
+          .sort((a, b) => (b.rank ?? b.fitness ?? -Infinity) - (a.rank ?? a.fitness ?? -Infinity));
+        if (_niches585.length) tgt = _niches585[0];
+      }
       if (tgt) {
         const _swT0 = Date.now();   // V489 — measured below for the duty-cycle cap
         tgt.full = this._fullStatsOnData(tgt.code, this.fullData);
@@ -170569,6 +170641,24 @@ class StrategyLab {
         // clamp) through the same sanitizer as imported seeds.
         genome = this._sanitizeGenome(genome);
         seedName = 'classic baseline';
+      } else if (i === 1 && opt.chains > 1 && !this._exploreGenome && labSignalPool().some((s) => s.id === 'gen_ma_pair_cross')) {
+        // V585 — PAIR-CROSS PRESENCE GUARANTEE: one chain always starts
+        // on a DIFFERENT-line MA cross when the MA×MA checkbox is on
+        // (the template in the live pool is the gate — force/exclude
+        // runs that disabled it skip this branch). Without it, every
+        // chain seeded from the enum map's best same-line structures
+        // and hill-climbed those basins for the whole budget while the
+        // pair space (1 of ~215 templates) waited for a lucky draw.
+        // The 10% fresh-genome pair bias makes the draw loop below
+        // succeed within a few tries; the fallback is a trend seed.
+        const pForceSide = opt.sides === 'both' ? 'short' : null;
+        let pg = null;
+        for (let t = 0; t < 80 && !pg; t++) {
+          const cand = this.randomGenome(pForceSide, 'trend', false);
+          if (cand.signal.id === 'gen_ma_pair_cross') pg = cand;
+        }
+        genome = pg || this.freshGenome(pForceSide, 'trend', false);
+        seedName = 'trend pair-cross seed';
       } else if (this._enumQueue.length) {
         // ENUMERATION SEED — the chain starts from the best-scoring
         // catalog structure whose family is not taken by an earlier
@@ -178238,6 +178328,18 @@ window.__dslTabsV376 = (function () {
                 return 'g' + h.toString(36);
             };
             const _statOf = (e) => e.full || e.stats || null;
+            // V585 — rows restored from checkpoints written before the
+            //   dynamic pair name carry the static "MA pair cross" label;
+            //   rewrite it from the emitted code so the title always
+            //   names the crossed pair ("WMA×VWMA cross").
+            const _descOf = (e, fb) => {
+                let d = String((e && e.desc) || fb || 'strategy');
+                if (d.indexOf('MA pair cross') >= 0 && e && e.code) {
+                    const m = String(e.code).match(/cross_(?:up|down)\(\s*([a-z][a-z0-9_]*)\((?:c,\s*)?[a-z0-9_.]+\)\s*,\s*([a-z][a-z0-9_]*)\((?:c,\s*)?[a-z0-9_.]+\)/i);
+                    if (m && m[1].toLowerCase() !== m[2].toLowerCase()) d = d.replace('MA pair cross', m[1].toUpperCase() + '×' + m[2].toUpperCase() + ' cross');
+                }
+                return d;
+            };
             groupsShown.forEach((g, gi) => {
                 const e = g.head;
                 // V431 — FULL-PERIOD stats first: the live sweep attaches
@@ -178263,7 +178365,7 @@ window.__dslTabsV376 = (function () {
                         '<span class="ind-dsl-lab-fit" title="' + ((e.finalScore != null && isFinite(e.finalScore))
                             ? escH('board score = full-period PnL − DD penalty, × equity-shape factor (PnL shape setting)'+' (' + fmtN2(e.finalScore) + ') · search-window fitness ' + (isFinite(e.fitness) ? fmtN2(e.fitness) : '—'))
                             : escH('search-window fitness (train/test blend)')) + '">' + ((e.finalScore != null && isFinite(e.finalScore)) ? fmtN2(e.finalScore) : (isFinite(e.fitness) ? fmtN2(e.fitness) : '—')) + '</span>' +
-                        '<span class="ind-dsl-lab-desc" title="' + escH(e.desc || 'strategy') + '">' + escH(e.desc || 'strategy') + '</span>' +
+                        '<span class="ind-dsl-lab-desc" title="' + escH(_descOf(e)) + '">' + escH(_descOf(e)) + '</span>' +
                     '</div>' +
                     '<div class="ind-dsl-lab-actions">' +
                         pills(st, stScope) +
@@ -178307,7 +178409,7 @@ window.__dslTabsV376 = (function () {
                         const vdi = _dispRows.length;
                         _dispRows.push(v);
                         h += '<div class="ind-dsl-vrow"><span class="vn">' + (vi + 1) + '</span>' +
-                            '<span class="vd" title="' + escH(v.desc || 'variant') + '">' + escH(v.desc || 'variant') + '</span>' +
+                            '<span class="vd" title="' + escH(_descOf(v, 'variant')) + '">' + escH(_descOf(v, 'variant')) + '</span>' +
                             '<span class="vf">' + (isFinite(v.fitness) ? fmtN2(v.fitness) : '—') + '</span>' +
                             '<span class="vp ' + ((vst && (vst.totalPnl || 0) >= 0) ? 'pos' : 'neg') + '">' + (vst ? fmtN2(vst.totalPnl || 0) + '%' : '—') + '</span>' +
                             '<span class="vw">' + (vst ? fmtN2(vst.winRate || 0) + '%' : '—') + '</span>' +
@@ -179140,15 +179242,19 @@ window.__dslTabsV376 = (function () {
             try { q('#dsl-lab-stop').disabled = true; } catch (_) {}
             // graceful: the shards wrap up early and deliver real leaderboards
             try { job.pool.broadcast({ type: 'lab_stop' }); } catch (_) {}
-            // watchdog — a shard stuck in a long backtest gets ~4s to answer,
-            // then the pool is killed and the board is finalized from the
-            // LIVE snapshots
+            // watchdog — a shard stuck in a long backtest gets ~30s to
+            //   answer (V585: was 4s — shard shutdown runs the final
+            //   full-history rescore of every board row, which routinely
+            //   exceeds 4s on long histories, so Stop froze the board on
+            //   LIVE snapshots with PnL ≈ on all but the swept top rows).
+            //   Only a shard silent for the full grace gets the pool
+            //   killed and the board finalized from the live snapshots.
             if (job._stopT) clearTimeout(job._stopT);
             job._stopT = setTimeout(() => {
                 if (!job || job.finished) return;
                 try { _labKillPool(); } catch (_) {}
                 _labFinalize(job, true);
-            }, 4000);
+            }, 30000);
         }
         // V391: closing the modal must NOT kill the run anymore
         // («инвент должен течь даже при закрытой модалке и даже если я в
@@ -188105,6 +188211,6 @@ window._renderStrategyLab = function (backdrop, backToMgr, api, rangePreset, ini
     };
 })();
 </script>
-<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a716b0df8973feec',t:'MTc5ODUyNTE0Mg=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a716b0df8973feec',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script><script type="module" src="https://static.cloudflareinsights.com/beacon.min.js/vce701823e78c4301a35b7e07294d87301792088814092" integrity="sha512-UKNk8GbxkABxKcXYuLkO16EleLGUkcvJWtpSNmExE0Too3ZaFAxTscNWEc1OdAv5/BikHawapSCaiD2XCmp+Bw==" data-cf-beacon='{"version":"2024.11.0","token":"1954b47c125f43f8b4338b3c4f804e4f","spa":2}' crossorigin="anonymous"></script>
-</body>
+<script type="module" src="https://static.cloudflareinsights.com/beacon.min.js/vce701823e78c4301a35b7e07294d87301792088814092" integrity="sha512-UKNk8GbxkABxKcXYuLkO16EleLGUkcvJWtpSNmExE0Too3ZaFAxTscNWEc1OdAv5/BikHawapSCaiD2XCmp+Bw==" data-cf-beacon='{"version":"2024.11.0","token":"1954b47c125f43f8b4338b3c4f804e4f","spa":2}' crossorigin="anonymous"></script>
+<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a716cdd4ac89feec',t:'MTc5ODUyNjMyOQ=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a716cdd4ac89feec',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
 </html>
